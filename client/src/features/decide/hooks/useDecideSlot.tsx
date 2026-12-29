@@ -29,7 +29,7 @@ interface DecideSlotInput {
   /** Drawn under 決めること's list (AppShell hands in the member's outside works, usability memo 67). */
   belowList?: () => ReactNode
   /**
-   * The member turned やること off (「使う記録」, the server's `show`): the new 受け箱 is used whatever this PC's switch says
+   * The member turned やること off (「画面に出す物」, the server's `show`): the new 受け箱 is used whatever this PC's switch says
    * (12/11: no way back to today's screens then), and 決めること asks 頼まれごと too (`?include=handed`).
    */
   tasksOff?: boolean

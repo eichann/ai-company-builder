@@ -17,13 +17,14 @@ import { gitBrowserSkillWriter } from '../adapters/browser-skill-writer'
 import { sqliteBrowserBlockedHostRepository } from '../adapters/sqlite/browser-blocked-hosts'
 import { sqliteBrowserLineExecutionLookup } from '../adapters/sqlite/browser-lines'
 import { sqliteBrowserExecutionLookup } from '../adapters/sqlite/browser-plans'
+import { sqliteBrowserReadSendRepository } from '../adapters/sqlite/browser-read-sends'
 import { sha256TokenDigest, systemMonotonicClock } from '../adapters/system'
 import type { AgentBrowserRepository } from '../ports/agent-browser'
 import type { BrowserOpenedListSource } from '../ports/browser-lines'
 import type { BrowserConnectorCatalog } from '../ports/browser-plans'
 import type { MembershipRepository } from '../ports/memberships'
 import type { NotificationRow } from '../ports/notifications'
-import type { Member } from '../services/access'
+import { memberNow, type Member } from '../services/access'
 import { createAgentBrowserService } from '../services/agent-browser'
 import type { AgentPolicyService } from '../services/agent-policy'
 import type { AgentStopService } from '../services/agent-stops'
@@ -56,6 +57,8 @@ export interface AgentBrowserWiringDeps {
   push: Push
   /** 「使える人」 (built later: `wireBrowser`); called only after construction. */
   siteGrants: () => ReturnType<typeof createBrowserSiteGrants>
+  /** This PC's check (built later: `wireBrowser`); called only after construction. */
+  devices: () => ReturnType<typeof createBrowserDeviceService>['gate']
 }
 
 export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
@@ -73,10 +76,18 @@ export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
       mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
       noticesChanged: noticesChanged(shared, push),
     },
+    readSends: {
+      repo: sqliteBrowserReadSendRepository(conn),
+      mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
+      memberOf: (companyId, userId) => memberNow((c, u) => repos.memberships.roleOf(c, u), companyId, userId),
+      devices: deps.devices,
+    },
   })
 }
 
 export interface BrowserWiringDeps {
+  /** Which wait of a plugin's step a work on a site is for (built later: lane C). */
+  stepWorkOf: Parameters<typeof createBrowserFrameService>[0]['stepWorkOf']
   conn: Database.Database
   shared: CompositionShared
   push: Push
@@ -106,6 +117,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
   const browserSiteGrants = createBrowserSiteGrants({
     ...shared, memberships, browserPolicy: member => agentBrowser.policyFor(member),
     onChange: companyId => agentPolicy.announce(companyId),
+    stoppedUsing: (companyId, userId, host) => agentBrowser.readSends.forgetOfMember(companyId, userId, host),
   })
   // 「サイトを使えるようにする」: a member's sites, their level and their PC, decided with one press through the three above.
   const browserAccessRequests = createBrowserAccessRequestService({
@@ -133,12 +145,14 @@ export function wireBrowser(deps: BrowserWiringDeps) {
     noticesChanged: tellChanged,
   })
   const browserBlockedHosts = agentBrowser.blockedHosts
+  const browserReadSends = agentBrowser.readSends
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
     ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, drafts: browserSkillDrafts, devices: browserDevices.gate, siteGrants: browserSiteGrants,
     browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     // One lock per company × domain across both kinds of run (step ⑤b); called only after construction.
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
+    stepWorkOf: deps.stepWorkOf,
     // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
     workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
     // 「管理者に頼む」 from the 準備の1枚 (UX check 12-23): an inbox notice to owners and admins.
@@ -184,7 +198,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
 
   return {
     browserPlans, browserLines, browserSiteGrants, browserDevices, browserRecordings, browserSkillDrafts, browserAccessRequests, browserSkills,
-    browserBlockedHosts, browserRuns, browserFrames,
+    browserBlockedHosts, browserReadSends, browserRuns, browserFrames,
   }
 }
 

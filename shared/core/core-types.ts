@@ -633,6 +633,8 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     // Someone of the company replied in the thread: the AI checks the reply, or (company setting) it is over.
     { from: ['preparing', 'open'], to: 'checking' },
     { from: ['preparing', 'open', 'waiting_reply'], to: 'closed' },
+    // A business plugin's step drafted the reply to what came: its assignee looks at it.
+    { from: ['checking'], to: 'open' },
     // The server clock's 「見込みの日時が過ぎた」 (WAIT_OVER, B5): the AI's nudge draft, or the assignee.
     { from: ['waiting_reply'], to: 'preparing' },
     { from: ['waiting_reply'], to: 'open' },
@@ -795,6 +797,8 @@ const INBOX_ACTIONS_CALENDAR_ADDED = 'calendar_added'
 export const INBOX_ACTIONS = Object.freeze({
   /** A reply_request: their reply came (waiting_reply → checking). */
   replyArrived: 'reply_arrived',
+  /** A reply_request: a business plugin's step drafted the reply (→ open, the assignee's turn). */
+  draftedByStep: 'drafted_by_step',
   /** A reply_request: someone of the company replied in the thread. */
   memberReplied: 'member_replied',
   /**
@@ -1063,7 +1067,7 @@ export const MIGRATION_ACTOR = Object.freeze({ id: 'acb:migration', kind: 'exter
 /**
  * The states the service writer may **create** a record of `type` in, besides its initial one and the states the
  * initial one may move to (`SERVICE_TRANSITIONS`): read by the writer's create only, and only when the create says so
- * (`createOnlyState: true`, which only 「返事が要る」 passes — inbox.md), so no other create starts there and no service
+ * (`createOnlyState: true`, which only 「返事が要る」 and the draft of a business's step pass — inbox-triage.ts), so no other create starts there and no service
  * may move a record there later through it. `reply_request` `open`: 「返事が要る」 with the member's 自動で進める off — the
  * member's turn at once, nothing would draft it.
  */

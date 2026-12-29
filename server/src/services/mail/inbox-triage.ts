@@ -45,8 +45,11 @@ export const SOURCE_GONE_CLOSED_NOTE = '元の連絡が見つからないため�
 /** The same for a message a person put back: 確認待ち (the person reads it in 経緯 and on the 確認待ち row). */
 export const SOURCE_GONE_NOTE = '元の連絡が見つからないため、AI では判断できませんでした（消されたか、見られなくなっています）'
 
+/** The note when a business's step drafted the reply. */
+export const DRAFTED_BY_STEP_NOTE = '業務の手順で、AI が返事の下書きを作りました'
+
 /** To the AI: the member turned 返事のお願い off, so its judgement made none (there is nothing to draft for). */
-export const REPLY_NOT_PICKED_NOTE = 'メンバーが「使う記録」で返事のお願いをオフにしているため、返事のお願いは作りませんでした。下書きも作らず、ここで終わってください。'
+export const REPLY_NOT_PICKED_NOTE = 'メンバーが「画面に出す物」で返事のお願いをオフにしているため、返事のお願いは作りませんでした。下書きも作らず、ここで終わってください。'
 
 export function createInboxTriage(ctx: InboxContext, ownReply: { replyCheckTasks: InboxOwnReply['replyCheckTasks'] }) {
   const { deps, clock, handleOf, notFound, disabled, featureOn, featureOff, memberOf, readable, counterpartOf, replyRequestsOf, followingUp } = ctx
@@ -227,6 +230,40 @@ export function createInboxTriage(ctx: InboxContext, ownReply: { replyCheckTasks
         deps.writer.retitle(member.companyId, recordId, SUBJECT_NONE, aiTitle)
       }
       return ok({ interactionId: recordId, state: to, replyRequestId, taskId, ...(alreadyReplied ? { alreadyReplied: true } : {}), ...(notPicked ? { note: REPLY_NOT_PICKED_NOTE } : {}) })
+    },
+
+    /**
+     * A step's run drafted the reply to a message (services/plugins/step-arrivals.ts): the message is judged as needing one
+     * and its 返事のお願い is the member's now, as after their own AI's draft. Nothing when somebody moved it meanwhile.
+     */
+    drafted(member: Member, recordId: string, draftId: string): void {
+      const handle = handleOf(member.companyId)
+      const found = readable(member, recordId, 'interaction')
+      if (!found || !featureOn(member.companyId)) return
+      const cur = fieldsOf(handle, recordId)
+      if (cur.fields.assignee !== member.userId) return
+      const by = { actor: INBOX_ACTOR, note: DRAFTED_BY_STEP_NOTE }
+      const refused = (moved: { ok: true } | { ok: false; reason: string }) => { if (!moved.ok) logWarn('inbox', 'a drafted reply was not handed over', { reason: logCode(moved.reason) }) }
+      const existing = replyRequestsOf(handle, recordId).filter(r => r.fields.assignee === member.userId)
+      for (const r of existing) {
+        // One their answer was awaited by: it moved to 確かめ中 when the answer came.
+        if (r.state !== 'checking') continue
+        const moved = deps.writer.transition(member.companyId, { recordId: r.id, action: INBOX_ACTIONS.draftedByStep, expectedVersion: r.version, to: 'open', fields: { next_actor: member.userId }, ...by, notify: [member.userId] })
+        refused(moved)
+      }
+      if (cur.state !== 'received') return
+      if (existing.length === 0) {
+        const base = replyRequestBase(member, handle, found.row, cur.fields)
+        const made = deps.writer.create(member.companyId, {
+          type: 'reply_request', title: found.row.title, ...base.place, state: 'open', createOnlyState: true,
+          fields: { assignee: member.userId, next_actor: member.userId, occurred_at: base.occurred, due: base.guideline, guideline_due: base.guideline },
+          links: { ...base.links, prepared: [draftId] }, ...by,
+        })
+        refused(made)
+        if (!made.ok) return
+      }
+      const moved = deps.writer.transition(member.companyId, { recordId, action: INBOX_ACTIONS.judged, expectedVersion: cur.version, to: 'handled', fields: { needs_reply: true }, ...by, quiet: true })
+      refused(moved)
     },
 
     /**

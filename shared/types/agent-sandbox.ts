@@ -3,6 +3,7 @@
  * desktop app fetches (`GET /api/companies/:id/me/agent-policy`). The rules
  * (validation, defaults) are in shared/core/agent-sandbox.ts.
  */
+import type { BrowserReadSendGrant } from './browser-read-sends'
 import type { AgentSandboxMode, AgentSandboxSettings } from '../core/agent-sandbox'
 import type { AgentBrowserPolicy } from './agent-browser'
 import type { BrowserSignIns } from '../core/browser-sign-ins'
@@ -99,6 +100,8 @@ export interface AgentPolicy {
    * drop a whole parts setting with a key they do not know); they ignore it, and their windows keep refusing the move.
    */
   browserSignIns?: BrowserSignIns[]
+  /** The member's own kept sends for reading (shared/core/browser-read-send.ts); only when there is one. */
+  browserReadSends?: BrowserReadSendGrant[]
   /**
    * The caller's own level on each registered domain (「ブラウザ操作を使える人」, agent-browser.md "Who may
    * use a site"): only while `browser` is on, one entry per listed site, absent when none. The app keeps a

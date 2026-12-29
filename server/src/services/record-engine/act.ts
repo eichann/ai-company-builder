@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_ONLY_OWNER_FIELDS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_ONLY_OWNER_FIELDS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, holdsWords, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
@@ -178,6 +178,13 @@ const changesKey = (cs: ReadonlyArray<{ field: string; before: unknown; after: u
   JSON.stringify(cs.map(c => [c.field, c.before ?? null, c.after ?? null]))
 const sameChanges = (a: ReadonlyArray<{ field: string; before: unknown; after: unknown }>, b: ReadonlyArray<{ field: string; before: unknown; after: unknown }>) =>
   changesKey(a) === changesKey(b)
+
+/** The labels of what an entry writes in free words (`RunWriting`): emptied is not written; its state and links say nothing. */
+const wordsIn = (def: TypeDefinition, entry: Pick<LedgerEntry, 'changes' | 'note'>): string[] => [
+  ...entry.changes.flatMap(({ field, after }) => (after === null || after === '' || field === 'state' || field.startsWith('links.') ? []
+    : field === RECORD_TITLE_CHANGE ? ['件名'] : holdsWords(def.fields[field]?.kind) ? [def.fields[field]?.label ?? field] : [])),
+  ...(entry.note ? ['メモ'] : []),
+]
 
 interface PreparedAct extends PreparedWrite<ActAnswer> {
   /** What it would write (`rest` asked only by `planAct`: it reads the type's unique keys). */
@@ -740,6 +747,7 @@ export function acting(ctx: EngineContext) {
         ...(onBehalfOf ? { onBehalfOf } : {}),
         ...(call.from === 'plugin' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
         ...(askedTurn || (actor.kind === 'ai' && actor.afterPress) ? { askedBy: member.userId } : {}),
+        ...(actor.kind === 'human' && actor.siteRunId ? { siteRunId: actor.siteRunId } : {}),
       }
       // A change that takes the member out of who reads it (the type's audience by its fields): asked once, by them only
       // (an approved request's write was asked when it was requested, and is not asked again). The row was read through
@@ -770,6 +778,7 @@ export function acting(ctx: EngineContext) {
       // 「OK を省く」: a waiver in force lets the write skip a rule's OK (judged in the write itself; `planned` asks the same).
       const waivers = ctx.companyData.forCompany(member.companyId).okWaivers
       const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row, nextState !== current.state)
+      const writing = { recordId: row.id, words: wordsIn(def, entry), type: def, action }
       return ok({
         unchanged: null,
         planned: (() => {
@@ -787,7 +796,7 @@ export function acting(ctx: EngineContext) {
         })(),
         write: () => {
           // The run's fence again, after the awaits above (attached files): a stop or a re-claim meanwhile writes nothing.
-          const fenced = runFenceRefusal(deps, member, actor)
+          const fenced = runFenceRefusal(deps, member, actor, writing)
           if (fenced) return fenced
           // The AI's token too, a consultation's included (authorization review follow-up round 3, Codex round 1).
           if (actorGone(actor)) return credentialGone()

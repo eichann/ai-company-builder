@@ -10,6 +10,8 @@
  * - a tick box or radio a press put on (`ticked`), a tick box it took off that was on before the AI (`unticked`);
  * - a text field a press filled with words of the very thing pressed, or with a choice ticked before (`picked`: a
  *   candidate of a list; a choice taken by a button of its own).
+ * - a field a delete key was pressed in, and any a drag changed (`typed`, or `chosen`): the AI took words away or moved them,
+ *   so what is left is its own, nothing at all included.
  * - any other field that changed after an action (`changed`: a day pressed in a calendar, a stepper, an arrow key; an address filled in
  *   for a postal code, a total): which of the two it is no page says, so it counts only where the person was shown a value
  *   under that very heading, and holds another one.
@@ -19,7 +21,7 @@
  */
 import { browserPromiseLabelKey, browserPromiseValueKey } from '../../shared/core/browser-run-promise'
 import { isSecretFieldName } from '../../shared/core/browser-recording'
-import { BROWSER_DATE_KINDS, dateFieldValue, sameButForm, type BrowserBrowseAction } from './browser-browse'
+import { BROWSER_DATE_KINDS, dateFieldValue, keyDeletes, sameButForm, type BrowserBrowseAction } from './browser-browse'
 import { BROWSER_WORK_CARD_WORDS, type HeldWriteShape } from './browser-frame-writes'
 
 const HOWS = ['typed', 'chosen', 'ticked', 'unticked', 'picked', 'changed'] as const
@@ -48,12 +50,16 @@ export interface EnteredField {
 export type EnteringAction =
   | { do: 'enter'; ref?: number; text: string }
   | { do: 'press'; ref?: number; x?: number; y?: number }
+  /** Words taken away or moved: what changes is the AI's, an emptied field too. `focused`: of the field with the focus only. */
+  | { do: 'edit'; focused?: true }
 
 /** The actions that change no field of the page they are done on. Every other one may, whatever it is: only these are left out. */
 const CHANGES_NO_FIELD: ReadonlySet<BrowserBrowseAction['do']> = new Set(['go', 'back', 'wait', 'scroll'])
 /** An operator's action as one that may change a field; null: it changes none. One that carries words enters them, any other presses. */
 export function enteringOf(a: BrowserBrowseAction): EnteringAction | null {
   if (CHANGES_NO_FIELD.has(a.do)) return null
+  if (a.do === 'drag') return { do: 'edit' }
+  if (a.do === 'key' && keyDeletes(a.key)) return { do: 'edit', focused: true }
   const { ref, x, y, text = a.do === 'select' ? a.option : undefined } = a as { ref?: number; x?: number; y?: number; text?: string }
   const at = ref !== undefined ? { ref } : x !== undefined ? { x, y } : {}
   return text === undefined ? { do: 'press', ...at } : { do: 'enter', text, ...(ref !== undefined ? { ref } : {}) }
@@ -111,7 +117,8 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
       const before = was.get(el), after = now(el)
       if (before === undefined || before === after) continue
       const enter = doing && doing.do === 'enter' && doing.el === el
-      const press = words || (doing && doing.do === 'press')
+      const press = words || (doing && doing.do !== 'enter')
+      const own = !words && doing && doing.do === 'edit' && (!doing.focused || doing.el === el)
       if (enter) got.set(el, { how: el.tagName === 'SELECT' ? 'chosen' : 'typed', words: el.tagName === 'SELECT' ? chosen(el) : doing.text, value: after })
       else if (tick(el)) {
         if (press && el.checked) got.set(el, { how: 'ticked', words: label(el), value: String(el.value) })
@@ -119,7 +126,8 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
         else if (press && el.type === 'checkbox' && first.get(el) === 'true') got.set(el, { how: 'unticked', words: label(el), value: String(el.value) })
         else got.delete(el)
       }
-      else if (after === '') got.delete(el)
+      else if (own && first.get(el) !== after) got.set(el, { how: el.tagName === 'SELECT' ? 'chosen' : 'typed', words: el.tagName === 'SELECT' ? chosen(el) : after, value: after })
+      else if (own || after === '') got.delete(el)
       else if (press && (row.includes(clean(after)) || ticks.has(clean(after)))) got.set(el, { how: 'picked', words: after, value: after })
       else if (got.has(el) && got.get(el).how !== 'changed') Object.assign(got.get(el), { value: after }, el.tagName === 'SELECT' ? { words: chosen(el) } : {})
       else if (first.get(el) === after) got.delete(el)
@@ -139,6 +147,8 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
   keep(fields())
   window.__acbEntered = {
     took,
+    // Each field the AI itself put something in, and whether it still holds that: only looked at, nothing is noted by it.
+    standing: () => Array.from(got).filter(([, g]) => g.how !== 'changed').map(([el, g]) => ({ el, holds: el.isConnected && (tick(el) ? el.checked === (g.how === 'ticked') : now(el) === g.value) })),
     before: a => {
       const fields = took('')
       const el = a.ref !== undefined ? (window.__acbBrowse || [])[a.ref] : a.x !== undefined ? document.elementFromPoint(a.x, a.y) : document.activeElement
@@ -205,7 +215,7 @@ export const TICK_WORDS = Object.freeze({
 } as const)
 
 /** A body's values under every name it holds, however deep (a list, an object, JSON kept as a text). */
-function sentUnder(shape: Pick<HeldWriteShape, 'fields' | 'nested'>): Map<string, string[]> {
+export function sentUnder(shape: Pick<HeldWriteShape, 'fields' | 'nested'>): Map<string, string[]> {
   const out = new Map<string, string[]>()
   const put = (name: string, v: string) => { out.set(name, [...(out.get(name) ?? []), v]) }
   const todo: Array<{ name: string; v: unknown }> = []

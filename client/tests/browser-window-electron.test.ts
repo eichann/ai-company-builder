@@ -208,14 +208,20 @@ test('the window itself refuses popups, navigations and frames off the operated 
 
 test('a refusal is logged by host and reason only, never the address\'s path, query or a body', { skip }, () => {
   assert.ok(result.refusalLog.length > 0)
-  for (const line of result.refusalLog) assert.match(line, /^\[browser\] refused \d+ request\(s\) to [a-z0-9.-]+ \([a-z:-]+\)$/, line)
+  // Three kinds of line, all of fixed words and hosts only: requests refused, an AI action not done as asked, a frame that stops the AI.
+  for (const line of result.refusalLog) assert.match(line, /^\[browser\] (refused \d+ request\(s\) to [a-z0-9.-]+ \([a-z:-]+\)|an action was not done as asked \(do=[a-z-]+ outcome=[a-z-]+ why=[a-z-]+ stopped=[a-z0-9:,.-]+\)|a frame the write gate does not see \([a-z0-9.()= -]+\)|frame elements the page holds apart: \d+ \([a-z =;:-]*\))$/, line)
   assert.doesNotMatch(result.refusalLog.join('\n'), /secret|\/fetch|\?/)
 })
 
-test('an asset host gets only GET of scripts, styles and images (no fetch, frame or POST)', { skip }, () => {
+test('a parts host: the member\'s page reaches it as any browser; while the AI operates it is only read (no send, no frame)', { skip }, () => {
   const paths = [...new Set(hitsTo('assets.test').map(h => `${h.method} ${h.path}`))].sort()
-  assert.deepEqual(paths, ['GET /a.css', 'GET /a.js', 'GET /a.png'])
+  for (const want of ['GET /a.css', 'GET /a.js', 'GET /a.png', 'POST /post']) assert.ok(paths.includes(want), `${want} in ${paths.join(', ')}`)
+  assert.deepEqual(paths.filter(p => p.includes('ai=1')), ['GET /data.json?ai=1'])
   assert.equal(result.assetScriptRan, true, 'the site still draws itself from its parts host')
+})
+
+test('while the AI operates, a read of another host that the browser asks about first arrives; a send is not even asked', { skip }, () => {
+  assert.deepEqual(hitsTo('assets.test').filter(h => h.path.startsWith('/asked')).map(h => `${h.method} ${h.path}`).sort(), ['GET /asked?m=get', 'OPTIONS /asked?m=get'])
 })
 
 test('the page gets nothing of the app, no permission and no download', { skip }, () => {
@@ -274,7 +280,7 @@ test('a certificate the system does not trust is refused, never bypassed', { ski
 
 const helperHits = () => [...hitsTo('helper.test'), ...hitsTo('helper-parts.test')].map(h => `${h.host} ${h.method} ${h.path}`)
 
-test('while the member logs in, the declared login helpers work: the frame, its part and its check by POST, only under their path', { skip }, () => {
+test('while the member logs in, the declared login helpers work (the frame, its part, its check by POST), and so does the rest of their host', { skip }, () => {
   const h = result.helpers
   assert.equal(h.humanApiScript, true)
   assert.equal(h.humanFrameDone, 'checked:200', 'the frame loaded its part and its POST was answered')
@@ -282,10 +288,8 @@ test('while the member logs in, the declared login helpers work: the frame, its 
   for (const want of ['helper.test GET /recaptcha/api.js', 'helper.test GET /recaptcha/anchor?k=1', 'helper-parts.test GET /recaptcha/frame.js', 'helper.test POST /recaptcha/reload?k=1']) {
     assert.ok(hits.includes(want), `${want} in ${hits.join(', ')}`)
   }
-  // Outside the prefix, a frame of the parts helper and a beacon reach nothing.
-  assert.equal(hits.some(x => x.includes('/other') || x.includes('/recaptcha/framed') || x.includes('/recaptcha/beacon')), false, hits.join(', '))
-  assert.match(result.refusalLog.join('\n'), /to helper\.test \(login-helper-path\)/)
-  assert.match(result.refusalLog.join('\n'), /to helper-parts\.test \(frame-navigation\)/)
+  // Outside the written paths too: the member's browsing is not limited to them.
+  assert.ok(hits.includes('helper.test GET /other?outside=1'), hits.join(', '))
 })
 
 test('a helper\'s frame left in the page makes it not clean for the AI, and while the AI operates no helper is reached by frame, script or fetch; back with the member they work again', { skip }, () => {
@@ -293,7 +297,8 @@ test('a helper\'s frame left in the page makes it not clean for the AI, and whil
   assert.ok((h.humanFrames as string[]).some(u => u.startsWith('https://helper.test/recaptcha/anchor')), String(h.humanFrames))
   assert.equal(h.cleanWithFrameInHuman, false)
   assert.equal(h.enteredWithFrame, true)
-  assert.equal(h.cleanWithFrameInAi, false, 'a run stops at its next check')
+  assert.equal(h.cleanWithFrameInAi, true, 'the page was loaded again under the AI\'s rule')
+  assert.equal((h.framesAfterEnter as string[]).some(u => u.includes('helper.test')), false, String(h.framesAfterEnter))
   assert.equal(h.enterClean, true)
   assert.equal(h.cleanAfterLogin, true)
   // Frames the window refused stay empty documents of the site: they do not keep the AI from operating.
@@ -557,7 +562,7 @@ test('the operator sees a folder tree driven by script alone: each item listed o
   assert.equal(r.treeDomAfterShot, r.treeDomBefore, 'neither the snapshot nor the screen changed the page\'s document')
 })
 
-test('a row menu appended at the end of a long page gets its refs first (production 2026-11-27): the elements are ordered before the cap — the open menu, then the screen, the rest last —, a press on its choice reaches the page, an element it covers has no mark', { skip }, () => {
+test('a row menu appended at the end of a long page is listed first (production 2026-11-27): the elements are ordered before the cap — the open menu, then the screen, the rest last —, a press on its choice reaches the page, an element it covers has no mark', { skip }, () => {
   const r = result.browse
   assert.equal(r.menuError, undefined)
   assert.equal(r.menuEntered, true)
@@ -572,9 +577,9 @@ test('a row menu appended at the end of a long page gets its refs first (product
   assert.ok(list.names.includes('経路0') && list.names.includes('その他1'), 'the first rows are there')
   assert.equal(list.names.includes('その他399'), false, 'the last row, off the screen, is left out first')
   assert.equal(r.moreClick, 'ok')
-  // The menu's two choices are the first refs, with their marks.
+  // The menu's two choices are listed first, with their marks. Their numbers are new ones: a number is never used again.
   const open = r.menuOpen as { first: Array<{ ref: number; role: string; name: string; box: boolean }>; count: number; coveredBox: unknown; coveredListed: boolean }
-  assert.deepEqual(open.first, [{ ref: 0, role: 'item', name: 'コピーを作成', box: true }, { ref: 1, role: 'item', name: '削除', box: true }])
+  assert.deepEqual(open.first.map(e => ({ role: e.role, name: e.name, box: e.box })), [{ role: 'item', name: 'コピーを作成', box: true }, { role: 'item', name: '削除', box: true }])
   assert.equal(open.count, 400)
   assert.equal(open.coveredListed, true)
   assert.equal(open.coveredBox, null, 'no mark on what the open menu covers')
@@ -832,12 +837,13 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
   assert.equal(s.backOnSite, 'https://op.test/after-login', 'its form sends, and the site takes the window back')
   assert.equal(s.enterOnSite, true)
   assert.equal(s.aiUrl, 'https://op.test/after-login', 'in ai mode the main page never moves to it')
-  assert.equal(s.outsidePathUrl, 'https://op.test/after-login', 'outside the written paths: refused for the person too')
-  assert.deepEqual(hitsTo('idp.test').filter(h => /ai=1|outside=1/.test(h.path)), [], 'nothing reached it in ai mode or outside its paths')
+  assert.equal(s.outsidePathUrl, 'https://idp.test/other/?outside=1', 'the member moves to any public address')
+  assert.deepEqual(hitsTo('idp.test').filter(h => /ai=1/.test(h.path)), [], 'nothing reached it in ai mode')
   assert.deepEqual(s.recordingEnded, ['sign-in'])
   assert.equal(s.recordingActive, false)
   assert.equal(JSON.stringify(s.recorded).includes('idp.test'), false, 'the recording observed nothing of the sign-in page')
   assert.equal(JSON.stringify(s.recorded).includes('secret-pw-9999'), false)
   assert.equal(s.onIdpBeforeRemoval, 'https://idp.test/login/removed')
-  assert.equal(s.afterRemoval, 'https://op.test/', 'a sign-in page the admin removed: the window goes back to the site')
+  assert.equal(s.afterRemoval, 'https://idp.test/login/removed', 'a sign-in page the admin removed: now any public page, the member is not taken off it')
+  assert.deepEqual([s.enterAfterRemoval, s.aiAfterRemoval], [true, 'https://op.test/'], 'the AI gets the window back on the site')
 })

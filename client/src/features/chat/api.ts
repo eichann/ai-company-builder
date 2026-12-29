@@ -37,7 +37,7 @@ export type HandoffOutbound = ElectronPort<'updateHandoff' | 'completeHandoffTur
  * Reading this computer's AI setup: the chosen AI, whether Claude Code is installed
  * and signed in, the permission mode, the API key's status (never the key).
  */
-export type AgentSetupReads = ElectronPort<'getAuthMode' | 'getClaudeCodeStatus' | 'hasApiKey' | 'getApiKeyStatus' | 'getPermissionMode'>
+export type AgentSetupReads = ElectronPort<'getAuthMode' | 'getClaudeCodeStatus' | 'hasApiKey' | 'getApiKeyStatus' | 'getPermissionMode' | 'getHelperModel'>
 /**
  * Signing in to the member's own Claude Code: starts the official CLI's sign-in, which
  * opens Anthropic's page in the browser. The CLI keeps the login; nothing comes back but the outcome.
@@ -46,7 +46,7 @@ export type ClaudeSignInOutbound = ElectronPort<'startClaudeSignIn' | 'cancelCla
 /** Checking Codex: starts the member's Codex, which asks their ChatGPT account and model list. */
 export type CodexStatusOutbound = ElectronPort<'getCodexStatus'>
 /** Changing this computer's AI setup: which AI the chat uses, what it may do without asking. */
-export type AgentSetupWrites = ElectronPort<'setAuthMode' | 'setPermissionMode'>
+export type AgentSetupWrites = ElectronPort<'setAuthMode' | 'setPermissionMode' | 'setHelperModel'>
 /** Storing the Anthropic API key (a secret, encrypted on this computer); no other port carries it. */
 export type ApiKeyWrites = ElectronPort<'setApiKey'>
 /** Questions and approval requests from the running AI. */
@@ -219,6 +219,15 @@ export function getApiKeyStatus(reads: AgentSetupReads = window.electronAPI) {
 
 export function getPermissionMode(reads: AgentSetupReads = window.electronAPI) {
   return reads.getPermissionMode()
+}
+
+/** 「裏で働くAIのモデル」, saved on this computer. */
+export function getHelperModel(reads: AgentSetupReads = window.electronAPI) {
+  return reads.getHelperModel()
+}
+
+export function saveHelperModel(model: Args<'setHelperModel'>[0], writes: AgentSetupWrites = window.electronAPI) {
+  return writes.setHelperModel(model)
 }
 
 export function getCodexStatus(outbound: CodexStatusOutbound = window.electronAPI) {
@@ -595,8 +604,8 @@ export function getAiTurnStopConfirmed(companyId: string, reads: AiTurnStopReads
 }
 
 /** `companyRoot`: the company folder, where a company Skill pinned as a plugin step's procedure is read (plugin-steps.md). */
-export function claimAiTurn(companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, writes: AiTurnWrites = window.electronAPI) {
-  return writes.claimAiTurn(companyId, recordId, expectedVersion, conversationId, companyRoot, correction)
+export function claimAiTurn(companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, siteWindows?: string[], writes: AiTurnWrites = window.electronAPI) {
+  return writes.claimAiTurn(companyId, recordId, expectedVersion, conversationId, companyRoot, correction, siteWindows)
 }
 
 export function stopCorrection(companyId: string, key: string, runId: string | null, port: StopCorrectionPort = window.electronAPI) {

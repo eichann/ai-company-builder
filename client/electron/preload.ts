@@ -4,6 +4,7 @@
 // with their argument and result types, and `api` must implement the whole
 // `ElectronAPI`. Methods name their arguments (no `...args`), so what each one
 // forwards stays visible (tests/ipc-harness records it).
+import type { CalendarEntry } from '../shared/calendar-entry'
 import type { ChatAttentionReport } from '../shared/chat-attention'
 import type {
   ElectronAPI, EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult,
@@ -17,6 +18,7 @@ import type { StartupRendererReport } from '../shared/startup-timeline'
 import type { EditorEditsReason } from '../shared/editor-disk-state'
 import type { AgentInteractionResponse } from '../shared/agent-interaction'
 import type { PermissionMode } from '../shared/permission-mode'
+import type { ClaudeModelId } from '../shared/agents/registry'
 import type { CreatePrivateFolderRequest, SetPrivateFolderMembersRequest } from '../shared/private-folder-ui'
 import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
@@ -291,6 +293,9 @@ const api: ElectronAPI = {
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
     invoke('pluginOperations:recreate', companyId, pluginId, operationId, confirm, conversationId),
   getCalendarToday: (companyId: string, options?: CalendarTodayOptions) => invoke('calendar:today', companyId, options),
+  checkCalendarEntry: (companyId: string, entryId: string, entry: CalendarEntry) => invoke('calendar:checkEntry', companyId, entryId, entry),
+  putCalendarEntry: (companyId: string, entryId: string, entry: CalendarEntry) => invoke('calendar:putEntry', companyId, entryId, entry),
+  removeCalendarEntry: (companyId: string, entryId: string) => invoke('calendar:removeEntry', companyId, entryId),
   getTaskList: (companyId: string, options?: TaskListOptions) => invoke('tasks:list', companyId, options),
   getArchivedTasks: (companyId: string, cursor: ArchiveCursor) => invoke('tasks:archived', companyId, cursor),
   createTask: (companyId: string, input: TaskCreateInput) => invoke('tasks:create', companyId, input),
@@ -341,7 +346,7 @@ const api: ElectronAPI = {
   onMinutesChanged: callback => subscribe('minutes:changed', callback),
   getAutoTurnSettings: (companyId: string) => invoke('aiTurns:settings', companyId),
   getAiTurnStopConfirmed: (companyId: string) => invoke('aiTurns:stopConfirmed', companyId),
-  claimAiTurn: (companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }) => invoke('aiTurns:claim', companyId, recordId, expectedVersion, conversationId, companyRoot, correction),
+  claimAiTurn: (companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, siteWindows?: string[]) => invoke('aiTurns:claim', companyId, recordId, expectedVersion, conversationId, companyRoot, correction, siteWindows),
   stopCorrection: (companyId: string, key: string, runId: string | null) => invoke('aiTurns:stopCorrection', companyId, key, runId),
   settleAiTurn: (companyId: string, recordId: string) => invoke('aiTurns:settle', companyId, recordId),
   retryAiTurn: (companyId: string, recordId: string) => invoke('aiTurns:retry', companyId, recordId),
@@ -464,6 +469,8 @@ const api: ElectronAPI = {
   getPermissionMode: () => invoke('config:getPermissionMode'),
   setPermissionMode: (mode: PermissionMode) =>
     invoke('config:setPermissionMode', mode),
+  getHelperModel: () => invoke('config:getHelperModel'),
+  setHelperModel: (model: ClaudeModelId) => invoke('config:setHelperModel', model),
 
   // Server URL config
   getServerUrl: () => invoke('config:getServerUrl'),
@@ -672,14 +679,16 @@ const api: ElectronAPI = {
   runBrowserWrite: (companyId: string, cardId: string, contentHash: string) => invoke('browserLines:runWrite', companyId, cardId, contentHash),
   confirmBrowserWrite: (companyId: string, cardId: string, result: 'done' | 'not_done') => invoke('browserLines:confirmWrite', companyId, cardId, result),
   cancelBrowserWrite: (companyId: string, cardId: string) => invoke('browserLines:cancelWrite', companyId, cardId),
-  allowBrowserWrite: (companyId: string, cardId: string, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, allow),
+  allowBrowserWrite: (companyId: string, cardId: string, seq: number, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, seq, allow),
   pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed, choice),
   actOnCardReminder: (companyId: string, cardId: string, act: ReminderCardAct) => invoke('browserLines:reminder', companyId, cardId, act),
   getRecordReminders: (companyId: string, recordId: string) => invoke('reminders:onRecord', companyId, recordId),
   actOnRecordReminder: (companyId: string, recordId: string, act: ReminderCardAct) => invoke('reminders:act', companyId, recordId, act),
   listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
   onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),
-  decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn') => invoke('browserLines:decide', companyId, cardId, choice),
+  decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn' | { answer: string }) => invoke('browserLines:decide', companyId, cardId, choice),
+  getOperatorQuestion: (companyId: string, conversationId: string) => invoke('browserLines:question', companyId, conversationId),
+  replyToOperator: (companyId: string, conversationId: string, id: string, text: string) => invoke('browserLines:reply', companyId, conversationId, id, text),
   getBrowserList: (companyId: string, cardId: string) => invoke('browserLists:card', companyId, cardId),
   actBrowserList: (companyId: string, cardId: string, action) => invoke('browserLists:act', companyId, cardId, action),
   getBrowserPc: (companyId: string) => invoke('browserDevice:get', companyId),

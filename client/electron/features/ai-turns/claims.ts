@@ -36,7 +36,7 @@ import {
   isPluginRunStep, parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess,
   type PluginStepProcedurePin, type PluginStepToolAccess, type QueuedPluginStep,
 } from '../../../shared/ai-turn-steps/plugin'
-import { ARRIVAL_READ_TOOL, ARRIVAL_WORDS, parseStepArrivals, withArrivals } from '../../../shared/ai-turn-steps/step-arrival'
+import { ARRIVAL_READ_TOOL, parseStepArrivals, readsArrival, startedByWords, withArrivals } from '../../../shared/ai-turn-steps/step-arrival'
 import { parseGoesOn } from '../../../shared/ai-turn-steps/goes-on'
 import { AI_RUN_CLAIM_TTL_MS } from '../../../../shared/core/ai-runs'
 import { WAITING_ANSWER_CODE } from '../../../../shared/core/run-questions'
@@ -101,7 +101,7 @@ export interface AiTurnClaimsDeps {
    * pinned version, the new files under a place, and stopping a consultation's AI.
    * Absent: no job runs.
    */
-  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate' | 'keepAwake'>
+  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'siteReads' | 'setWatch' | 'gate' | 'keepAwake'>
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
@@ -399,12 +399,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, arrival: arrivalId !== undefined, goesOn: goesOn && { before: goesOn.soFar }, said: null })
     const ofStep = pluginStepToolAccess(step, now.type, { automatic: auto })
     // The server keeps such a run's reads near its record, a search too.
-    const access = arrivalId ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || ofStep.allowsRecordTool(name) } : ofStep
+    const access = readsArrival(turn.startedBy) ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || ofStep.allowsRecordTool(name) } : ofStep
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
     pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
       claimed: true, version: now.version,
-      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}), ...(arrivalId ? { startedBy: ARRIVAL_WORDS } : {}) }),
+      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}), ...(turn.startedBy ? { startedBy: startedByWords(turn.startedBy) } : {}) }),
     }
   }
   // lane C ▲
@@ -464,10 +464,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       pluginTurns.clear()
       pluginStarts.clear()
     },
-    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, or `arrival_read` when what arrived started it; null for any other. */
+    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, `arrival_read` when what arrived started it, or `site_read` of a timed step that reads a site; null for any other. */
     runTools(conversationId: string) {
       if ([...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)) return arrivalTool
-      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
+      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? jobs?.siteTool(conversationId) ?? null
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {
@@ -596,7 +596,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      * first. The version comes from the record read now: the notice's may be old (an earlier run
      * was put back), and claiming at it would be refused every time.
      */
-    async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null, correction?: { words: string; run: string | null } | null): Promise<AiTurnClaimResult> {
+    async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null, correction?: { words: string; run: string | null } | null, siteWindows?: readonly string[]): Promise<AiTurnClaimResult> {
       // ［AI に直してもらう］ (`fix:<run id>`): the same refusals, except 「自動で進める」 — the member asked for it themselves.
       if (correctedRunOf(recordId)) {
         if (!corrections || !correction || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId)) return { claimed: false, reason: 'not-allowed' }
@@ -618,7 +618,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         if (!(await deps.stopPolicyConfirmed(companyId).catch(() => false))) return { claimed: false, reason: 'not-allowed' }
         // A job has no person who asked: only while the member's 「自動で進める」 is on (read now, off when unreadable).
         if (!(await autoTurnSettings(companyId)).enabled) return { claimed: false, reason: 'not-allowed' }
-        return jobs.claim(companyId, recordId, conversationId, companyRoot ?? null)
+        return jobs.claim(companyId, recordId, conversationId, companyRoot ?? null, siteWindows)
       }
       const pluginTurn = pluginTurns.get(companyId)?.get(recordId) ?? null
       const kind = pluginTurn ? null : aiTurnStepForRecord(recordId)

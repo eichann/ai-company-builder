@@ -1173,7 +1173,7 @@ export const featuresApi = {
     getData(`/api/companies/${enc(companyId)}/features`, featuresSchema, { method: 'PUT', body: { feature, on } }),
 }
 
-// 「使う記録」 (tasks.md "Each member's record switches"): what a member who never chose starts with. Not a permission.
+// 「画面に出す物」 (tasks.md "Each member's record switches"): what a member who never chose starts with. Not a permission.
 export type { RecordSwitchDefaults } from '../../../shared/types/record-switches'
 export type { RecordSwitch, RecordSwitchValue } from '../../../shared/core/record-switches'
 
@@ -1185,7 +1185,7 @@ export const recordSwitchDefaultsApi = {
     getData(`/api/companies/${enc(companyId)}/record-switch-defaults`, recordSwitchDefaultsSchema, { method: 'PUT', body: { switch: which, value } }),
 }
 
-// 会社が必須にする仕事 (tasks.md "Automatic work"): runs for a member whose 「使う記録」 is off. Owner / admin only.
+// 会社が必須にする仕事 (tasks.md "Automatic work"): runs for a member whose 「画面に出す物」 is off. Owner / admin only.
 export type { RequiredWorkView, RequiredWorkItem } from '../../../shared/types/record-switches'
 
 export const requiredWorkApi = {

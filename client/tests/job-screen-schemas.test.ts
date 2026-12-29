@@ -12,7 +12,7 @@ import { APP_JOB_SCHEMAS, appReadsJobDefinition } from '../shared/jobs'
 import { jobCheckText, jobGrantLines, jobMissedText, jobStepLines, jobPlacementText, jobRunText, jobTriggerText } from '../../shared/core/job-words'
 import { JOB_SET_WATCH_OPENED, parseJobDefinition, type JobDefinition } from '../../shared/core/jobs'
 import { proposalDefinition, setWatchProposalDefinition } from '../../shared/core/job-proposals'
-import { acceptSummaryLines } from '../src/features/jobs/model'
+import { acceptanceLines, acceptSummaryLines } from '../src/features/jobs/model'
 
 const J1 = 'job.' + '1'.repeat(32)
 const FP = 'sha256:' + 'a'.repeat(64)
@@ -71,6 +71,18 @@ test('a timed step says one line first — when, what, what leaves — and the r
   assert.match(line, /メールは下書きまでで、送るのは人です。$/)
   const noMail = { ...step, run: { ...(step.run as Extract<JobDefinition['run'], { kind: 'plugin_step' }>), tools: ['records'] } } as JobDefinition
   assert.match(acceptSummaryLines(noMail)[0], /外部へ送信することはありません。$/)
+  // One that reads a site hands it the record's values: which site and which fields first, never 「外部へ送信しません」.
+  const reads = [{ skill: 'ship-check', site: 'orders.example.test', record: 'delivery', takes: { order_no: 'their_no', day: 'left_on' }, gives: { state: 'ship_state' } }]
+  const reading = { ...noMail, run: { ...noMail.run, siteReads: reads } } as JobDefinition
+  const names = { 'delivery.their_no': '品名', 'delivery.left_on': '日付', 'delivery.ship_state': '出荷の状態' }
+  const said = acceptSummaryLines(reading, names)
+  assert.equal(said[1], 'orders.example.test を見て調べます。記録の「品名」「日付」を使います。サイトで登録や送信はしません。')
+  assert.doesNotMatch(said.join(), /外部へ送信/)
+  const all = acceptanceLines(reading, names)
+  assert.ok(all.some(l => l.includes('Skill「ship-check」')) && all.some(l => /入れる欄：「出荷の状態」と/.test(l)) && all.includes('外に送るもの：上のサイトで調べるための値だけ'))
+  // A server that sends no names: how many, never a machine name.
+  assert.match(acceptSummaryLines(reading)[1], /記録の2つの欄を使います/)
+  assert.doesNotMatch([...acceptSummaryLines(reading), ...acceptanceLines(reading)].join(), /their_no|left_on|ship_state/)
   // Any other job but a set watch shows every line (no summary).
   assert.deepEqual(acceptSummaryLines(SAMPLES[1][0] as JobDefinition), [])
 })

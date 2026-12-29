@@ -26,7 +26,7 @@ import {
   type BrowserInspectionGetResult, type BrowserInspectionView,
 } from '../../../shared/browser-inspection'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
-import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
+import { afterLoginRemoved, type BrowserRunWindow } from '../../../shared/browser-operation'
 import approved from '../../../../shared/browser-connectors/approved.json'
 import carried from '../../../../shared/browser-connectors/carried.json'
 import opened from '../../../../shared/browser-connectors/opened.json'
@@ -197,8 +197,9 @@ export function wireBrowserInspections<E extends IpcInvokeEvent>(ipc: IpcRegistr
     const stillCurrent = deps.context.capture({ companyId: input.companyId, signal: input.signal })
     const windowFound = await deps.openWindow?.(input.companyId, site.host, input.signal)
     if (windowFound && deps.stopped(input.companyId)) return refused(W.stopped)
+    if (windowFound?.kind === 'none' && windowFound.notForMember) return refused(W.notAllowed)
     const win = deps.window(input.companyId, site.host)
-    if (!win || win.closed()) return refused(noWindowWords(W.noWindow, windowFound))
+    if (!win || win.closed()) return refused(W.noWindow)
 
     // The server's gate first: nothing is read unless it makes the plan (and no plan for a turn already stopped).
     if (!stillCurrent()) return refused(W.interrupted)
@@ -214,7 +215,8 @@ export function wireBrowserInspections<E extends IpcInvokeEvent>(ipc: IpcRegistr
       companyId: input.companyId, host: site.host, line, lineStatus: row.status, map: s.map, readers: s.readers,
       addresses: s.addresses, account: s.account, values: supplied, planId, signal: input.signal,
     })
-    if (result.status === 'refused') return refused(runRefusedWords(result.reason))
+    // A login the app removed is the likeliest reason a read of a window it just opened was refused.
+    if (result.status === 'refused') return refused(afterLoginRemoved(runRefusedWords(result.reason), windowFound))
     // Kept for this member only, in memory: the card is the one place the site's values are shown.
     if (deps.userId() !== userId) return refused(W.interrupted)
     keep(key(userId, input.companyId, planId), { card: result.card, readAt: new Date(now()).toISOString(), siteLabel: site.label })

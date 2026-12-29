@@ -15,7 +15,7 @@ export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
 export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse, PluginStep } from '../../shared/core/plugin-declaration'
-export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isReplyStep, isSettledStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
 export { approverFor } from '../../shared/core/plugin-policies'
 export { DEFAULT_APPROVERS, parsePluginMapping, type PluginMapping } from '../../shared/core/plugin-mapping'
@@ -26,7 +26,7 @@ export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plu
 export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/plugin-hands-declaration'
 export type { HandedType, HandedCreate, PluginHands } from '../../shared/core/plugin-hands-declaration'
 export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyField, RECORD_TITLE_ARG, actionWho, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, normalizeRecordTitle, setsRecordTitle, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
-export { RECORD_TITLE_CHANGE, ledgerCause, type LedgerEntry } from '../../shared/core/record-ledger'
+export { RECORD_TITLE_CHANGE, doneByHand, ledgerCause, type LedgerEntry } from '../../shared/core/record-ledger'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
@@ -68,7 +68,7 @@ export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStep
 export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
 export { computeAnswerForAi, computeInputNote, computeOfTool, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../shared/core/plugin-compute-tools'
 export type { PluginAiCompute, PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
-export { isSystemOnly } from '../../shared/core/record-types'
+export { holdsWords, isSystemOnly } from '../../shared/core/record-types'
 // When the member's AI may make a record: the server asks the same one.
 export { aiMayPlace, type AiMade } from '../../shared/core/bundle-place'
 export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLOT_FIELDS } from '../../shared/core/core-types'

@@ -2,6 +2,7 @@
  * A list's card as main hands it to the window, what the member may do on it, and the fixed words the consultation AI hears
  * (owner decision 2026-12-24, 案2; electron/features/browser/list-work.ts drives it). Pure.
  */
+import type { RecordLine } from './browser-for-record'
 import type { ListLook } from './browser-already-there'
 import type { ListEdits, ListPerson, ListRowStates, ListStop, ListTable } from './browser-list'
 
@@ -16,6 +17,8 @@ export const LIST_VERB = '入れる'
 
 export interface BrowserListView {
   title: string
+  /** The record of a business step it is for, in one line (browser-for-record.ts). */
+  about?: RecordLine
   siteLabel: string
   verb: string
   table: ListTable
@@ -32,8 +35,12 @@ export interface BrowserListView {
   busy: boolean
   /** Whether the rows are at the site already, looked at before the first goes (absent: a list from before that). */
   look?: ListLook
+  /** The rows are looked for on the site's own list, after they went. */
+  checking?: true
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
+  /** The table's words the AI took for a choice of the site's (「初級」 → 「初級講座」): shown before anything leaves. */
+  chosen?: Array<{ column: string; from: string; to: string }>
   /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */
   beside?: Array<{ name: string; column: string } | { name: string; value: string }>
   /** The file the table came from, by its company path; `byAi`: the AI made it in this consultation. Absent: a list kept before this. */
@@ -93,7 +100,7 @@ export function readBrowserListAction(v: unknown): BrowserListAction | null {
 export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   // To the AI.
   started: (rows: number) => `${rows} 行の一覧のカードを相談に出しました。最初の 2 件は、係の AI がサイトに入れて送る前に止め、ユーザーがカードで 1 件ずつ確かめて押します。そのあと、残りを 1 枚の表で見て、まとめて任せるかをユーザーが決めます。このあとはアプリが進めるので、待たずに相談を続けてください。何件入ったかはカードに出ます（あなたには見えないので、推測して書かない）。`,
-  oneByOne: 'この PC では、どこまで入れたかを安全に残せないため、まとめては始めませんでした。サイトには何も書いていません。list を入れずに、1 行ずつ browser_work で頼んでください（1 件ごとに結果を確かめてから次へ進む）。そうしてよいか、先にユーザーに聞いてください。',
+  oneByOne: 'この PC では、どこまで入れたかを安全に残せないため、まとめては始めませんでした。サイトには何も書いていません。list を入れずに、1 行ずつ browser_work で頼んでください（1 件ごとに結果を確かめてから次へ進む。for_record は付けない。元の仕事は、全部済んだ後にユーザーがその画面で次へ進める）。そうしてよいか、先にユーザーに聞いてください。',
   badTable: (problem: string) => `この表は、まとめて入れられません：${problem}。サイトには何も書いていません。ユーザーにそう伝えてください。`,
   tooManyRows: (rows: number, max: number) => `この表は ${rows} 行あります。一度に頼めるのは ${max} 行までです。サイトには何も書いていません。表を分けてもらうよう、ユーザーに伝えてください。`,
   noColumn: (column: string) => `list の columns の「${column}」という見出しが、表にありません。サイトには何も書いていません。表の見出しをそのまま書いて、もう一度呼んでください。`,
@@ -121,24 +128,24 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',
   /** A file goes with it: no admin's choice changes that. */
   sendsFile: 'この手順はファイルも送るので、1件ずつ中身を確かめて送ります。',
-  notAhead: 'この手順は、管理者の「前もって承認」がまだです。',
-  manyWrites: 'この手順は、1件で何回もサイトに書くので、まとめて任せる形にまだ合いません。',
+  notAhead: 'この手順は、管理者の「前もって承認」がまだ済んでいません。',
+  manyWrites: 'この手順は、1件で何回もサイトに入力するので、まだまとめて任せられません。',
   outside: 'この手順で承認されていない欄か送り先への書き込みがありました。',
   deletes: 'この手順は、サイトの物を消す作業です。まとめて任せることはできません。',
   notBound: (label: string) => `「${label}」は、この手順がサイトに入れる項目にありません。`,
   noPlace: (label: string) => `この手順の「${label}」に入れる列が、表にありません。`,
-  inDoubt: '前に送って、入ったか分からない書き込みが残っています。相談で同じ作業を1件だけ頼むと、カードで答えられます',
-  restarted: 'サーバーが新しくなったので、任せ直しが要ります',
-  refused: 'サーバーが、いまは受け付けませんでした',
+  inDoubt: '前に送った分が、入ったかどうか分かっていません。相談で同じ作業を1件だけ頼むと、カードで答えられます',
+  restarted: 'ACB が新しくなったので、もう一度任せてください',
+  refused: 'いまは受け付けられませんでした',
   siteRefused: (status: number | null) => `サイトが受け付けませんでした${status === null ? '' : `（番号 ${status}）`}`,
   cardLate: '10分のあいだ押されなかったので、送っていません',
   notLeft: '送る直前に止まりました',
   noWrite: 'サイトの画面で、送る所まで進めませんでした',
   notNow: 'いまは、この操作ができません。カードを見直してください。',
-  offline: 'サーバーにつながりませんでした。少し待ってから、もう一度押してください。',
-  tooEarly: 'まだ答えられません。1分ほど待って、サイトの画面で確かめてから押してください。',
+  offline: '通信できませんでした。少し待ってから、もう一度押してください。',
+  tooEarly: 'まだ答えられません。1分ほど待って、サイトの画面を見てから押してください。',
   changed: '表が変わりました。もう一度見てから押してください。まだ送っていません。',
   gone: 'この一覧は、この PC にはもうありません（別の PC で始めたか、日がたって消えました）。',
   leaving: 'この一覧は、しばらく触られていないので、もうすぐこの PC から消えます。入ったか分からない行を、サイトで確かめておいてください。',
-  notMainWindow: 'この一覧のカードは、始めた相談を開いている窓で押してください。',
+  notMainWindow: 'この一覧のカードは、始めた相談の画面で押してください。',
 } as const)

@@ -9,6 +9,7 @@ import { HAND_NOTE_MAX, type HandProposalCardRef } from '../../../../shared/hand
 import { HAND_PROPOSAL_WORDS as W } from '../../../../shared/hand-proposal-words'
 import { readMemberName, type MemberNamePort } from '../api'
 import { pressHandProposal, readHandRecordTitle, type HandProposalOutcome, type HandProposalPort } from '../api/handProposal'
+import { openThingLabel } from '../../../../shared/thing-words'
 import { CardAnsweredContext } from '../cardAnswered'
 
 type Person = { kind: 'reading' } | { kind: 'name'; name: string } | { kind: 'gone' } | { kind: 'unknown' }
@@ -92,7 +93,7 @@ export const HandProposalCard = memo(function HandProposalCard({ card, port }: {
           </span>
         </div>
       </div>
-      {canOpen && !finished && <Button size="sm" variant="ghost" className="mt-1" onClick={() => { void runCommand('record.open', { recordId: card.recordId }) }}>{W.open}</Button>}
+      {canOpen && !finished && <Button size="sm" variant="ghost" className="mt-1" onClick={() => { void runCommand('record.open', { recordId: card.recordId }) }}>{openThingLabel(title.kind === 'title' ? title.text : null)}</Button>}
       {outcome && <div role={outcome.tone === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[outcome.tone]}`}>{outcome.text}</div>}
       {!finished && (
         <div className="mt-2 flex flex-wrap items-center gap-2">

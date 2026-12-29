@@ -16,6 +16,7 @@ import { driveLinkFileId, fileLinkKind, fileLinkShown, localLinkPath, RECORD_ID_
 import { isOrderedField, parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
+import type { LedgerEntry } from '../../shared/core/record-ledger'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
 import { featuresFrom, typeGiven, type CompanyFeatures } from '../../shared/core/features'
 import { recordTypeViewOnly, type TypeRetirements } from '../../shared/core/type-retirement'
@@ -67,7 +68,7 @@ export interface RecordServiceDeps {
    */
   recordFiles?: Pick<RecordFileSource, 'existing'>
   /**
-   * The kinds the member turned off in 「使う記録」: their AI makes one only when they ask (tasks.md). None without it.
+   * The kinds the member turned off in 「画面に出す物」: their AI makes one only when they ask (tasks.md). None without it.
    * `runId`: the run the AI's token is bound to — work the company requires is not told so for its kinds (F20).
    */
   onlyWhenAsked?: (member: Member, runId?: string) => RecordSwitch[]
@@ -84,6 +85,11 @@ export interface RecordServiceDeps {
    * for `decisionChecks` (decision version 6). Without it the detail carries none.
    */
   whoMay?: (member: Member, recordId: string, actions: readonly string[]) => { may: Record<string, boolean>; responsible: string[]; cannotRead: string[] } | null
+  /**
+   * The record's ledger exactly as this member is shown it (record-engine `shownHistory`), for the one place a detail
+   * repeats a ledger reason. Without it the detail carries none; never the stored ledger read past this judgement.
+   */
+  shownHistory?: (member: Member, recordId: string) => Outcome<{ entries: Array<Pick<LedgerEntry, 'action' | 'toState' | 'actorId' | 'at' | 'note'>> }>
   /**
    * 「使う機能」 (records.md "Features on and off"): the company's features, answered with the type
    * definitions (`GET /records/types`, session and the AI's token), and whether records of a type are
@@ -430,6 +436,19 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
 
   /**
+   * The send-back still in effect on an approval request, copied only from the entries `shownHistory` says this member
+   * is shown now. A blank note is how that judgement says the reason is not theirs to read, so nothing of it is repeated.
+   */
+  function sendBackShown(member: Member, row: RecordRow, state: string | null): RecordDetail['sentBack'] | undefined {
+    if (row.type !== 'approval' || state !== 'sent_back' || !deps.shownHistory) return undefined
+    const shown = deps.shownHistory(member, row.id)
+    if (!shown.ok) return undefined
+    const entry = [...shown.value.entries].reverse().find(e => e.action === 'send_back' && e.toState === 'sent_back')
+    if (!entry || entry.note.trim() === '') return undefined
+    return { by: entry.actorId, at: entry.at, reason: entry.note }
+  }
+
+  /**
    * The detail from one synchronous read (`readDetail`'s two halves; `detailNow` for a record-only projection):
    * `files` are the linked paths' facts looked up meanwhile (null = not looked up), `filePaths` the company paths
    * shown to this reader, which `readDetail` looks up.
@@ -492,11 +511,15 @@ export function createRecordService(deps: RecordServiceDeps) {
         cannotRead: readsBundle ? answer.cannotRead : [],
       }
     }
+    const summary = sums.get(row.id)!
+    // Only for one record being opened: a batch or a projection does not read a ledger per request.
+    const sentBack = extras ? sendBackShown(member, row, summary.state) : undefined
     const detail: RecordDetail = {
-      record: sums.get(row.id)!,
+      record: summary,
       ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
       ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
       ...(first.more ? { linksMore: true as const } : {}),
+      ...(sentBack ? { sentBack } : {}),
       links: links.map((l): RecordLinkView => ({
         ...(l.id
           ? { name: l.name, direction: l.direction, record: sums.get(l.id)! }
@@ -664,18 +687,33 @@ export function createRecordService(deps: RecordServiceDeps) {
    * (`readByEveryone`): what a run reads of them and writes on `id` reaches nobody who may not read it. Kept in their order.
    */
   function readByAllReadersOf(companyId: string, id: string, others: readonly string[]): string[] {
+    return readByAllReaders(companyId)(id, others)
+  }
+  /** `readByAllReadersOf` for several records asked in one breath: the members and the rules are read once. Never kept over an await. */
+  function readByAllReaders(companyId: string): (id: string, others: readonly string[]) => string[] {
     const { records, scopes } = deps.companyData.forCompany(companyId)
     const rules = scopes.listWithRules()
-    const own = records.byIds([id])[0]
     const members = deps.membersOf?.(companyId) ?? []
-    const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
-    if (readers.size === 0) return []
-    const all = new Set(readByEveryone(records, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
-    return others.filter(o => all.has(o))
+    return (id, others) => {
+      const own = records.byIds([id])[0]
+      const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
+      if (readers.size === 0) return []
+      const all = new Set(readByEveryone(records, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
+      return others.filter(o => all.has(o))
+    }
+  }
+
+  /** Everyone who reads the record now. */
+  function readersOf(companyId: string, id: string): string[] {
+    const { records, scopes } = deps.companyData.forCompany(companyId)
+    const own = records.byIds([id])[0]
+    return own ? recordReaders(companyId, own, deps.membersOf?.(companyId) ?? [], scopes.listWithRules(), deps.concerned) : []
   }
 
   return {
     readByAllReadersOf,
+    readByAllReaders,
+    readersOf,
 
     /**
      * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
@@ -775,7 +813,7 @@ export function createRecordService(deps: RecordServiceDeps) {
         definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
-      // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
+      // So do the kinds the member's AI makes only when they ask (「画面に出す物」), when there is one.
       const onlyWhenAsked = deps.onlyWhenAsked?.(member, runId) ?? []
       // The types a migration keeps 「見るだけ」, and why, ride along too (an older app ignores them; the server refuses any change anyway).
       const retiredTypes = retiredOf(member)

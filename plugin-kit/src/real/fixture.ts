@@ -19,6 +19,7 @@
  * A plugin whose records live in ACB only (no `uses`, no connector) needs no `real` section at all: there is no outside
  * service, and its records are made through the server's own create route, as a person makes them (world.ts).
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseYamlLite, type FieldKind, type PluginManifest, type TypeDefinition } from '../contract'
@@ -40,6 +41,21 @@ export interface Fixture {
   /** The company's own mapping (`real.mapping`); null: it uses the plugin's recommended one. */
   mappingText: string | null
 }
+
+/**
+ * The mark of a company's starting values: what the sample says, in its order (which of two rows comes
+ * first can decide a value), and the company's own mapping
+ * beside it. Null when either cannot be read.
+ */
+export function startMark(path: string): string | null {
+  try {
+    const sample = JSON.parse(readFileSync(path, 'utf8')) as { real?: { mapping?: string } }
+    const mapping = sample.real?.mapping === undefined ? null : readFileSync(join(dirname(path), sample.real.mapping), 'utf8')
+    return `sha256:${createHash('sha256').update(JSON.stringify({ sample, mapping }), 'utf8').digest('hex')}`
+  } catch { return null }
+}
+/** The sample companies a folder of cases names: the files beside it (`acceptance/` and `<id>.sample.json`). */
+export const startsBeside = (casesDir: string) => (sample: string): string | null => startMark(join(dirname(resolve(casesDir)), sample))
 
 export function loadFixture(path: string): Fixture {
   const data = loadSampleData(path) as SampleData & { real?: RealSection }

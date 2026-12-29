@@ -674,7 +674,7 @@ describe('the organiser first (owner decisions 2026-11-25)', () => {
   })
 })
 
-describe('a member\'s own 会議 (「使う記録」, tasks.md "Each member\'s record switches")', () => {
+describe('a member\'s own 会議 (「画面に出す物」, tasks.md "Each member\'s record switches")', () => {
   const set = (user: string, value: string) =>
     expect(services.recordSwitches.setMine({ companyId: CO, userId: user, role: 'member' }, { switch: 'meetings', value }).ok).toBe(true)
   const told = (user: string, id: string) => (db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND user_id = ? AND record_id = ?").get(CO, user, id) as Json).n as number

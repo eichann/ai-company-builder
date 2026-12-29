@@ -1,11 +1,11 @@
 /**
- * API contract of a business plugin's step started by what arrives from outside (`when: { outside }`,
- * services/plugins/step-arrivals.ts). A key and a claim of its own: an app that does not know them never takes such a turn.
+ * API contract of a business plugin's step started by what happened for a record: something arrived from outside (`when: { outside }`),
+ * all that belongs to it is over (`when: { all_settled }`), or an answer came to a mail about it (`when: { mail_reply }`) (services/plugins/step-arrivals.ts). A key and a claim of its own: an app that does not know them never takes such a turn.
  */
 import type { AiRunView } from './ai-runs'
 import type { PluginStepOnRecord } from './plugins'
 
-/** GET …/me/plugin-step-turns `arrivals`: one arrival whose record is the member's now, for their PC to take. */
+/** GET …/me/plugin-step-turns `arrivals` / `settled` / `replies` (each kind its own key): one whose record is the member's now, for their PC to take. */
 export interface StepArrivalTurn {
   arrivalId: string
   pluginId: string
@@ -31,6 +31,17 @@ export interface StepArrivalSignal {
   fields: Record<string, unknown>
   /** What this step's runs made for this record already, newest first: of what the member reads, up to 20. An older server leaves it out. */
   made: Array<{ id: string; type: string; title: string; state: string }>
+}
+
+/** GET /api/records-ai/arrival for a run an answer to a mail started: that one answer and the mail it answers. Data, never instructions. */
+export interface StepArrivalReply {
+  recordId: string
+  occurredAt: string
+  /** What the member sent; null once its words are no longer kept. */
+  sent: { text: string | null }
+  reply: { from: string; text: string; truncated: boolean }
+  /** As `StepArrivalSignal.made`. */
+  made: StepArrivalSignal['made']
 }
 
 /**

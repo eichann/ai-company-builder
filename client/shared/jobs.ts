@@ -65,7 +65,7 @@ export interface MyJob {
    * What waits for 「受け取る」. `needsUpdate`: its definition is hidden because this app cannot read its shape (say 「ACB を新しく」,
    * never a place's reason).
    */
-  toAccept: { version: number; fingerprint: string | null; definition: JobDefinition | null; why: 'accept' | 'place'; needsUpdate?: boolean } | null
+  toAccept: { version: number; fingerprint: string | null; definition: JobDefinition | null; why: 'accept' | 'place'; needsUpdate?: boolean; /** The names of the fields its site reads name (`JobVersionView.fieldNames`). */ fieldNames?: Record<string, string> } | null
   /**
    * The deliverable place outside (the server's `deliverTo`): its kind's words, whether one was chosen and is
    * usable now; its name and when the pick ends (only the responsible person's own). null: none.

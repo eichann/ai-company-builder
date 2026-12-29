@@ -50,7 +50,7 @@ import { heldAt, nextRun } from '../../shared/core/ai-run-machine'
 import { eventShown, shownSlot } from './job-events'
 import { madeBefore } from './job-retry'
 import { isSetWatchOccurrence, setWatchAppLock, setWatchMakesTask, setWatchTaskInput } from './job-set-watch'
-import { isStepEventDefinition, stepEventAppLock } from './job-step-events'
+import { isStepEventDefinition, stepAppLocks } from './job-step-events'
 import type { JobService } from './jobs'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
@@ -80,7 +80,7 @@ export interface JobRunDeps {
    */
   eventRuns?: Pick<JobOccurrences, 'eventCondition' | 'endEvent' | 'eventEnded'>
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
-  /** 「使う記録」 (F20, record-switch-work.ts `stops`): this job's やること does not run for its responsible person now. Absent → runs. */
+  /** 「画面に出す物」 (F20, record-switch-work.ts `stops`): this job's やること does not run for its responsible person now. Absent → runs. */
   tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
   /**
    * The meetings the member attended with a time in [since, until), oldest first (`minutes.attendedSince`:
@@ -130,7 +130,7 @@ const REFUSALS: Record<string, () => Refusal> = {
   NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の自動の仕事は動かせません。'),
   OWNER_RIGHTS_CHANGED: () => conflict('JOB_GRANT_EXCEEDS', '責任者の今の権限では、この仕事の範囲に足りません。範囲か責任者を見直してください。'),
   OWNER_ABSENT: () => conflict('JOB_OWNER_ABSENT', '不在の日のため、この回は見送りました。'),
-  RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「使う記録」でやることをオフにしているため、この回は見送りました。'),
+  RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「画面に出す物」でやることをオフにしているため、この回は見送りました。'),
   SKILL_MISSING: () => conflict('JOB_SKILL_MISSING', '手順の Skill が、承認された版のまま見つかりません。'),
   TIME_LIMIT: () => conflict('JOB_TIME_LIMIT', '承認された時間を過ぎたため、この回は AI を止めました。人が確かめる必要があります。'),
   EARLIER_RUNNING: () => conflict('JOB_EARLIER_RUNNING', '前の回がまだ動いているため、この回は終わるまで待ちます。'),
@@ -192,6 +192,9 @@ export function createJobRuns(deps: JobRunDeps) {
     return { handle, occ, job, version, definition, event, setWatch: event && isSetWatchOccurrence(occ, definition) }
   }
 
+  /** The locks an app names, every one, to be listed or handed this definition's turn (none: any app that runs its check). */
+  const appLocks = (definition: JobDefinition): string[] => [...[setWatchAppLock(definition)].filter(l => l !== null), ...stepAppLocks(definition)]
+
   /** Whether the member may see the occurrence at all (⑥): an event one only while they read its record now. */
   const seen = (member: RunSubjectMember, f: Found): boolean => !f.event || eventShown(f.handle, member, f.occ)
 
@@ -250,7 +253,7 @@ export function createJobRuns(deps: JobRunDeps) {
     // D5: nobody runs it for them — and an absent person's own PC does not either (as the server's runner). An event
     // occurrence's day is its event's (checked with its conditions above): never the `ev:` slot read as a date.
     if (!f.event && f.occ.state === 'due' && f.handle.tasks.absencesFrom(day).some(a => a.userId === f.definition.actingUser && a.from <= day && day <= a.until)) return { why: 'OWNER_ABSENT' }
-    // 「使う記録」 (F20): before a time occurrence starts, as the absence (an event one asks it with its conditions above).
+    // 「画面に出す物」 (F20): before a time occurrence starts, as the absence (an event one asks it with its conditions above).
     if (!f.event && f.occ.state === 'due' && deps.tasksStopFor?.(f.handle.companyId, f.definition.actingUser, f.job.id)) return { why: 'RECORD_SWITCH_OFF' }
     if (!deps.jobs.pinnedSkillKept(f.handle.companyId, f.version)) return { why: 'SKILL_MISSING' }
     // A deliverable place outside: the one the responsible person chose must still be usable (decision: an expired
@@ -545,8 +548,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // An app that cannot run this check never claims it (B PR 5a-2); nothing is written for it.
       if (!subject.checks?.includes(f.definition.check.kind)) return CHECK_NOT_SUPPORTED()
       // The set watch's second line (4b-4 A3): only an app that names its lock (one of PR5 would run it with the first line's words).
-      const lock = setWatchAppLock(f.definition) ?? stepEventAppLock(f.definition)
-      if (lock !== null && !subject.checks.includes(lock)) return CHECK_NOT_SUPPORTED()
+      if (!appLocks(f.definition).every(lock => subject.checks?.includes(lock))) return CHECK_NOT_SUPPORTED()
       const found = whyNot(f, clock.nowMs())
       if (found?.why === 'GONE') return GONE()
       if (found) {
@@ -881,8 +883,7 @@ export function createJobRuns(deps: JobRunDeps) {
         // A timed plugin step's: only to an app that runs one (`plugin_step`), so a released app is never shown it.
         if (f.definition.check.kind === JOB_STEP_CHECK_KIND && !checks.includes(JOB_STEP_CHECK_KIND)) continue
         // The second line's lock (4b-4 A3): never handed to an app that does not know that line.
-        const lock = setWatchAppLock(f.definition) ?? stepEventAppLock(f.definition)
-        if (lock !== null && !checks.includes(lock)) continue
+        if (!appLocks(f.definition).every(lock => checks.includes(lock))) continue
         // A running one only while its run may be claimed again (lease over, given back, retried later) — and never while the
         // cloud continues it (Level 2–3).
         if (f.occ.state === 'running') {

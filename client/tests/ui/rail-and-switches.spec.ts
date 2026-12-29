@@ -1,4 +1,4 @@
-// The rail and 「使う記録」 on the main screen (design 「左レールと記録のオンオフ」 2026-12-11 §2, §4; tests/skill-layout-ui.html):
+// The rail and 「画面に出す物」 on the main screen (design 「左レールと記録のオンオフ」 2026-12-11 §2, §4; tests/skill-layout-ui.html):
 // the rail in four groups with a line between; a member who chose nothing and an older server see every destination as
 // before; やること off brings the new 受け箱 (whatever this PC's switch) with 頼まれごと and their 期限, and leaves やること out
 // only once 決めること takes them; 会議 画面に出さずに読む leaves 会議の記録 out.

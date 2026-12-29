@@ -15,13 +15,14 @@ import type { Member } from '../access'
 import { stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation } from '../../../shared/core/plugin-step-connector'
 import { stepMayCompute, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
 import { notInStep } from '../not-in-step'
-import { ok, type Outcome, type Refusal } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { boundStepOf, parsePluginRunStep, runClaimedIn, stepOf, type RunStepOf } from '../plugin-operation-checks'
 import type { Clock } from '../../ports/clock'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 import type { PluginStepOf } from './plugin-step-jobs'
+import { movingAction } from './plugin-steps'
 
 /**
  * The connector-role half of the business × operation gate (plan C4,
@@ -39,6 +40,10 @@ import type { PluginStepOf } from './plugin-step-jobs'
  * now, false when it may not run, null when the run is not one.
  */
 export type OccurrenceStepOf = (companyId: string, runId: string) => Promise<PluginStepOf | false | null>
+
+const MOVES_BY_RESULT = {
+  error: 'この件は、サイトでの作業の結果で次へ進みます。AI からは進められません。進まなかった時は、本人が元の仕事の画面で進めます。もう一度は試さないでください', code: 'STEP_MOVES_BY_RESULT',
+} as const
 
 export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; occurrenceStepOf: OccurrenceStepOf; clock: Clock }) {
   const { companyData, shelf, clock } = deps
@@ -99,6 +104,18 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     return () => uses
   }
 
+  /** The record the AI's step goes on with by result alone (`on_result`), while it stands there: never the AI's to move. */
+  async function movedByResult(member: Member, token: { runId: string | null; conversationId: string }, recordId: string) {
+    const { records, aiRuns, pluginSteps } = companyData.forCompany(member.companyId)
+    const runId = runNow(member, token)
+    const at = await stepNow(member, { runId, conversationId: token.conversationId })
+    if (!at || !at.step.onResult) return null
+    const run = runId === null ? null : aiRuns.byId(runId)
+    const worksOn = run ? aiRuns.recordOf(run) : pluginSteps.consultationStep(member.userId, token.conversationId)?.recordId
+    return recordId === worksOn && records.states([recordId])[0]?.state === at.step.for?.state ? { records } : null
+  }
+  const movesByResult = () => refuse('forbidden', MOVES_BY_RESULT.error, { code: MOVES_BY_RESULT.code })
+
   return {
     allowsConnectorRole: roleAllowed,
 
@@ -122,18 +139,27 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
      * steer it — writes only what `stepRunMayWrite` allows. Both are the server's own records, never the caller's
      * word: the run the token is bound to, or — a token issued without one — the run claimed now in its conversation.
      * A consultation, also one a person started from a step or goes on with once the run waits for them, has neither
-     * and passes. Asked for every act route (`routes/guards.ts`).
+     * and passes — but for the record of a step with `on_result`, which goes on by how the work on the site ended, never by
+     * the AI's word (`movedByResult`). Asked for every act route (`routes/guards.ts`).
      */
     async runWriteRefusal(member: Member, token: { runId: string | null; conversationId: string }, write: StepRunWrite): Promise<Refusal | null> {
       const runId = token.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, token.conversationId, clock.nowMs())
-      if (runId === null) return null
-      const at = await stepNow(member, { runId, conversationId: null })
-      if (at === null) return null
+      const at = await stepNow(member, { runId, conversationId: runId === null ? token.conversationId : null })
+      const held = write.kind === 'action' && write.recordId ? await movedByResult(member, token, write.recordId) : null
+      if (held && write.kind === 'action' && movingAction(held.records, typeOf(member, write.recordId) ?? '', write.action)) return movesByResult()
+      if (at === null || runId === null) return null
       // A route that answers for itself (a plugin's create, a Drive put) is never a `when` step's — a timed one's or an
       // arrival's: nobody is there to see it.
       if (write.kind === 'own-gate' && (companyData.forCompany(member.companyId).aiRuns.byId(runId)?.subject.kind === 'step-arrival'
         || await deps.occurrenceStepOf(member.companyId, runId) !== null)) return notInStep('write')
       return at !== false && stepRunMayWrite(at.step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
+    },
+
+    /** The same for an undo, whose entry is in the body (`version`): one that takes back a move of that record moves it too. */
+    async undoRefusal(member: Member, token: { runId: string | null; conversationId: string }, recordId: string, version: unknown): Promise<Refusal | null> {
+      const held = await movedByResult(member, token, recordId)
+      const entry = held?.records.ledger(recordId).find(e => e.version === version)
+      return entry && entry.fromState !== entry.toState ? movesByResult() : null
     },
   }
 }

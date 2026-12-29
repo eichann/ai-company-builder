@@ -35,7 +35,10 @@ function page(contents: Fake.FakeContents) {
     [browseAimScript({ do: 'key', key: 'Enter' })!]: { ok: true, role: 'button', logLabel: 'b' },
     [BROWSE_CLICKED_SCRIPT]: { el: { role: 'button', name: '出力' } },
   }
-  contents.world = code => (code in answers ? JSON.stringify(answers[code]) : null)
+  contents.world = asked => {
+    const code = asked.endsWith(BROWSER_SNAPSHOT_SCRIPT) ? BROWSER_SNAPSHOT_SCRIPT : asked
+    return code in answers ? JSON.stringify(answers[code]) : null
+  }
 }
 /** Whether a download of that window goes on. */
 function downloads(w: { ses: Fake.FakeSession }, contents: Fake.FakeContents | undefined): boolean {
@@ -130,7 +133,7 @@ void test('many fields filled in one answer end the press before like any other 
   const w = await reading()
   const world = w.contents.world
   const looked = JSON.stringify({ address: 'https://op.test/', elements: [{ ref: 1, role: 'button', name: '出力' }, { ref: 2, role: 'textbox', name: '店' }, { ref: 3, role: 'textbox', name: '品' }] })
-  w.contents.world = code => code === BROWSER_SNAPSHOT_SCRIPT ? looked
+  w.contents.world = code => code.endsWith(BROWSER_SNAPSHOT_SCRIPT) ? looked
     : code === browseFocusScript(2) || code === browseFocusScript(3) ? true
       : code === BROWSE_TYPED_VALUE_SCRIPT ? JSON.stringify({ value: 'みほん' }) : code === browseFieldsNowScript([2, 3]) ? '["みほん","みほん"]' : world(code)
   const answers = ['{"do":"click","ref":1}', '{"do":"fill","fields":[{"ref":2,"text":"みほん"},{"ref":3,"text":"みほん"}]}', '{"do":"wait","seconds":1}']
@@ -150,7 +153,7 @@ void test('many fields filled in one answer end the press before like any other 
 void test('a read that was let go is told with its window and its end; one refused, and a write, are not', async () => {
   const w = await reading()
   assert.equal((await w.ses.asks(w.from({ id: 71, url: 'https://op.test/export', resourceType: 'mainFrame' }))).cancel, false)
-  await w.ses.asks(w.from({ url: 'https://evil.test/x' }))
+  await w.ses.asks(w.from({ url: 'http://evil.test/x' }))
   await w.ses.asks(w.from({ url: 'https://op.test/save', method: 'POST' }))
   w.ses.hooks.onCompleted({ id: 71 }, () => {})
   w.ses.hooks.onErrorOccurred({ id: 72 }, () => {})

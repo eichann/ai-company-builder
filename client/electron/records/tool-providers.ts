@@ -9,6 +9,7 @@ import { createWorkStoryTools } from '../features/work-stories/tools'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
+import { createWorkCombinationsTool } from '../features/work-combinations/tool'
 import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
 import { notDownloadedFolders } from '../sync/not-downloaded'
@@ -23,6 +24,7 @@ import type { HeldOutsideWork } from '../../shared/ai-turn-steps/outside-work'
 import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
 import { workProposalProvider } from './work-proposal-tool'
+import { calendarEntryProvider } from './calendar-entry-tool'
 import { paragraphProposalProvider } from './paragraph-proposal-tool'
 import { reminderToolsProvider, type ReminderToolDeps } from '../features/reminders/tools'
 import type { ParagraphRewrites } from '../features/plugins/paragraph-rewrites'
@@ -80,6 +82,13 @@ export interface RecordToolTurn {
   tools?: Pick<TurnTools, 'drive' | 'actionsAtRequest'>
   /** Read tools only this turn gets, handed in by whoever narrowed it (とまり's: features/tomari/turn.ts); absent = none. */
   reads?: readonly RecordToolProvider[]
+  /** The member is in this consultation now (never an unattended step or run, never a turn that only reads); absent = no. */
+  memberPresent?: boolean
+  /**
+   * The AI may bring up new work of the member's own here (「この仕事、説明にまとめておきますか？」): they are in the
+   * consultation and it is theirs to talk in, not one handed work. Absent = no.
+   */
+  mayOfferWork?: boolean
 }
 
 /** The same token seen as a read token: a provider then offers its reads only (the server still decides each call). */
@@ -119,6 +128,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // The member's own calendar, free / taken only (calendar.md "Free slots for the AI"): ACB's own tool, in every turn —
   // a consultation and the automatic 「AI の番」 alike (an unattended step still gets it only when the step names it).
   providers.push((access, signal) => Promise.resolve(createFreeSlotsTools(access, signal)))
+  // Putting an event on their own calendar is the member's press on the 「予定の案」 card: offered only where they are.
+  if (turn.onAppCard && turn.memberPresent) providers.push(calendarEntryProvider(turn.companyId, { onAppCard: turn.onAppCard }))
   // lane A ▲
   // lane B ▼
   // The inbox (来た連絡, inbox.md): read a message's thread on demand, record the judgement (B4).
@@ -137,7 +148,9 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   providers.push((access, signal) => createTaskWaitTools(access, signal))
   // lane C ▲
   // 「仕事の説明」. Only in a company that turned it on: `FEATURE_TOOLS.workStories` (shared/core/features.ts) keeps them out elsewhere.
-  providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal)))
+  providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal, { mayAsk: turn.mayOfferWork === true })))
+  // Examples of what the tools make together. Not in a run: its step already says what to do.
+  providers.push(access => Promise.resolve(access.boundToRun === true ? null : createWorkCombinationsTool()))
   // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
   // carry their 「頼む案」).
   if (turn.reads) providers.push(...turn.reads)

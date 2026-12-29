@@ -40,3 +40,9 @@ it('what the write holds against what it must: another value, one more field, on
   assert.equal(listDiffers(held, sent({ t: ['春'], k: ['本'], x: ['1'] })), 'x')
   assert.equal(listDiffers(held, sent({ t: ['春'] })), 'k')
 })
+it('a chosen option is what the site calls it, code point by code point: the same looking value in another form is another', () => {
+  const chosen = (value: string) => listSent(FRAME, { path: '/shelves/7/books', query: null, fields: new Map([['t', [value]]]) }, undefined, new Map([['t', [['春', value]]]]) as never)
+  const [composed, apart] = ['caf\u00e9', 'cafe\u0301']
+  assert.equal(listDiffers(chosen(composed), chosen(composed)), null)
+  assert.equal(listDiffers(chosen(composed), chosen(apart)), '題名')
+})

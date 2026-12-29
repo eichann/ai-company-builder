@@ -153,7 +153,7 @@ type LedgerRow = {
   actor_kind: LedgerEntry['actorKind']; actor_source: string | null; at: string; note: string; changes: string; attachments: string
   decision: string | null; is_decision: number; type_version: number | null; reverses_version: number | null
   proposed_by: string | null; conversation_id: string | null; receipt: string | null; on_behalf_of: string | null; run_id: string | null
-  procedure: string | null; skills: string | null; via: string | null; asked_by: string | null
+  procedure: string | null; skills: string | null; via: string | null; asked_by: string | null; site_run_id: string | null
 }
 const toLedger = (r: LedgerRow): LedgerEntry => ({
   recordId: r.record_id, version: r.version, action: r.action, fromState: r.from_state, toState: r.to_state, actorId: r.actor_id,
@@ -167,6 +167,7 @@ const toLedger = (r: LedgerRow): LedgerEntry => ({
   ...(r.on_behalf_of ? { onBehalfOf: r.on_behalf_of } : {}),
   ...(r.via ? { via: parseLedgerVia(r.via) } : {}),
   ...(r.asked_by ? { askedBy: r.asked_by } : {}),
+  ...(r.site_run_id ? { siteRunId: r.site_run_id } : {}),
 })
 
 /** A stored `via` (`{ plugin, version }`), or null when it is not that shape. */
@@ -842,7 +843,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     },
     ledger(recordId) {
       const entries = (conn.prepare(`SELECT record_id, version, action, from_state, to_state, actor_id, actor_kind, actor_source, at, note, changes, attachments,
-          decision, is_decision, type_version, reverses_version, proposed_by, conversation_id, receipt, on_behalf_of, run_id, procedure, skills, via, asked_by FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version`)
+          decision, is_decision, type_version, reverses_version, proposed_by, conversation_id, receipt, on_behalf_of, run_id, procedure, skills, via, asked_by, site_run_id FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version`)
         .all(companyId, recordId) as LedgerRow[]).map(toLedger)
       return contents.resolveEntries(recordId, contents.typeOfRecord(recordId), entries)
     },
@@ -872,7 +873,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         skills: e.actorKind === 'ai' ? skillUsesJson(conn, companyId, e.actorId, e.conversationId) : null,
         via: e.via ? JSON.stringify({ plugin: e.via.plugin, version: e.via.version }) : null,
         origin: ledgerOriginOf(e.actorId),
-        askedBy: e.askedBy ?? null,
+        askedBy: e.askedBy ?? null, siteRunId: e.siteRunId ?? null,
       })
       b.flush(e.at)
     },
@@ -897,6 +898,22 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         ORDER BY ${order} LIMIT ?
       `).all(...params) as Parameters<typeof accessRow>[0][]).map(accessRow)
     },
+    belonging({ of, by, final, to }) {
+      const field = `$.${by}`
+      const [parents, given] = 'ids' in to ? ['SELECT value FROM json_each(?)', [JSON.stringify(to.ids)]]
+        : [`SELECT p.id FROM records p JOIN record_state ps ON ps.company_id = p.company_id AND ps.record_id = p.id
+            WHERE p.company_id = ? AND p.type = ? AND p.removed_at IS NULL AND ps.state = ?`, [companyId, to.about, to.state]]
+      // A state that is none (`IS NULL`) is not over: COUNT(*) counts it, the sum does not.
+      return new Map((conn.prepare(`SELECT json_extract(cs.fields, ?) AS parent, json_group_array(c.id) AS ids,
+            COUNT(*) = SUM(coalesce(cs.state IN (SELECT value FROM json_each(?)), 0)) AS settled
+          FROM records c JOIN record_state cs ON cs.company_id = c.company_id AND cs.record_id = c.id
+          WHERE c.company_id = ? AND c.type = ? AND c.removed_at IS NULL AND json_extract(cs.fields, ?) IN (${parents})
+          GROUP BY 1 ORDER BY MAX(cs.updated_at), 1`)
+        .all(field, JSON.stringify(final), companyId, of, field, ...given) as Array<{ parent: string; ids: string; settled: number }>)
+        .map(r => [r.parent, { ids: JSON.parse(r.ids) as string[], settled: r.settled === 1 }]))
+    },
+    removedFrom: ({ of, by, id, since }) => conn.prepare(`SELECT 1 FROM records c JOIN record_state cs ON cs.company_id = c.company_id AND cs.record_id = c.id
+        WHERE c.company_id = ? AND c.type = ? AND c.removed_at >= ? AND json_extract(cs.fields, ?) = ? LIMIT 1`).get(companyId, of, since, `$.${by}`, id) !== undefined,
     candidatePage(filter, afterId, limit) {
       // Keyset by id (no OFFSET): the caller reads every page, so the read check comes before any cap.
       const { where, params } = candidateWhere(filter)
@@ -950,11 +967,11 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     arrivals(ids) {
       if (ids.length === 0) return []
       // The newest row whose state differs from the one before it (a create comes from none): one indexed read per record.
-      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via, asked_by, at FROM record_ledger
+      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via, asked_by, site_run_id, at FROM record_ledger
           WHERE company_id = ? AND record_id = ? AND from_state IS NOT to_state ORDER BY version DESC LIMIT 1`)
       return ids.flatMap(id => {
-        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null; asked_by: string | null; at: string } | undefined
-        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null, askedBy: r.asked_by, at: r.at }] : []
+        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null; asked_by: string | null; site_run_id: string | null; at: string } | undefined
+        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null, askedBy: r.asked_by, siteRunId: r.site_run_id, at: r.at }] : []
       })
     },
     newestEntries(ids, actions) {

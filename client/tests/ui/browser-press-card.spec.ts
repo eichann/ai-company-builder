@@ -38,6 +38,18 @@ test('one press: ［申請する］ sends the press of the registration it shows
   expectNoPageErrors(state)
 })
 
+test('a send the plan did not name: said so, its whole address open, a plain ［送る］ and no claim of what it does', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', unplanned: '1' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card).toContainText('計画になかった送信です')
+  await expect(card.getByText('shop.example.test/api/orders/41/cancel')).toBeVisible()
+  await expect(card).not.toContainText('作る・保存する', { useInnerText: true }) // what is in sight: ［くわしく］ tells the plan's own writes
+  await expect(card.getByRole('button', { name: '申請する' })).toHaveCount(0)
+  await card.getByRole('button', { name: '送る', exact: true }).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+  expectNoPageErrors(state)
+})
+
 test('［やめる］ says no for the registration it shows; nothing is pressed', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
   await page.locator('[data-press-card]').getByRole('button', { name: 'やめる' }).click()
@@ -206,4 +218,32 @@ test('values the card cannot read whole: no ［任せる］ to press', async ({ 
   await openPreview(page, 'browser-inspection-card', q({ frame: '1', own: '41' }))
   await expect(page.getByRole('group', { name: '書き込みのカード' })).toContainText('カードを読み込めませんでした')
   await expect(entrust(page)).toHaveCount(0)
+})
+
+test('the filled page is small on the card, large at one press, and says which part the AI filled; the rows still stand', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', picture: '1' }))
+  const card = page.locator('[data-press-card]')
+  const small = card.getByRole('button', { name: '大きく見る' }).locator('img')
+  await expect(small).toBeVisible()
+  expect((await small.boundingBox())!.height).toBeLessThanOrEqual(162)
+  await expect(card).toContainText('青い枠が、AI が入れた所です。')
+  await expect(card).toContainText('12,000 円')
+  await card.getByRole('button', { name: '大きく見る' }).click()
+  const large = page.getByRole('dialog')
+  expect((await large.locator('img').boundingBox())!.width).toBeGreaterThan((await small.boundingBox())!.width)
+  expect(await calls(page)).toEqual([])
+  await large.getByRole('button', { name: '閉じる' }).click()
+  await press(page).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+  await expect(page.locator('[data-filled-picture]')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('fields that are not on it are counted; one that could not be taken is said, on both cards that ask', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', picture: 'cut' }))
+  await expect(page.locator('[data-filled-picture]')).toContainText('ほか 3 か所は写っていません。')
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: 'unseen', picture: '1' }))
+  await expect(page.locator('[data-promise-ask] [data-filled-picture] img')).toBeVisible()
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: 'unseen', picture: 'failed' }))
+  await expect(page.locator('[data-promise-ask]')).toContainText('入力した画面は写せませんでした。')
 })

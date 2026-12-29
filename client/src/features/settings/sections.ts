@@ -30,9 +30,9 @@ export interface SettingsGroup {
 }
 
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
-  // 「使う記録」 (design 「左レールと記録のオンオフ」 §4): what the member's screen shows.
+  // 「画面に出す物」 (design 「左レールと記録のオンオフ」 §4): what the member's screen shows.
   { id: 'screen', label: '画面', items: [
-    { id: 'records', label: '使う記録' },
+    { id: 'records', label: '画面に出す物' },
   ] },
   { id: 'ai', label: 'AI', items: [
     { id: 'mine', label: 'AI に任せること' },

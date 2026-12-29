@@ -340,8 +340,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
-      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}) })
+      const narrowed = deps.narrowing?.turnOf(conversationId) ?? null
+      // Never an unattended step or run, nor a turn that only reads.
+      const memberPresent = jobProposals === true && !readOnly
+      const reads = narrowed?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
+      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}), memberPresent, mayOfferWork: memberPresent && (narrowed === null || narrowed.mayOfferWork === true) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {
@@ -386,14 +389,14 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
       tools: createWebResearchTools({
         budget: webResearchBudget, conversationId, signal,
         // The member's own agent, read when the call runs (CLI path, environment).
-        run: (input, readerSignal) => runWebReader(agent, { input, signal: readerSignal, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env() } }),
+        run: (input, readerSignal) => runWebReader(agent, { input, signal: readerSignal, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env() } }, deps.config.load().helperModel),
       }),
       instructions: WEB_RESEARCH_INSTRUCTIONS,
     }),
     // 「もう一方の AI に聞く」: the other agent's own CLI and login on this computer, read when asked.
     runSecondOpinion: (target, request) => runSecondOpinion(target, {
       ...request, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env(), claudeInstalled: deps.claudeCli.isInstalled },
-    }),
+    }, deps.config.load().helperModel),
     createReferences: (company, id, signal, onRead) => new ConsultationReferences(deps.history, deps.handoffStore).forTurn(company, id, signal, onRead),
     prepareRecovery: (company, id, messages) => recoveryContext(deps.history.get(company, id), deps.handoffStore.read(company, id), messages),
     onRecovery: (company, id, recovery) => deps.handoffs.recordRecovery(company, id, recovery),

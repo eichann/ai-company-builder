@@ -37,6 +37,8 @@ const MACOS = {
   'tests/voice-polisher.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
   'tests/voice-probe.test.ts': 'spawns through host-process.ts',
   'tests/browser-operator.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
+  'tests/browser-operator-session.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
+  'tests/helper-model-spawn.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   // What a sign-out does to the turn itself runs on Linux too (ipc-sign-out-turns.test.ts, which starts no program).
   'tests/ipc-sign-out-stops-ai.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   // Recursive fs.watch is FSEvents on macOS (members' Macs); Linux's is a
@@ -52,6 +54,8 @@ const MACOS = {
   // the test skips itself there and would pass without guarding anything.
   'tests/browser-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // Watching the AI: whose keyboard it is and whose presses get in are the system's to say.
+  'tests/browser-watch-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The same input for each row of a table, through the app's window to the last row: same reason.
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
   // One row read off a page, entered into another once, and read back there: same reason.
@@ -61,6 +65,9 @@ const MACOS = {
   'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
   'tests/browser-held-window-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // Whether a key or a drag reaches the app or the computer as well as the page.
+  'tests/browser-hands-electron.test.ts': 'launches the real Electron app, which needs a display',
+  'tests/browser-filled-picture-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',

@@ -152,17 +152,17 @@ test('a number of a window that is gone presses nothing on the page shown now', 
   assert.equal(result.staleScreen, null, 'nor are its numbers drawn on a picture of that page')
 })
 
-test('the second window goes with the AI\'s use of the window, and with the window; the person\'s own page opens none', { skip }, () => {
-  assert.deepEqual([result.beforeLeave, result.afterLeave, result.human, result.afterClose], [2, 1, 1, 0])
+test('the second window goes with the AI\'s use of the window, and with the window; the person\'s own page opens one of theirs', { skip }, () => {
+  assert.deepEqual([result.beforeLeave, result.afterLeave, result.human, result.afterClose], [2, 1, 2, 0])
 })
 
-test('while the AI works, the site\'s own window lies behind every app\'s windows and never takes the keyboard, whoever opened the first and even when its page asks for the front; the person\'s own press brings it', { skip }, () => {
+test('while the AI works, the site\'s own window lies behind every app\'s windows and never takes the keyboard, whoever opened the first and even when its page asks for the front; the person\'s own press shows it, still without the keyboard', { skip }, () => {
   // Behind: a level under the ordinary windows, which only a Mac has (browser-window-show.ts).
   const behind = process.platform === 'darwin'
   const each = {
-    opened: { visible: true, behind, left: 0 }, asking: { visible: true, behind, left: 0 }, asked: { behind: false, keyboard: true },
+    opened: { visible: true, behind, left: 0 }, asking: { visible: true, behind, left: 0 }, asked: { behind: false, keyboard: false },
   }
   const { typing, ai, person } = result.front as Record<string, unknown>
   assert.deepEqual([typing, ai, person], [true, each, each])
-  assert.deepEqual((result.front as Record<string, unknown>).empty, { behind, keyboard: true }, 'one still empty is not brought')
+  assert.deepEqual((result.front as Record<string, unknown>).empty, { behind, keyboard: false }, 'one still empty is not brought')
 })

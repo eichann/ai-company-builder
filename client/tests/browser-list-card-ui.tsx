@@ -58,6 +58,9 @@ if (at !== 'rest' && at !== 'before') for (let i = 0; i < (at === 'finished' ? t
 if (at !== 'rest' && at !== 'before') states[12] = { state: 'refused', why: 'サイトの返事：同じ名前の取引先があります' }
 if (params.get('seen') === '1') states[0] = { state: 'done', byPerson: true }
 if (at === 'finished') states[20] = { state: 'done', unseen: true }
+// `page=1`: the rows from the fifth on were seen on the site's own list, which shows no amount; `checking=1`: it is being looked at; `alike=1`: the unseen row had its like there before.
+if (params.get('alike') === '1') states[20] = { state: 'done', unseen: true, alike: true }
+if (params.get('page') === '1') for (const i of Object.keys(states).map(Number)) if (i >= 4 && states[i].state === 'done' && !states[i].unseen) states[i] = { state: 'done', page: { saw: table.columns.slice(0, 2), not: table.columns.slice(2) } as never }
 if (at === 'running') states[22] = { state: 'sending' }
 if (at === 'unknown') states[22] = { state: 'unknown' }
 if (at === 'refusals') { states[20] = { state: 'refused' }; states[21] = { state: 'refused' } }
@@ -84,7 +87,7 @@ const phase: BrowserListView['phase'] = LOOK === 'looking' ? 'first' : at === 'f
 
 /** Main's half stood in for: the first row waits for its press, then the rest; a login stop goes on when the window comes back. */
 let live: BrowserListView = {
-  title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, file: { path: '取引先/一覧.csv', byAi: true }, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }],
+  title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, file: { path: '取引先/一覧.csv', byAi: true }, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }], ...(params.get('chosen') === '1' ? { chosen: [{ column: '種類', from: '仕入', to: '仕入先' }, { column: '種類', from: '外注', to: '外注先' }] } : params.get('chosen') === 'many' ? { chosen: Array.from({ length: 40 }, (_, i) => ({ column: '種類', from: `区分${i + 1}`, to: `取引区分 ${i + 1}` })) } : {}),
   first: { row: 0, nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c, value: table.rows[0][i] })), { column: null, name: 'status', value: 'open' }] },
 }
 if (at.startsWith('live-login')) live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, ...(at === 'live-login' ? { accountUnchecked: true as const } : {}), states }
@@ -115,7 +118,7 @@ function Rest() {
     <main className="min-h-screen bg-bg p-6">
       <div className="mx-auto max-w-3xl">
         <BrowserListCard title={demo?.title ?? (TRAINING ? '研修の席を予約する' : '取引先を登録する')} siteLabel={demo?.site ?? (TRAINING ? '研修の予約サイト' : '取引先の登録サイト')} verb={demo?.verb ?? (TRAINING ? '予約する' : '登録する')}
-          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...DEMO} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
+          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...(params.get('checking') === '1' ? { checking: true as const } : {})} {...DEMO} {...(params.get('for') === '1' ? { about: { line: 'この作業は「架空商事の申し込み」のためです。' } } : {})} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
           onPress={() => calls.push(`press ${JSON.stringify(edits)}`)} onCancel={() => calls.push('cancel')} onPause={() => calls.push('pause')}
           onAnswer={(row, was) => calls.push(`answer ${row} ${was}`)} onOpenSite={() => calls.push('open')} onGoOn={() => calls.push('go on')} />
       </div>

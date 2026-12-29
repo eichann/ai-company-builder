@@ -20,12 +20,14 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { CalendarEntry, CalendarEntryAnswer, CalendarEntryCheck, CalendarEntryWrite } from './calendar-entry'
 import type { FileText } from './file-text'
 import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
+import type { ClaudeModelId } from './agents/registry'
 import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
 import type { StartupRendererReport } from './startup-timeline'
 import type { AppUpdateRequired } from './app-update'
@@ -116,6 +118,7 @@ import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, 
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserWaitingListResult } from './browser-waiting-cards'
+import type { OperatorQuestion } from './browser-stop-answer'
 import type { BrowserListAction, BrowserListResult } from './browser-list-card'
 import type { BrowserAskResult, BrowserPcResult, BrowserSiteReadinessView } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
@@ -747,7 +750,7 @@ export interface IpcInvokeChannels {
   'workSwitches:get': { args: [companyId: string]; result: WorkSwitchesResult }
   /** Turn one on / off (a switch the company does not allow cannot be turned on: `WORK_SWITCH_COMPANY_OFF`). */
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
-  // 「使う記録」: the member's own record switches, with their session (an older server: `unsupported`).
+  // 「画面に出す物」: the member's own record switches, with their session (an older server: `unsupported`).
   'recordSwitches:get': { args: [companyId: string]; result: RecordSwitchesResult }
   'recordSwitches:set': { args: [companyId: string, which: RecordSwitch, value: RecordSwitchValue]; result: RecordSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
@@ -758,6 +761,10 @@ export interface IpcInvokeChannels {
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
   /** Not being able to read the calendar is an empty list with a reason (`data.reason`), not a failure. */
   'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
+  // A consultation's proposed event (calendar-entry.ts): only the member's press on the card puts it (their session).
+  'calendar:checkEntry': { args: [companyId: string, entryId: string, entry: CalendarEntry]; result: CalendarEntryAnswer<CalendarEntryCheck> }
+  'calendar:putEntry': { args: [companyId: string, entryId: string, entry: CalendarEntry]; result: CalendarEntryAnswer<CalendarEntryWrite> }
+  'calendar:removeEntry': { args: [companyId: string, entryId: string]; result: CalendarEntryAnswer<CalendarEntryWrite> }
   // The task list (tasks.ts): read and changed with the member's session in main; the server decides who may.
   'tasks:list': { args: [companyId: string, options?: TaskListOptions]; result: TaskListResult }
   /** The folded 「アーカイブ」: archived tasks, newest first, 20 per call from `cursor` (start: 0 / 0). */
@@ -851,8 +858,8 @@ export interface IpcInvokeChannels {
   'aiTurns:settings': { args: [companyId: string]; result: AutoTurnSettings }
   /** The company's stop policy is confirmed by the server recently: without it no AI turn starts by itself (agent-stop.md). */
   'aiTurns:stopConfirmed': { args: [companyId: string]; result: boolean }
-  /** Take the record's AI turn for this hidden consultation (its first AI action at this version; one PC wins). */
-  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }]; result: AiTurnClaimResult }
+  /** Take the record's AI turn for this hidden consultation (its first AI action at this version; one PC wins). `siteWindows`: the sites whose open window the member pressed to let this run use. */
+  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, siteWindows?: string[]]; result: AiTurnClaimResult }
   /** ［直すのをやめる］: `key` is the ask's `fix:<run id>`, `runId` the open correction as the card read it (null: none yet). */
   'aiTurns:stopCorrection': { args: [companyId: string, key: string, runId: string | null]; result: StopCorrectionResult }
   /** After the automatic turn: done / failed / still in progress → put back to 「AI の番」. */
@@ -971,6 +978,9 @@ export interface IpcInvokeChannels {
   'claudeSignIn:openPage': { args: []; result: boolean }
   'config:getPermissionMode': { args: []; result: PermissionMode }
   'config:setPermissionMode': { args: [mode: PermissionMode]; result: boolean }
+  // The helper jobs' model (「裏で働くAIのモデル」), this computer only
+  'config:getHelperModel': { args: []; result: ClaudeModelId }
+  'config:setHelperModel': { args: [model: ClaudeModelId]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
   // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
   'config:setServerUrl': { args: [url: string]; result: SimpleResult }
@@ -1195,7 +1205,7 @@ export interface IpcInvokeChannels {
   'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
-  'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
+  'browserLines:allowWrite': { args: [companyId: string, cardId: string, seq: number, allow: boolean]; result: BrowserWriteGetResult }
   'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice]; result: BrowserWriteGetResult }
   /** 催促 beside the request on its card: changed, allowed, entrusted afterwards or stopped (a window showing its consultation). */
   'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }
@@ -1209,7 +1219,11 @@ export interface IpcInvokeChannels {
   'browserLists:card': { args: [companyId: string, cardId: string]; result: BrowserListResult }
   'browserLists:act': { args: [companyId: string, cardId: string, action: BrowserListAction]; result: BrowserListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
-  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
+  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn' | { answer: string }]; result: { ok: true } | { ok: false; message: string; waiting?: true } }
+  /** The question of an operator still at work in this consultation, or null (a window showing the consultation reads it while the AI works). */
+  'browserLines:question': { args: [companyId: string, conversationId: string]; result: OperatorQuestion | null }
+  /** The person's reply to it, by the question's id: straight to that operator, kept in main's memory only. */
+  'browserLines:reply': { args: [companyId: string, conversationId: string, id: string, text: string]; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
   'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
   /** 「この PC を登録する」: main makes the key (OS keychain) and registers it; answers the new state only. */
@@ -1477,6 +1491,8 @@ export interface ElectronAPI {
   openClaudeSignInPage: Invoke<'claudeSignIn:openPage'>
   getPermissionMode: Invoke<'config:getPermissionMode'>
   setPermissionMode: Invoke<'config:setPermissionMode'>
+  getHelperModel: Invoke<'config:getHelperModel'>
+  setHelperModel: Invoke<'config:setHelperModel'>
 
   // Server URL config
   getServerUrl: Invoke<'config:getServerUrl'>
@@ -1598,7 +1614,7 @@ export interface ElectronAPI {
   // AI に任せること → 「受信を読む」「AI が自動で進める」.
   getWorkSwitches: Invoke<'workSwitches:get'>
   setWorkSwitch: Invoke<'workSwitches:set'>
-  // 「使う記録」.
+  // 「画面に出す物」.
   getRecordSwitches: Invoke<'recordSwitches:get'>
   setRecordSwitch: Invoke<'recordSwitches:set'>
   // 見られる人 for the lists.
@@ -1607,6 +1623,9 @@ export interface ElectronAPI {
   recreatePluginOperation: Invoke<'pluginOperations:recreate'>
   // 「今日の予定」 for the task list (provider-neutral; no attendee address ever).
   getCalendarToday: Invoke<'calendar:today'>
+  checkCalendarEntry: Invoke<'calendar:checkEntry'>
+  putCalendarEntry: Invoke<'calendar:putEntry'>
+  removeCalendarEntry: Invoke<'calendar:removeEntry'>
   // The task list (やることの一覧).
   getTaskList: Invoke<'tasks:list'>
   getArchivedTasks: Invoke<'tasks:archived'>
@@ -1875,6 +1894,8 @@ export interface ElectronAPI {
   listWaitingBrowserCards: Invoke<'browserLines:waiting'>
   onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
   decideBrowserStop: Invoke<'browserLines:decide'>
+  getOperatorQuestion: Invoke<'browserLines:question'>
+  replyToOperator: Invoke<'browserLines:reply'>
   getBrowserList: Invoke<'browserLists:card'>
   actBrowserList: Invoke<'browserLists:act'>
   getBrowserPc: Invoke<'browserDevice:get'>

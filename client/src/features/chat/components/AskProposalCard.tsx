@@ -9,6 +9,7 @@ import { ASK_PROPOSAL_WORDS as W, askTitleOf, type AskProposalCardRef } from '..
 import { ASK_MATERIAL_WORDS as M } from '../../../../shared/show-to-person'
 import { readMemberName, type MemberNamePort } from '../api'
 import { pressAskProposal, type AskProposalPort } from '../api/askProposal'
+import { openThingLabel } from '../../../../shared/thing-words'
 import { CardAnsweredContext } from '../cardAnswered'
 
 type Person = { kind: 'reading' } | { kind: 'name'; name: string } | { kind: 'gone' } | { kind: 'unknown' }
@@ -80,7 +81,7 @@ export const AskProposalCard = memo(function AskProposalCard({ card, port, headi
         <div className="flex gap-2"><span className="text-text-muted">{W.place}</span><span className="text-text">{placeText}</span></div>
         {card.material && <div className="flex min-w-0 gap-2"><span className="shrink-0 text-text-muted">{M.material}</span><span data-ask-material className="min-w-0 break-all text-text">{card.material}</span></div>}
       </div>
-      {canOpen && card.basis && !finished && <Button size="sm" variant="ghost" className="mt-1" onClick={() => { void runCommand('record.open', { recordId: card.basis!.recordId }) }}>{W.open}</Button>}
+      {canOpen && card.basis && !finished && <Button size="sm" variant="ghost" className="mt-1" onClick={() => { void runCommand('record.open', { recordId: card.basis!.recordId }) }}>{openThingLabel()}</Button>}
       {outcome && <div role={outcome.tone === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[outcome.tone]}`}>{outcome.text}</div>}
       {canOpen && outcome?.recordId && <Button size="sm" variant="ghost" className="mt-1" onClick={() => { void runCommand('record.open', { recordId: outcome.recordId! }) }}>{W.openMade}</Button>}
       {!finished && (

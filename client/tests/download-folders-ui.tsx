@@ -503,6 +503,6 @@ function Preview() {
   )
 }
 
-// Signed in, as the settings always are (「使う記録」 are this account's).
+// Signed in, as the settings always are (「画面に出す物」 are this account's).
 useAuthStore.setState({ user: { id: 'u_me', email: 'yamada@example.com', name: '山田 花子', image: null, emailVerified: true } })
 createRoot(document.getElementById('root')!).render(<Preview />)

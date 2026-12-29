@@ -319,3 +319,16 @@ test('a send with a file: the page\'s own account has no names, so the hold\'s a
   assert.equal(browserRecordingProblem(r.content(), DOMAIN), null)
   for (const secret of [SECRETS.customer, SECRETS.password, SECRETS.answerValue]) assert.equal(JSON.stringify(r.content()).includes(secret), false)
 })
+
+test('another host\'s send and its answer leave only the host\'s name: a login frame of another site is not recorded', () => {
+  const recorder = createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 1_000 })
+  recorder.observe({ kind: 'page', url: `https://${DOMAIN}/login` })
+  recorder.observe({ kind: 'request', id: 'x1', method: 'POST', url: 'https://login.example-idp.test/session/abc', resourceType: 'XHR', contentType: 'application/json', hasBody: true, body: JSON.stringify({ loginName: 'frame-user-9', passphrase: 'frame-pass-9' }) })
+  recorder.observe({ kind: 'response', id: 'x1', status: 200 })
+  recorder.observe({ kind: 'finished', id: 'x1' })
+  recorder.observe({ kind: 'response', id: 'x1', status: 0, json: JSON.stringify({ issued: 'frame-token-9' }) })
+  const { steps, hosts } = recorder.content()
+  assert.deepEqual(steps.map(s => s.kind), ['page'])
+  assert.deepEqual(hosts, [{ host: 'login.example-idp.test', loaded: true }])
+  assert.doesNotMatch(JSON.stringify(recorder.content()), /frame-|loginName|passphrase|issued|session/)
+})

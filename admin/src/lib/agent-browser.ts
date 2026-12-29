@@ -55,13 +55,13 @@ export const BROWSER_SITES_HELP =
  * helpers"); a domain without one uses what the app carries, if anything.
  */
 export const BROWSER_PARTS_NOTE =
-  '画面の表示に使う部品（画像・文字の形など）を読み込む先と、ログインの確かめに使う先は、保存したサイトごとの「詳しい設定」で決めます。書いていないサイトは、アプリに入っている決まりがあればそれを使います。部品の読み込み先からは読み込むだけで、それ以外の通信は止めます。'
+  '新しい版のアプリは、画面の部品を読み込む先やログインの画面の移り先が書いていなくても、ふつうのブラウザと同じように読み込んでログインできます。AI が操作している間は、ほかの先からは読み込むだけで、ページを開くのも送るのも操作するサイトだけです。保存したサイトごとの「詳しい設定」は、古い版のアプリと、社内ネットワークの中の先のために残しています。'
 
 /** A domain's 「詳しい設定」 (the parts hosts and login helpers; agent-browser.md "A domain's parts and login helpers"). */
 export const SITE_PARTS_TITLE = '詳しい設定'
 
 export const SITE_PARTS_INTRO =
-  'サイトを見ながら作業を記録したものを読んで、必要な先だけを書きます。何も書かずに保存すると、このサイトでは部品もログインの補助も使いません（アプリに入っている決まりも使いません）。'
+  '古い版のアプリと、社内ネットワークの中の先のための設定です。新しい版のアプリは、ここに何も書かなくても部品を読み込み、ログインできます。'
 
 /** Shown while the domain has no setting of its own: what the app carries applies. */
 export const SITE_PARTS_APP_DEFAULT_NOTE = 'まだ書いていません。今は、アプリに入っている決まりがあればそれを使います。'
@@ -69,10 +69,10 @@ export const SITE_PARTS_APP_DEFAULT_NOTE = 'まだ書いていません。今は
 export const SITE_PARTS_APP_DEFAULT_BUTTON = 'アプリに入っている決まりに戻す'
 
 export const SITE_PARTS_ASSETS_HELP =
-  'このサイトの画面が、画像・文字の形・見た目の部品を読み込む先です。1行に1つ書きます。読み込むだけで、AI がその先を開いたり、何かを送ったりすることはありません。'
+  'このサイトの画面が、画像・文字の形・見た目の部品を読み込む先です。1行に1つ書きます。'
 
 export const SITE_PARTS_HELPERS_HELP =
-  '人がログインするときだけ使う先です（ログインの確かめの画面など）。書いた道の中だけを使い、AI が操作している間は使いません。'
+  '人がログインするときに使う先です（ログインの確かめの画面など）。古い版のアプリは、書いた道の中だけを使います。AI が操作している間は使いません。'
 
 export const SITE_PARTS_FRAME_LABEL = '画面の中に表示してよい'
 export const SITE_PARTS_POST_LABEL = '確かめの答えを送ってよい'
@@ -173,15 +173,15 @@ export function sitePartsChangeLines(host: string, before: BrowserSiteParts | nu
 export const SIGN_INS_TITLE = 'ログインの時に移る先（会社のアカウントの画面）'
 
 export const SIGN_INS_HELP =
-  'このサイトのログインが、会社のアカウントのログイン画面（別のアドレス）へ移る場合に書きます。書いた先へは、人が自分で操作している間だけ移れます。AI が操作している間は移れず、AI がパスワードや確認コードの画面を見ることもありません。'
+  'このサイトのログインが、会社のアカウントのログイン画面（別のアドレス）へ移る場合の設定です。新しい版のアプリは、ここに書かなくても、人が操作している間は移れます。AI が操作している間は移れません。古い版のアプリと、社内ネットワークの中のログイン画面のために書きます。'
 
-export const SIGN_INS_PATHS_HELP = 'ログインに使う道を1行に1つ書きます（例: /login/）。その先の画面がすべてログインのためのものなら / だけにします。'
+export const SIGN_INS_PATHS_HELP = '古い版のアプリがログインに使う道を1行に1つ書きます（例: /login/）。その先の画面がすべてログインのためのものなら / だけにします。'
 
 /** Where that screen's images and programs come from is the parts setting above, not here. */
-export const SIGN_INS_PARTS_NOTE = 'ログイン画面が読み込む画像やプログラムの読み込み先は、上の「画面の部品を読み込む先」に書いてください。'
+export const SIGN_INS_PARTS_NOTE = '古い版のアプリでは、ログイン画面が読み込む画像やプログラムの先も、上の「画面の部品を読み込む先」に書いてください。'
 
 /** Released apps ignore this setting (their windows keep refusing the move): said where it is edited and saved. */
-export const SIGN_INS_APP_NOTE = '新しい版のアプリから使えます。古いアプリでは、これまでどおりログインの画面へは移れません（危なくはなりません）。'
+export const SIGN_INS_APP_NOTE = 'アプリを新しくすると、この設定がなくてもログインの画面へ移れます。古い版のアプリでは、移れないことがあります。'
 
 export const SIGN_INS_LIMIT = BROWSER_SIGN_IN_LIMITS.providers
 

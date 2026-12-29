@@ -57,8 +57,9 @@ export interface QueuedPluginStep {
   pressed?: true
   /** What its run waited for and goes on from (the server's `PluginStepTurn.goesOnFrom`): a new turn of a record nobody changed. */
   goesOnFrom?: string
-  /** What arrived from outside started it (step-arrival.ts): the server's id of it. */
+  /** What happened for the record started it (step-arrival.ts): the server's id of it, and which kind it was. */
   arrivalId?: string
+  startedBy?: 'arrivals' | 'settled' | 'replies'
 }
 
 /** The step's deliverable folder from the server's answer, else the core's default from its label. */

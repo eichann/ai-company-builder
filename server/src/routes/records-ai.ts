@@ -59,7 +59,7 @@ import { services } from '../composition'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal, stepUndoRefusal } from './record-ai-auth'
 import { withComputed } from './record-ai-computed'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
@@ -69,7 +69,7 @@ import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/appro
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport, pluginSteps } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport, pluginSteps, calendar } = services
 
 const DECISION_NOT_YET = { error: 'この仕事はまだ本人だけのものなので、「決めたこと」は残せません。決めた事は、本人に伝える文に書いてください', code: 'NOT_IN_STEP' }
 
@@ -79,9 +79,11 @@ function named<T>(c: Context, member: Member, result: Outcome<T>) {
   return c.json({ success: true, data: peopleNames.withPeople(member, result.value) }, 200)
 }
 
-recordsAiRoute.get('/types', aiReads, (c) => {
+recordsAiRoute.get('/types', aiReads, async (c) => {
   const h = c.var.holder
-  return answer(c, records.types(h.member, h.run?.id))
+  const result = records.types(h.member, h.run?.id)
+  // Whether the consultation AI may propose a calendar event, riding on what each turn reads first.
+  return answer(c, result.ok ? { ok: true, value: { ...result.value, calendarEntries: await calendar.entriesOffered(h.member.companyId) } } : result)
 })
 
 recordsAiRoute.get('/my-turn', aiReads, (c) => {
@@ -219,7 +221,10 @@ recordsAiRoute.post('/item/:recordId/actions/:action', aiActs, serviceBody, asyn
 
 // The member's own recent change taken back at their request (the engine decides: a member's turn, their own entry, recent).
 recordsAiRoute.post('/item/:recordId/undo', aiActs, serviceBody, async (c) => {
-  const h = c.var.holder
+  const held = await stepUndoRefusal(c, c.var.holder, c.req.param('recordId'), (c.var.body as { version?: unknown } | null)?.version)
+  if (held) return held
+  const h = holderAgain(c, c.var.holder)
+  if (h instanceof Response) return h
   return answer(c, recordEngine.undo(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body))
 })
 
@@ -309,7 +314,7 @@ recordsAiRoute.get('/plugins/:pluginId/operations/:operationId', aiReads, async 
 // Outbound mail: the AI drafts (refs from mail_recipients only); it can never send.
 recordsAiRoute.post('/outbound-recipients', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await outboundMail.recipients(h.member, c.var.body))
+  return answer(c, await outboundMail.recipients(h.member, c.var.body, h.run?.id ?? null))
 })
 
 recordsAiRoute.post('/outbound', aiActs, serviceBody, async (c) => {

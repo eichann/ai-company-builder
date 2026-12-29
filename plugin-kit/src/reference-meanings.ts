@@ -59,7 +59,7 @@ export const REFERENCE_MEANINGS = {
   step: {
     label: '画面に出す手順の名前',
     for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
-    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める。AI が読めるのは、その記録と、それに直接つながった記録、この手順が前に作った物だけ',
+    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める。AI が読めるのは、その記録と、それに直接つながった記録、この手順が前に作った物だけ。合図の後に人がこの手順の actions の操作を1つでもした時は、始まらない（途中なら止まる）。{ all_settled: { of: 数える記録の型, by: 親を指す欄, about: 親の型, state: 待っている状態 } } は、親がその状態で、属する記録が1件以上あり、登録した分は全部が終わりの状態になった時に、親の担当（assignee）の人の AI が始める。AI が読めるのは親と属する記録だけ、書けるのは親だけ。{ mail_reply: { about: 型, personal_info: not_used } } は、その型の記録の担当（assignee）が、その記録について ACB から送ったメールに返信が届いた時に、担当の人の AI が始める。about はメールをつなげる型（implements: [bundle]）。personal_info: not_used は、返信の中の個人情報を使わない業務だという宣言で、書けない業務では使えない。AI が読めるのは返信1通とその記録、書けるのは記録の欄（状態・人・お金は書けない。ほかの人も読む記録には、日付・数・選ぶ欄・はい/いいえ だけで、文は書けない）と返事の下書きだけ',
     missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
@@ -70,7 +70,9 @@ export const REFERENCE_MEANINGS = {
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
+    site_reads: '時刻か議事録で始まる手順（when）が、人がいない回にサイトで読む物：{ skill: 会社の Skill, site: 開くサイト, record: 読む相手の型, takes: { サイトに渡す項目: 記録の欄 }, gives: { 返る項目: 記録の欄（名前が違う物だけ） } }。読むだけ。AI は本体が渡す道具で Skill と記録を選ぶだけで（1回に20件まで。道具の名前は手順書に書かない）、渡す欄はここに書いた物だけ。Skill の必ず要る値（required）が読めなければ、値は1つも渡らない。Skill のサイトか渡す項目が変わったら、ここを直して担当者が受け取り直すまで読まない。tools に records が要る。同じ Skill でも、型が違えば別に書ける。読めなかった記録がある回は「できました」にならず、人に知らせる（ログインが切れていて、まだ何も書いていない時だけ、ログインの後にやり直す）。アプリ 0.8.13 までは、これを書いた版の画面（ui）を出さない。それより新しくこれを知らないアプリでは、画面は出て、この手順が始まらないだけ',
     on_sent: 'メールが送れたら、送った人が押したのと同じように進める操作の名前（for の型の操作。sends が省けないメール1つだけの、start: ai_turn の手順だけ）。例：on_sent: thanked。送る前のカードに「送ると、…に進めます」と出る。届いたか分からない時は進まず、進まなかった時はカードがそう言う。操作は、人が記録の画面から押せて、値もメモも承認も要らず、決めた事として残らない（decision: true でない）物。この手順の AI が自分で記録を動かせる操作は、actions に書けない。Slack の文では進まない',
+    on_result: 'サイトでの作業の結果ごとに、始めた人が押したのと同じように進める操作の名前（for の型の操作。start: person で browser_skills が1つだけの手順だけ）。例：on_result: { done: registered, absent: to_check }。done だけでよく、書かなかった結果では記録はそのまま人の番。書ける結果は done（できた。読み直して確かめた時だけ）、partial（一部だけ）、absent（見つからない）、refused（断られた）の4つ。done のほかは、人が確かめる状態へだけ進められる（この業務の AI の手順が始まる状態と、終わりの状態へは進められない。会社が別に決めた自動の仕事は、人が押した時と同じく、その状態から始まる事がある）。もうある・分からない・人が要る・動かなかった時は書けず、記録はそのまま人の番になる。結果はアプリが決め、サーバーが書き込みの控えと照らす。AI の言葉では進まず、この手順の相談の AI はその記録を自分で進められない（番号などを残す、状態の変わらない操作はできる）。操作の決まりは on_sent と同じ。どの作業がこの記録のためかは、作業を始める時に付く印で決まる。印の無い作業、届いたか分からない書き込みが残る時、同じ待ちの作業どうしで結果が違う時は進まない。今のアプリはまだ結果を伝えないので、伝えるアプリが出るまでは、人が記録の画面で押す。この項目を知らないアプリは、画面（ui）のある版の画面を出さないので、画面のある版には、使う人全員のアプリが新しくなってから書く',
     opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
   },
@@ -276,6 +278,7 @@ export const REFERENCE_MEANINGS = {
     kind: 'example こうなる／counterexample こうならない',
     why: 'なぜ大事か',
     steps: '手順の並び。どのケースも見本の会社の最初の状態から始まる',
+    example: '本人が言った例（省ける）。例: { says: 10台のうち6台だけ届いた → 残り4台と出る, story: { id: 仕事の説明の名前, version: 3 }, start: <id>.sample.json }。承認は、手順・この例・説明の版・見本の会社の中身をまとめて守り、どれかが変わると認め直し',
     approved: '人が書く承認。AI は書かない',
   },
   case_step: {
@@ -301,6 +304,7 @@ export const REFERENCE_MEANINGS = {
     total: '件数',
     writes: 'このケースでつなぎ先に届いた書き込みの数',
     answer: '業務の関数の答え。全部がちょうど同じ',
+    fields: 'read した記録の欄の値。書いた欄だけを比べる。まだ空の欄は null。人と記録は見本の id で書く。例: { as: u-aoki, read: task-000001, expect: { fields: { hours: 4, assignee: u-aoki } } }',
   },
 } as const
 
@@ -366,18 +370,18 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
 
 /**
  * The app's other AI tools, which no unattended step has for a procedure to name: a consultation's, and what the app gives a
- * run by itself (`ask_person`, `arrival_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
+ * run by itself (`ask_person`, `arrival_read`, `site_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
-  'arrival_read', 'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
+  'arrival_read', 'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_event_propose', 'calendar_free_slots',
   'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
   'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reminders_list', 'reminders_show', 'reply_context', 'request_review', 'screen_mark',
-  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'work_story_read', 'work_story_write', 'works_propose',
+  'search_consultations', 'site_read', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'work_story_read', 'work_story_write', 'works_propose',
 ]
 
 /** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */

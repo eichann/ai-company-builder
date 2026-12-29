@@ -26,7 +26,7 @@ import { logErrorName, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface AgentPolicyDeps {
   agentSandbox: Pick<AgentSandboxService, 'policyFor'>
-  agentBrowser: Pick<AgentBrowserService, 'policyFor'> & Partial<Pick<AgentBrowserService, 'sitePartsFor' | 'signInsFor'>>
+  agentBrowser: Pick<AgentBrowserService, 'policyFor'> & Partial<Pick<AgentBrowserService, 'sitePartsFor' | 'signInsFor' | 'readSendsFor'>>
   agentStops: Pick<AgentStopService, 'policyFor'>
   secondOpinion: Pick<SecondOpinionSettingService, 'allowedFor'>
   /**
@@ -69,6 +69,8 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
     // A registered domain's sign-in providers: a field of its own too (never inside `browserParts`, whose shape released
     // apps validate strictly), only when there is one, so a company not using it keeps its answer and version.
     const browserSignIns = deps.agentBrowser.signInsFor?.(member) ?? []
+    // The member's own kept sends for reading: a field of its own, only when there is one.
+    const browserReadSends = deps.agentBrowser.readSendsFor?.(member) ?? []
     // The member's own level per registered domain (agent-browser.md "Keeping a login on disk"): likewise a field of
     // its own, only while their browser part is on (`levelsFor`), so a company not using it keeps its answer and version.
     const browserLevels = deps.browserLevels?.(member) ?? []
@@ -76,6 +78,7 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
       sandbox, stop, secondOpinion, browser,
       ...(browserParts.length > 0 ? { browserParts } : {}),
       ...(browserSignIns.length > 0 ? { browserSignIns } : {}),
+      ...(browserReadSends.length > 0 ? { browserReadSends } : {}),
       ...(browserLevels.length > 0 ? { browserLevels } : {}),
       ...(plugins ? { plugins } : {}),
       ...(pluginTrust ? { pluginTrust } : {}),

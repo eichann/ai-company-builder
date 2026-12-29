@@ -1,6 +1,6 @@
 /**
  * Who made a record (「誰が作ったか」), judged from its ledger: one rule for every place that asks — 「決めること」's
- * 頼まれごと (`decide-list.ts`) and the notices a member's 「使う記録」 leaves out (`server/src/services/record-switch-notices.ts`).
+ * 頼まれごと (`decide-list.ts`) and the notices a member's 「画面に出す物」 leaves out (`server/src/services/record-switch-notices.ts`).
  * Pure: the caller reads the newest `ORIGIN_ACTIONS` entry (`newestEntries`) and hands it in.
  */
 import type { ActorKind, LedgerValue } from './record-ledger'

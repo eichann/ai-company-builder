@@ -12,6 +12,7 @@
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
 import type { PutRight } from './browser-already-there'
+import type { OnPage } from './browser-seen-after'
 import { sameSpelling } from './written-values'
 import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, rowOpen, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
@@ -31,6 +32,8 @@ export interface ListRun {
   pressed: readonly number[]
   /** Chosen at the same press, each on its own card after it (absent: none, or a list kept before this). */
   each?: readonly number[]
+  /** While the first rows go: rows the pages seen so far do not offer, taken when no other is left (absent: none). */
+  later?: readonly number[]
   /** The write is the person's own to send (browser-list.ts `ListPerson`). */
   person?: ListPerson
   /** The rows an earlier list sent: also once the member chose them again. */
@@ -126,7 +129,9 @@ export function nextRow(run: ListRun): number | null {
   const table = listEdited(run.table, run.edits)
   // Whatever is out of the ordinary is not what the others are measured by (which columns are filled is not known yet).
   const odds: ReadonlyMap<number, unknown> = run.person ? listAlone(table, { ...run.person, firsts: [] }) : listOdds(table)
-  const waiting = table.rows.map((_, row) => row).filter(row => waits(run, row))
+  const all = table.rows.map((_, row) => row).filter(row => waits(run, row))
+  const soon = all.filter(row => !run.later?.includes(row))
+  const waiting = soon.length > 0 ? soon : all
   const plain = waiting.filter(row => !odds.has(row))
   // The one least like a row already in: two rows alike leave open which column a value of the site comes from
   // (`listExpected`). No plain row left: an odd one, which its own card shows whole.
@@ -174,15 +179,22 @@ export function skipped(run: ListRun, row: number): ListRun {
   return onward({ ...back, edits: { ...back.edits, go: { ...back.edits.go, [row]: false } } })
 }
 
-/** What became of the row on its way. */
-export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: 'done' | 'refused' | 'not-sent' | 'unknown' }): ListRun {
+/** A row of the one press whose page is not as the first rows' were, nothing of it sent: it goes on its own card after the others. */
+export function aside(run: ListRun, row: number, why: string): ListRun {
+  if (run.phase !== 'running') return run
+  const back = putBack(run, row)
+  return onward({ ...back, states: put(back, row, { state: 'todo', why, own: true }), pressed: back.pressed.filter(r => r !== row), each: [...back.each ?? [], row], missed: 0 })
+}
+
+/** What became of the row on its way. `offered` false: the site has no choice for its cell, which says nothing of the others. */
+export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: 'done' | 'refused' | 'not-sent' | 'unknown' }, offered = true): ListRun {
   if (stateOf(run, row) !== 'sending') return run
   const next: ListRun = {
     ...run, states: put(run, row, { ...now, ...(run.states[row].there ? { there: run.states[row].there } : {}) }), ...(now.state === 'done' ? firstIn(run, row) : {}),
-    missed: now.state === 'done' ? 0 : run.missed + 1,
+    missed: now.state === 'done' ? 0 : offered ? run.missed + 1 : run.missed,
   }
   if (now.state === 'unknown') return stopped(next, { kind: 'unknown', row })
-  if (next.missed >= BROWSER_REQUEST_LIST.refusedInRow) return stopped(next, { kind: 'could-not', why: LIST_WORDS.missed(next.missed, now.why) })
+  if (offered && next.missed >= BROWSER_REQUEST_LIST.refusedInRow) return stopped(next, { kind: 'could-not', why: LIST_WORDS.missed(next.missed, now.why) })
   return onward(next)
 }
 
@@ -195,6 +207,20 @@ export function putBack(run: ListRun, row: number): ListRun {
   else delete states[row]
   return { ...run, states }
 }
+
+/** Seen on the site's own list after they went: only rows the site took that nobody saw in; what was read otherwise stays. */
+export const seenIn = (run: ListRun, rows: Readonly<Record<number, OnPage>>, alike: readonly number[] = []): ListRun => ({
+  ...run, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => {
+    const page = rows[Number(row)]
+    if (!toSee(now)) return [row, now]
+    if (!page) return [row, alike.includes(Number(row)) ? { ...now, alike: true as const } : now]
+    const seen: ListRowNow = { ...now, page }
+    delete seen.unseen
+    return [row, seen]
+  })),
+})
+/** Taken by the site, and nobody saw it there yet. */
+export const toSee = (now: ListRowNow | undefined): boolean => now?.state === 'done' && now.unseen === true && now.read === undefined
 
 /** Stands still: the person, a login, or a reason of its own. What is on its way keeps its own end. */
 export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, phase: 'stopped', stop })

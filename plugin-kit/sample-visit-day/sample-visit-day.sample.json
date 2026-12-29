@@ -1,0 +1,14 @@
+{
+  "today": "2026-12-22",
+  "viewer": "u-mori",
+  "people": [
+    { "id": "u-mori", "name": "森（見本）", "role": "member" },
+    { "id": "u-ueda", "name": "上田（見本）", "role": "member" },
+    { "id": "u-kanri", "name": "管理者（見本）", "role": "admin" }
+  ],
+  "records": [
+    { "id": "visit-000001", "type": "visit", "title": "見本ホール", "state": "asking", "fields": { "assignee": "u-mori", "purpose": "会場の下見" } },
+    { "id": "visit-000002", "type": "visit", "title": "見本スタジオ", "state": "asking", "fields": { "assignee": "u-mori", "purpose": "機材の確認", "answer": "no_day", "terms": true } }
+  ],
+  "real": { "audience": ["u-mori", "u-ueda"] }
+}

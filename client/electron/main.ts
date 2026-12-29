@@ -205,18 +205,22 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
+import { createStepSiteReads, type StepSiteReads } from './features/browser/step-site-reads'
 import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
+import { createOperatorQuestions } from './features/browser/operator-questions'
 import { createReceiveStore } from './features/browser/receive-file'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { createLoginWaits } from './features/browser/login-wait'
+import { createForRecord } from './features/browser/for-record'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
+import { wireChoiceMatch } from './features/browser/choice-match'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
 import { createOpenPart } from './features/browser/part'
 import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
@@ -789,6 +793,8 @@ const readPluginProcedure = createProcedureReader({
 })
 // git for a job's new-files check (no lazy fetch: what is not here is not looked at).
 const jobGit = (cwd: string, args: string[]) => appGit.create(cwd, { GIT_NO_LAZY_FETCH: '1' }).raw(args)
+// Reading a site in a step started by a time: made with the browser's parts, below.
+let stepSiteReads: StepSiteReads | null = null
 const aiTurnClaims = createAiTurnClaims({
   baseUrl: getServerApiUrl,
   cookies: session.cookies,
@@ -809,6 +815,7 @@ const aiTurnClaims = createAiTurnClaims({
   jobs: {
     // A held run keeps the PC from sleeping (the display may still sleep); its release is the runner's, once.
     keepAwake,
+    siteReads: () => stepSiteReads,
     readShelfSkill: async (companyId, item, skill, version) => {
       const got = await shelfClient.content(companyId, { id: item, kind: 'skill', name: skill, department: null, version })
       const file = got.ok ? got.files.find(f => f.path === 'SKILL.md') : undefined
@@ -1171,7 +1178,7 @@ const browserPlans = wireBrowserPlans(ipc, {
   windows: browser,
   stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
   connectors: { declarations: [lstep.declaration], checkers: lstep.checkers, readers: lstep.readers },
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
 })
@@ -1193,24 +1200,34 @@ const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cooki
 // A run stopped at a sign-in while the member is away from ACB: the server tells them outside ACB, once (login-wait.ts).
 const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 onSignOut.forget(() => browserLoginWaits.clear())
-const browserBrowses = wireBrowserBrowse({
+const browserBrowseDeps = {
   receive: () => receiveStore,
   carried: browserCarried,
   part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
-  stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
-  window: (companyId, host) => browser.browseWindow(companyId, host),
-  registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
-  // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
-  openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
+  stopped: (companyId: string) => browserAiStopped(agentControl.policy.stop(companyId)),
+  window: (companyId: string, host: string) => browser.browseWindow(companyId, host),
+  registered: (companyId: string, host: string) => browser.siteNow(companyId, host) !== null,
+  // A window that is not there opens by itself, without the keyboard (agent-browser.md "The window a run needs").
+  openWindow: (companyId: string, host: string, signal: AbortSignal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
+}
+// A read run's login card is taken where a write run's is (`browserLines:decide`), so its press goes on the same way.
+// The cards are made with the write wiring below, which takes this one.
+let browserLoginAsk: ReturnType<typeof wireBrowserWork>['loginAsk'] = () => false
+const browserBrowses = wireBrowserBrowse({ ...browserBrowseDeps, loginAsk: (of, runId, signInAt) => browserLoginAsk(of, runId, signInAt) })
+const pcAsked = createFreshBeforeTurn({ on: browserDevice.enabledFor, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) })
+stepSiteReads = createStepSiteReads({
+  browse: browserBrowseDeps, windows: browser, loginWaits: browserLoginWaits, agent: () => config.authMode(),
+  pcUsable: async companyId => { await pcAsked(companyId); return browserDevice.enabledFor(companyId) },
+  skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill),
 })
 onSignOut.forget(() => browserBrowses.clear())
 // What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
@@ -1232,7 +1249,7 @@ const seenOnSite = createSeenOnSite({
     openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
     windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
     api: browserRunsHttp,
-    operator: () => browserOperatorOf(config.authMode()),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
     cliPath: () => claudeCli.path(),
     parentEnv: () => shellEnv.env(),
     busyWindows: browserPlans.busyWindows,
@@ -1296,7 +1313,11 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
 // The tables a member gives by their own hand, beside what the AI says of them.
 const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
 onSignOut.forget(() => memberGiven.clear())
+// What an operator still at work asks the member, and their reply (this app run's memory only).
+const operatorQuestions = createOperatorQuestions({ userId: session.userId })
+onSignOut.forget(() => operatorQuestions.clear())
 const browserWorks = wireBrowserWork({
+  questions: operatorQuestions,
   reminders: reminderDesk,
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
@@ -1308,7 +1329,7 @@ const browserWorks = wireBrowserWork({
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder, or the server's when this PC has none yet (the name is a valid Skill name; every path through the allowed roots).
@@ -1325,16 +1346,25 @@ const browserWorks = wireBrowserWork({
   attachments: browserAttachments,
 })
 onSignOut.forget(() => browserWorks.clear())
+browserLoginAsk = browserWorks.loginAsk
 // The same input for each row of a table (list-work.ts): each row one run of the write task above; its card's IPC beside it.
 // How far a list went is kept on this PC only, sealed by the OS keychain.
 const browserListStore = createBrowserListStore<KeptList>({ box: secretBox, dir: () => path.join(userDataDir(), 'browser-lists') })
+// A work or a list for the record of a business step: how it ended is told to the server, which moves the record or not.
+const browserForRecord = createForRecord({ api: browserRunsHttp, pendingEnds: browserPendingEnds, userId: session.userId })
+onSignOut.forget(() => browserForRecord.clear())
 const browserLists = wireBrowserLists({
+  forRecord: browserForRecord,
   server: getServerApiUrl,
   userId: session.userId,
   work: input => browserWorks.work(input),
   look: wireAlreadyThere(browserBrowses.browse),
   api: browserRunsHttp,
   store: browserListStore,
+  match: wireChoiceMatch({
+    aiSwitch: browserAiSwitch, stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
+  }),
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })
 onSignOut.forget(() => browserLists.clear())
@@ -1392,12 +1422,13 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     approve: (companyId, runId, planHash) => browserWorks.approve(companyId, runId, planHash),
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
-    allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
+    allow: (companyId, runId, seq, allow) => browserWorks.allow(companyId, runId, seq, allow),
     press: (companyId, runId, seq, pressed, choice) => browserWorks.press(companyId, runId, seq, pressed, choice),
     reminder: (companyId, runId, act) => browserWorks.reminder(companyId, runId, act),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
     waiting: companyId => [...browserWorks.waiting(companyId), ...browserLists.waiting(companyId)],
   },
+  questions: operatorQuestions,
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
     decide: (companyId, cardId, choice) => {
@@ -1751,7 +1782,7 @@ app.whenReady().then(async () => {
         browse: input => browserBrowses.browse(input),
       },
       browserWorks: {
-        available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
+        available: browserWorks.available, work: browserForRecord.work(workWithCarried(browserWorks.work, browserCarried, session.userId)),
         carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
         said: memberGiven.said,
         list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
@@ -1764,7 +1795,7 @@ app.whenReady().then(async () => {
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
-      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserDevice.enabledFor, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
+      browserFreshBeforeTurn: pcAsked,
       // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
       browserPc: createBrowserPcFirst({
         sites: browser.usableHosts, enabledFor: browserDevice.enabledFor,

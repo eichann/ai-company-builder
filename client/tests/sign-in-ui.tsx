@@ -82,6 +82,10 @@ installElectronAPI({
   dismissAppLinkServer: async () => { calls.push(['dismissAppLinkServer']); offered = null },
   getApiKeyStatus: async () => ({ set: true, last4: 'ab12', encryptionAvailable: false, unreadable: true }),
   getPermissionMode: async () => 'auto',
+  getHelperModel: async () => 'sonnet-5-6',
+  setHelperModel: async model => { calls.push(['setHelperModel', model]); return true },
+  setAuthMode: async () => true,
+  getClaudeCodeStatus: async () => claudeStatus,
   getCodexStatus: async () => ({ available: true, authenticated: false, models: [], error: 'Codex にログインしていません' }),
 })
 

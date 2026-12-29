@@ -82,7 +82,7 @@ const WRITERS: BrowserLineWriters = {
   },
 }
 
-function harness(o: { openedFile?: unknown; writers?: BrowserLineWriters; loseAnswer?: boolean; steps?: unknown[]; sites?: Parameters<typeof wireBrowserWriteLines>[1]['sites']; lines?: typeof LINES; extraGet?: (a: string) => { status: number; body: string } | null; frameCards?: Parameters<typeof wireBrowserWriteLines>[1]['frameCards']; stopCards?: Parameters<typeof wireBrowserWriteLines>[1]['stopCards']; confirmWait?: () => Promise<void> } = {}) {
+function harness(o: { openedFile?: unknown; writers?: BrowserLineWriters; loseAnswer?: boolean; steps?: unknown[]; sites?: Parameters<typeof wireBrowserWriteLines>[1]['sites']; lines?: typeof LINES; extraGet?: (a: string) => { status: number; body: string } | null; frameCards?: Parameters<typeof wireBrowserWriteLines>[1]['frameCards']; stopCards?: Parameters<typeof wireBrowserWriteLines>[1]['stopCards']; questions?: Parameters<typeof wireBrowserWriteLines>[1]['questions']; confirmWait?: () => Promise<void> } = {}) {
   const landings = new Map<string, Record<string, unknown>>([['2597458', landing()]])
   const actions = new Map<string, Record<string, unknown>>([['7001', action([21])]])
   const reads: string[] = []
@@ -174,7 +174,7 @@ function harness(o: { openedFile?: unknown; writers?: BrowserLineWriters; loseAn
     sites: o.sites ?? [{ map: site.map, readers: site.readers, addresses: { ...site.addresses, tag: { kind: 'object', path: '/test-tags/{id}' } }, account: site.account, writers: o.writers ?? WRITERS }],
     lines: o.lines ?? LINES, declarations: [lstep.declaration], fetch: fetchFake, openedFile: o.openedFile ?? approvedOpened(),
     ...(o.frameCards ? { frameCards: o.frameCards } : {}),
-    ...(o.stopCards ? { stopCards: o.stopCards } : {}),
+    ...(o.stopCards ? { stopCards: o.stopCards } : {}), ...(o.questions ? { questions: o.questions } : {}),
   })
   // Every event from a window's main frame unless a frame inside it is named (a plugin's or a document's frame).
   const ev = (sender: number, frame = 1) => ({ sender: { id: sender, isDestroyed: () => false, send() {}, mainFrame: { frameTreeNodeId: 1 } }, senderFrame: { frameTreeNodeId: frame } }) as unknown as IpcInvokeEvent
@@ -422,4 +422,18 @@ test('the cards waiting for the member are listed to the main window only (受�
   for (const sender of [2, 3, 99]) assert.equal((await list(sender)).ok, false, `window ${sender}`)
   assert.equal((await list(1, true)).ok, false, 'a frame inside the main window')
   assert.deepEqual(await list(1), { ok: true, cards: [card] })
+})
+
+test('the question of an operator still at work, and the reply to it, pass only through a window showing that consultation', async () => {
+  const replies: unknown[] = []
+  const shown = { id: 'q-1', host: 'shop.example', question: 'どちらにしますか？', options: [], nothingSent: true, until: '' }
+  const h = harness({ questions: { shown: (_c, conversationId) => (conversationId === 'conv-1' ? shown : null), reply: (...a) => { replies.push(a); return { ok: true } } } })
+  assert.equal(await h.call('browserLines:question', 2, 'conv-1'), null)
+  assert.equal(await h.callFromFrame('browserLines:question', 3, 'conv-1'), null)
+  assert.equal((await h.call('browserLines:reply', 2, 'conv-1', 'q-1', 'A')).ok, false)
+  assert.equal((await h.callFromFrame('browserLines:reply', 3, 'conv-1', 'q-1', 'A')).ok, false)
+  assert.deepEqual(replies, [])
+  assert.deepEqual(await h.call('browserLines:question', 3, 'conv-1'), shown)
+  assert.equal((await h.call('browserLines:reply', 3, 'conv-1', 'q-1', 'A')).ok, true)
+  assert.equal(replies.length, 1)
 })

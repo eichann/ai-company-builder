@@ -3,7 +3,7 @@
 // its log told at the end. It knows the site's page and the writer; never the member's card (work-cards.ts) nor what became
 // of the writes (browser-work-outcome.ts).
 import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../../../shared/browser-browse'
-import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, parseWorkAnswer, workMaterial, workPersonButtons, workRefusedWords, type HeldWritePage, type WorkApprovedPlan, type WorkFrame, type WorkPerson } from '../../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, parseWorkAnswer, readHeldWrite, type PlanTimes, workMaterial, workPersonButtons, workRefusedWords, type HeldWritePage, type WorkApprovedPlan, type WorkFrame, type WorkPerson } from '../../../shared/browser-frame-writes'
 import type { WorkStopReason } from '../../../shared/browser-work-outcome'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserRunBudget } from '../../../../shared/core/browser-run-budget'
@@ -16,6 +16,7 @@ import { NO_PAGE_WRITES, operatePage, type PageAttach, type PageOperationEnd, ty
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
+import { ASK_SEND_TOLD, askSendMaterial, createStoppedSends, stoppedSendsMaterial } from '../../../shared/browser-work-tried'
 import { runLogFor } from './run-log'
 
 export interface OperatorDeps {
@@ -60,12 +61,18 @@ export interface OperatorRun {
   items: readonly string[]
   steps: string | null
   adhoc: boolean
+  /** Something goes on by how this work ends: its plan has to say how many writes it means. */
+  counted?: boolean
+  /** The work of such a run that no card said the number for: filled with the operator's own count, said with its first answer. */
+  sends?: { said: PlanTimes[] | null }
   frames: WorkFrame[] | null | (() => WorkFrame[])
   frameRunId: string | null
   /** Told when the app stops operating this run (its deadline), once it started. */
   onDeadline?: (at: number) => void
   /** Awaited once the window is entered, before the operator's first look (the work reads the account marker here). */
   onEntered?: () => Promise<void>
+  /** Asks the person while the page stays open, no later than `until`; true: they replied. Absent: a question ends the run. */
+  askPerson?: (question: { question: string; options: readonly string[] }, until: number) => Promise<boolean>
   cut: AbortController
   current: () => boolean
   whyNot: () => WorkStopReason
@@ -95,6 +102,9 @@ export interface OperatorRun {
   /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
   ran?: { runId: string | null }
 }
+
+/** What is left of the run for the work after a reply: a question is up no later than this before its end. */
+const AFTER_REPLY_MS = 60_000
 
 /** A refusal of the operator run's continue → why the card and the AI say it stopped. */
 const continueStop = (a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): WorkStopReason =>
@@ -242,26 +252,37 @@ export function createOperatorRuns(deps: OperatorDeps) {
     const leaseMs = typeof (answered as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((answered as { leaseMs: number }).leaseMs) && (answered as { leaseMs: number }).leaseMs > 0
       ? (answered as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
     let keeping = false
-    const keepLease = writer ? setInterval(() => {
-      if (keeping || writer.asking() === 0) return
+    /** The person is asked by the operator itself (`askPerson`): no step is taken meanwhile either. */
+    let waiting = false
+    const keepLease = writer || o.askPerson ? setInterval(() => {
+      if (keeping || !(waiting || (writer && writer.asking() > 0))) return
       keeping = true
       void deps.api.runContinue(o.companyId, browseRunId, { wait: true }).catch(() => {}).finally(() => { keeping = false })
     }, Math.max(1, Math.floor(leaseMs / 3))) : null
     let outcome: BrowserRunOutcome = 'failed'
     let reason: BrowserRunEndReason | undefined
     let entered = false
+    /** The preview: what the page tried to send, all of it failed; the action it came after; a send that may have left unseen. */
+    const stoppedSends = createStoppedSends()
+    let acting = 0
+    let mayHaveLeft = false
     try {
       if (!o.current()) { outcome = 'stopped'; reason = 'context-changed'; return { kind: 'end', reason, end: { kind: 'stopped', why: o.whyNot() } } }
       entered = true
       // The preview holds every write and fails it (read only); the work hands each to the writer. A never-read address is refused in both.
       const hooks = {
-        holdWrite: writer ? (held: Parameters<FrameWriter['hold']>[0]) => writer.hold(held) : async () => ({ kind: 'fail' as const }),
+        holdWrite: writer ? (held: Parameters<FrameWriter['hold']>[0]) => writer.hold(held)
+          : async (held: Parameters<FrameWriter['hold']>[0]) => {
+            stoppedSends.add(readHeldWrite({ method: held.method, url: held.url, host: o.host, contentType: held.contentType, body: held.body }), held, acting)
+            o.trail.sendStopped()
+            return { kind: 'fail' as const }
+          },
         neverRead: o.neverReadFits,
         ...(o.accountMarker !== null ? { accountMarker: o.accountMarker } : {}),
         // The window's DevTools connection went while a write was held: nothing more is sent. Unknown only when a page's
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").
-        detached: (originalMayHaveGone: boolean) => { if (originalMayHaveGone) writer?.abandon('detached'); else writer?.close() },
+        detached: (originalMayHaveGone: boolean) => { if (!writer) mayHaveLeft ||= originalMayHaveGone; else if (originalMayHaveGone) writer.abandon('detached'); else writer.close() },
         ...(o.confirmed ? { confirmed: o.confirmed } : {}),
         ...(o.trial ? { trial: true as const } : {}),
       }
@@ -287,10 +308,12 @@ export function createOperatorRuns(deps: OperatorDeps) {
           host: o.host, items: o.items.length, values: o.person.values,
           material: turn => workMaterial({
             phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan,
-            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files,
-            personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], ...turn,
+            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], owesSends: o.sends?.said === null, files: o.attach?.labels ?? o.files,
+            personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], stoppedSends: stoppedSendsMaterial(stoppedSends.list()), askSend: askSendMaterial(writer?.askable() ?? []), ...turn,
           }),
-          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 }),
+          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, frames: typeof o.frames === 'function' ? o.frames() : o.frames, ...(o.counted ? { counted: true } : {}), domain: o.host, files: o.attach?.labels.length ?? 0, ...(o.sends ? { sends: o.sends.said ? 'said' as const : 'owed' as const } : {}), hands: o.operator.hands }),
+          // The first count stands: less said later would pass a part for the whole. It is fixed only of a whole answer.
+          sendCount: said => { if (o.sends) o.sends.said ??= said },
           ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}), ...(o.attach ? { attach: o.attach } : {}),
         },
         writes: writer ? {
@@ -306,12 +329,16 @@ export function createOperatorRuns(deps: OperatorDeps) {
             }
           },
           acting: (n, fill) => { if (o.actions) { o.actions.n = n; o.actions.fill = fill === true } },
-          fillLost: () => writer.fillLost(),
-        } : NO_PAGE_WRITES,
+          fillLost: () => writer.fillLost(), askSend: async n => { const ready = await writer.askSend(n); return { ready, told: ASK_SEND_TOLD[ready ? 'ready' : 'no'] } },
+        } : { ...NO_PAGE_WRITES, acting: n => { acting = n }, halted: () => (mayHaveLeft ? 'in-doubt' : null) },
         going: {
           current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
+        ...(o.askPerson ? { askPerson: async (q: { question: string; options: readonly string[] }) => {
+          waiting = true
+          try { return await o.askPerson!(q, deadline - AFTER_REPLY_MS) } finally { waiting = false }
+        } } : {}),
         record: { trail: o.trail, log },
       })
       if (got.kind === 'end') {
@@ -330,7 +357,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
         }).catch(() => [])
         read.forEach((v, i) => { if (v.value.kind !== 'unsure' || !notHere.includes(i)) o.pageValues?.set(i, v) })
       }
-      return got
+      return stoppedSends.list().length > 0 ? { ...got, sendsStopped: true as const } : got
     } finally {
       if (keepLease) clearInterval(keepLease)
       // Nothing more is held; a write on its way finishes (its result recorded) before the window is given back — unless

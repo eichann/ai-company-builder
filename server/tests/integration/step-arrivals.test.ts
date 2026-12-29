@@ -57,6 +57,8 @@ type Case = typeof ORDER | typeof BOOKING
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let services: any, db: any, app: any
 let kekDir: string, shelfDir: string
+/** A business whose step starts by the other kind (step-settled.test.ts). */
+const SETTLED = 'settled-opening'
 const endpoints: Record<string, { id: string; secret: string }> = {}
 let n = 0
 
@@ -107,6 +109,11 @@ async function begun(x: Case, number = `N-${++n}`, on?: string) {
 }
 const finish = (b: Json) => call(mika.userId, 'POST', co(`/ai-runs/${b.run.id}/finish`), { generation: b.run.generation, outcome: 'done' })
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
+const contentsOf = (id: string) => (JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields) as Json).contents
+async function byHand(id: string, action: string, args: Json) {
+  const by = await services.recordEngine.act(mika, { kind: 'human' }, id, action, { expectedVersion: versionOf(id), args })
+  expect(by.ok, JSON.stringify(by)).toBe(true)
+}
 const noticesOf = (user: string) => (db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'step_not_started'").all(CO, user) as Json[]).map(r => r.dedupe_key as string)
 
 beforeAll(async () => {
@@ -116,6 +123,7 @@ beforeAll(async () => {
   chmodSync(join(kekDir, 'kek'), 0o600)
   shelfDir = makeTempDir('acb-sa-shelf-')
   for (const id of readdirSync(FIXTURES)) cpSync(join(FIXTURES, id), join(shelfDir, `${id}@1.0.0`), { recursive: true })
+  cpSync(join(FIXTURES, '../plugins-settled', SETTLED), join(shelfDir, `${SETTLED}@1.0.0`), { recursive: true })
   Object.assign(process.env, { BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir,
     // The events list is asked of nobody: a port of this machine nothing listens on.
     ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_PORTAL_URL: 'http://127.0.0.1:9', ACB_FAKE_PORTAL_HOST: `${BOOKING.connector}.example`, ACB_FAKE_PORTAL_SERVICE: BOOKING.connector })
@@ -128,7 +136,7 @@ beforeAll(async () => {
   services = (await import('../../src/composition')).services
   app = (await import('../../src/app')).app
   const loaded = await services.pluginShelf.load()
-  expect(loaded.loaded.sort(), JSON.stringify(loaded.refused)).toEqual(readdirSync(FIXTURES).map(id => `${id}@1.0.0`).sort())
+  expect(loaded.loaded.sort(), JSON.stringify(loaded.refused)).toEqual([...readdirSync(FIXTURES), SETTLED].map(id => `${id}@1.0.0`).sort())
 
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, ts(), ts())
@@ -211,8 +219,8 @@ describe('what is heard', () => {
 
   it('what another connection of the same service said is not this one\'s; what arrived is told to nobody but its own run', async () => {
     const b = await begun(ORDER)
-    expect(services.stepArrivals.signal(mika, b.run.id).ok).toBe(true)
-    expect(services.stepArrivals.signal(ren, b.run.id).body.code).toBe('ARRIVAL_NOT_FOUND')
+    expect((await services.stepArrivals.signal(mika, b.run.id)).ok).toBe(true)
+    expect((await services.stepArrivals.signal(ren, b.run.id)).body.code).toBe('ARRIVAL_NOT_FOUND')
     await record(ORDER, 'moved-on', mika.userId)
     await deliver(ORDER, 'moved-on')
     sweep()
@@ -241,7 +249,7 @@ describe('which record, and whose', () => {
     expect(noticesOf(mika.userId).length).toBe(1)
     expect(noticesOf(owner.userId)).toEqual([])
     // It never began: that is what they are told, not that the AI could not finish it.
-    expect(services.stepArrivals.noticeText(CO, noticesOf(mika.userId)[0])).toContain('始められませんでした')
+    expect(services.stepArrivals.noticeText(mika, noticesOf(mika.userId)[0])).toContain('始められませんでした')
     // Counted for who set the business up, with no number of the outside's; to nobody else.
     const counts = await call(owner.userId, 'GET', co(`/plugins/${ORDER.business}/step-arrivals`))
     expect(counts.body.data.stopped).toEqual([{ step: ORDER.step, reason: 'NO_RECORD', count: 1 }, { step: ORDER.step, reason: 'TOO_LATE', count: 1 }])
@@ -379,7 +387,7 @@ describe('what is never begun', () => {
   })
 
   it('the list searches the records once for the step, however many wait, and not at all when none may begin', async () => {
-    for (let i = 0; i < 8; i++) { await record(ORDER, `many-${i}`, mika.userId); await deliver(ORDER, `many-${i}`) }
+    for (let i = 0; i < 8; i++) { await record(ORDER, `share-${i}`, mika.userId); await deliver(ORDER, `share-${i}`) }
     sweep()
     /** What the list answered, and how many times it searched the records of the type. */
     const asked = async () => {
@@ -637,16 +645,58 @@ describe('while its run is going', () => {
     expect((await b.ai('GET', '/approvals')).status).toBe(403)
   })
 
-  it('a write read before another hand changed the record is refused and writes nothing', async () => {
+  it('a write read before another hand changed the record is refused and writes nothing; read again, it may write', async () => {
     const b = await begun(ORDER)
     const read = versionOf(b.recordId)
     const note = (contents: string, expectedVersion: number) => b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion, args: { contents } })
-    const by = await services.recordEngine.act(mika, { kind: 'human' }, b.recordId, 'note_contents', { expectedVersion: read, args: { contents: '先に書いた' } })
-    expect(by.ok, JSON.stringify(by)).toBe(true)
+    // Not the step's own work: a value of another field.
+    setField(b.recordId, 'packed_with', '')
     const late = await note('後から', read)
     expect([late.status, late.body.code]).toEqual([409, 'VERSION_CONFLICT'])
-    expect((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, b.recordId) as Json).fields).toContain('先に書いた')
+    expect(contentsOf(b.recordId)).toBeUndefined()
     expect((await note('読み直して', versionOf(b.recordId))).status).toBe(200)
+  })
+
+  it('a field its person wrote themselves after it arrived keeps their words', async () => {
+    const b = await begun(ORDER)
+    at(Date.now() + 60_000)
+    await byHand(b.recordId, 'note_contents', { contents: '人が書いた' })
+    expect((await b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion: versionOf(b.recordId), args: { contents: 'AI が書いた' } })).status).toBe(403)
+    expect(contentsOf(b.recordId)).toBe('人が書いた')
+  })
+
+  it('what its person did themselves since it arrived is not written over: begun it ends, not begun it does not start; what they did before counts for nothing', async () => {
+    const b = await begun(ORDER)
+    at(Date.now() + 60_000)
+    // Any of the step's actions: the one it was about to do, or another.
+    await byHand(b.recordId, 'pack_with', { packed_with: await record(ORDER, null, mika.userId) })
+    const after = versionOf(b.recordId)
+    expect((await b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion: after, args: { contents: 'AI が書いた' } })).status).toBe(403)
+    expect([versionOf(b.recordId), last().state, last().reason]).toEqual([after, 'stopped', 'RECORD_CHANGED'])
+
+    const id = await record(ORDER, 'hand-first', mika.userId)
+    await byHand(id, 'note_contents', { contents: '前に書いた' })
+    at(Date.now() + 60_000)
+    await deliver(ORDER, 'hand-first')
+    sweep()
+    expect((await turns()).map(t => t.recordId)).toEqual([id])
+    at(Date.now() + 60_000)
+    await byHand(id, 'note_contents', { contents: '人が書いた' })
+    expect(await turns()).toEqual([])
+    expect((await claim(mika.userId, last().id)).status).toBe(404)
+    sweep()
+    expect([last().state, last().reason, noticesOf(mika.userId)]).toEqual(['stopped', 'RECORD_CHANGED', []])
+  })
+
+  it('done by hand after it happened, though it came late (its list is read now and then): not started', async () => {
+    const id = await record(ORDER, 'late-list', mika.userId)
+    const occurredAt = new Date(Date.now() + 60_000).toISOString()
+    at(Date.now() + 120_000)
+    await byHand(id, 'note_contents', { contents: '人が書いた' })
+    at(Date.now() + 60_000)
+    await deliver(ORDER, 'late-list', { occurredAt })
+    sweep()
+    expect(await turns()).toEqual([])
   })
 
   it('stops at once when somebody else is in charge, and is left for them', async () => {
@@ -690,7 +740,21 @@ describe('while its run is going', () => {
     expect(failed.status, JSON.stringify(failed.body)).toBe(200)
     expect([last().state, last().reason]).toEqual(['stopped', 'RUN_STOPPED'])
     expect(noticesOf(mika.userId).length).toBe(1)
-    expect(services.stepArrivals.noticeText(CO, noticesOf(mika.userId)[0])).toContain('終えられませんでした')
+    expect(services.stepArrivals.noticeText(mika, noticesOf(mika.userId)[0])).toContain('終えられませんでした')
     expect((await turns()).length).toBe(0)
   })
+})
+
+it('each kind has its own share of what is listed at once: many of one never keep the other from an app that knows only that', async () => {
+  expect((await services.plugins.install(owner, SETTLED, { version: '1.0.0', keyId: null })).ok).toBe(true)
+  expect((await services.plugins.setEnabled(owner, SETTLED, { enabled: true })).ok).toBe(true)
+  at(Date.now() + 60_000)
+  const made = async (type: string, fields: Json) => (await services.recordEngine.create(owner, { kind: 'human' }, { type, title: `見本 ${++n}`, fields })).value.record.id as string
+  const opening = await made('opening', { assignee: mika.userId })
+  const check = await made('corner_check', { opening_day: opening, assignee: mika.userId })
+  expect((await services.recordEngine.act(mika, { kind: 'human' }, check, 'pass', { expectedVersion: versionOf(check) })).ok).toBe(true)
+  for (let i = 0; i < 21; i++) { await record(ORDER, `kinds-${i}`, mika.userId); await deliver(ORDER, `kinds-${i}`) }
+  sweep()
+  const listed = (await call(mika.userId, 'GET', co('/me/plugin-step-turns'))).body.data
+  expect([listed.arrivals.length, listed.settled.map((t: Json) => t.recordId)]).toEqual([20, [opening]])
 })

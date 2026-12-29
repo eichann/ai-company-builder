@@ -10,9 +10,9 @@ import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
   type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
-import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
+import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
-import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { answerProblemOf, type BrowserTrailFill, type TriedAction, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
 import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
@@ -20,7 +20,8 @@ import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/
 export interface PageOperator {
   /** What it is asked for: a write run's preview has no `fill`. */
   prompt: 'browse' | 'work-preview' | 'work'
-  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string } | { ok: false }>
+  /** `unseen`: the picture did not go along, so nothing is pointed at in it. */
+  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false }>
 }
 
 /** What the loop knows at one step, for the task's material. */
@@ -47,7 +48,9 @@ export interface PageTask {
   /** The person's own values: `<<値N>>` types the N-th. */
   values: ReadonlyArray<{ label: string; value: string }>
   material(turn: PageOperationTurn): unknown
-  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string }
+  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string }
+  /** This time's send count, once one whole answer that carries it was read (a fill's fields, every one). */
+  sendCount?(said: PlanTimes[]): void
   /**
    * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
    * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
@@ -83,6 +86,8 @@ export interface PageWrites {
   acting(n: number, fill?: true): void
   /** A write the page made of such an action is not known to be with the site, so what it entered may not all be there; so for the rest of the run. */
   fillLost(): BrowserFillLost | null
+  /** The operator's `ask_send`: held write `n` (its material's number) whether it may be sent once the person pressed, and what its history says of it. Absent: this task has none. */
+  askSend?(n: number): Promise<{ ready: boolean; told: string }>
 }
 
 /** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
@@ -131,19 +136,22 @@ export interface FileNews {
 
 export interface PageOperation {
   /** The page's window: looked at and acted in, never entered, left or given a way to send here. */
-  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'fieldsNow' | 'inSiteWindow'>
+  win: Pick<BrowserBrowseSurface, 'pageClean' | 'dropRefusedFrames' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'fieldsNow' | 'inSiteWindow'>
   operator: PageOperator
   task: PageTask
   writes: PageWrites
   going: PageOperationGoing
   /** The files the site hands out to the run (file-reading.ts); absent: none is received. */
   files?: FileNews
+  /** Asks the person what the operator cannot find out, while the page stays as it is. True: they replied (the material holds it); absent: never asked here. */
+  askPerson?: (question: { question: string; options: readonly string[] }) => Promise<boolean>
   /** What is kept of it: the trail for the member's card only (its actions in the log's kept form, its reasons, notes and end), the run's log. */
   record: { trail: OperatorTrailRecorder; log: BrowserRunLogStep[] }
 }
 
 /** `framesUnread`: the most frames it could not read on one page it saw (absent: none). */
-export type PageOperationEnd = { framesUnread?: number } & (
+/** `last`: the last thing the operator did, or was refused (null: nothing yet). `sendsStopped`: the page tried to send before the approval. */
+export type PageOperationEnd = { framesUnread?: number; last?: TriedAction | null; sendsStopped?: true } & (
   | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
   | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd })
 
@@ -178,12 +186,14 @@ function nextStep(answer: WorkAnswer, page: BrowserPageSnapshot): NextStep {
  */
 export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   let framesUnread = 0
-  const end = await operate(o, page => { framesUnread = Math.max(framesUnread, page.framesUnread ?? 0) })
-  return framesUnread > 0 ? { ...end, framesUnread } : end
+  const history: BrowserBrowseHistoryEntry[] = []
+  const end = await operate(o, history, page => { framesUnread = Math.max(framesUnread, page.framesUnread ?? 0) })
+  const did = history.at(-1)
+  const last = did ? { do: did.do, outcome: did.outcome, ...(did.why ? { why: did.why } : {}) } : null
+  return { ...end, last, ...(framesUnread > 0 ? { framesUnread } : {}) }
 }
 
-async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => void): Promise<PageOperationEnd> {
-  const history: BrowserBrowseHistoryEntry[] = []
+async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], saw: (page: BrowserPageSnapshot) => void): Promise<PageOperationEnd> {
   let notes = ''
   // What was wrong with the last answer, when it was out of its form (fixed words), or null: told with the next step.
   let retry: string | null = null
@@ -322,7 +332,13 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     // A write that may have been sent without an answer: nothing more in this run.
     if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
-    if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
+    if (!o.win.pageClean()) {
+      // One try at what may be taken out, then the same question again: the guard decides.
+      await o.win.dropRefusedFrames?.()
+      // Stopped meanwhile: that is why it ends, not the frame.
+      if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+      if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
+    }
     const refused = refusedBetween ?? await o.going.nextStep()
     if (refused) return { kind: 'end', reason: refused.reason, end: stopped(refused.why) }
     const looked = o.writes.look()
@@ -342,7 +358,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
     // goes with the page (a press by position is measured in its pixels).
     const image = (await o.win.screenshot?.(shown)) ?? null
-    const page = pageWithScreen(shown, image)
+    let page = pageWithScreen(shown, image)
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     const left = o.going.timeLeft()
     if (left <= 0) return outOfTime()
@@ -361,6 +377,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       continue
     }
     unanswered = 0
+    if (step.unseen) page = pageWithScreen(shown, null)
     const text = operatorAnswerText(step.text, { page, history })
     const parsed = readFillAnswer(text, one => o.task.read(one, page), o.operator.prompt === 'work-preview') ?? o.task.read(text, page)
     if ('problem' in parsed) {
@@ -372,6 +389,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
     retry = null
+    if (parsed.sends) o.task.sendCount?.(parsed.sends)
     if (parsed.notes !== undefined) notes = parsed.notes
     o.record.trail.notes(parsed.notes)
     o.record.trail.unlisted(parsed.unlisted)
@@ -394,11 +412,22 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       // An end on the last step stands: what the file gave is the app's to say.
       if (round < o.going.steps || !(next && 'end' in next)) continue
     }
+    if (answer.do === 'stop' && answer.why === 'need-person' && answer.question && o.askPerson && round < o.going.steps) {
+      // Replied: on from the top, where the writes, the run, the page and its sign-in are all looked at anew.
+      if (await o.askPerson({ question: answer.question, options: answer.options ?? [] })) continue
+      if (o.writes.halted()) return writesHalted()
+      if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+    }
     if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
       o.record.trail.end(answer.do, parsed.reason)
       if (answer.do === 'stop' && answer.why === 'need-login' && o.win.inSiteWindow?.()) return siteWindowLogin()
       // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
       return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.task.host) : null }
+    }
+    if (answer.do === 'ask_send') {
+      const asked = await o.writes.askSend?.(answer.write)
+      history.push({ do: 'ask_send', write: answer.write, outcome: asked?.ready ? 'ok' : 'refused', ...(asked ? { told: asked.told } : {}) })
+      continue
     }
     if (answer.do === 'attach') {
       // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
@@ -428,7 +457,12 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     }
     // A press by position or a typing without a ref: what the window's hit-test finds there now; refused → nothing done.
     const aimed = aimedAction(action) ? (await o.win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
-    if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
+    if (aimed && !aimed.ok) {
+      history.push({ do: action.do, outcome: 'refused', why: aimed.why })
+      o.record.trail.step(browseLogStep(action, page, o.task.host), parsed.reason, action.do)
+      o.record.trail.refused(aimed.why)
+      continue
+    }
     // The answer, and a wait for a write, may have taken what was left.
     if (o.going.timeLeft() <= 0) return outOfTime()
     const logStep = browseLogStep(action, page, o.task.host, aimed)
@@ -451,6 +485,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     if (action.do === 'back') reopen = null
     acted = mayWrite
     const entry = browseHistoryEntry(action, done)
+    if (entry.outcome === 'refused' && entry.why) o.record.trail.refused(entry.why)
     if (again && done.outcome === 'ok' && !(await writeFirst()) && lastPress !== null && o.writes.heldCount() === lastPress.since) {
       Object.assign(entry, { outcome: 'stopped', saved: lost === 'kept-back' ? 'unknown-reopen' : 'unknown' })
       if (lost === 'kept-back') reopen = 'asked'

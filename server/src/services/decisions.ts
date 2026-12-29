@@ -66,7 +66,7 @@ export interface DecisionServiceDeps {
    * by a person or the AI (409 FEATURE_OFF); earlier decisions stay readable. Absent → on.
    */
   enabled?: (companyId: string) => boolean
-  /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
+  /** The member's own 「画面に出す物」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
 }
 

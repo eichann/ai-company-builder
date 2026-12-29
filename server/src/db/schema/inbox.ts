@@ -115,8 +115,11 @@ export function migrateInboxArchiveColumns(conn: Database.Database): void {
  * its normalized From, never the address (the record's from_address is the first message's only) — so her reply can be
  * known to answer the newest one. NULL for our own messages, chat, and rows from before. Added here only (never in the CREATE): every database, new or
  * upgraded, then has the same table (`jobs-schema.test.ts`, `run-subjects-schema.test.ts`).
+ * `automatic` (2026-12-28): 1 for a mail that came in by itself (an automatic reply, a list mail); NULL otherwise and for
+ * rows from before.
  */
 export function migrateInboxMessageSender(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(inbox_messages)').all() as Array<{ name: string }>).map(c => c.name))
   if (!cols.has('from_digest')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN from_digest TEXT')
+  if (!cols.has('automatic')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN automatic INTEGER')
 }

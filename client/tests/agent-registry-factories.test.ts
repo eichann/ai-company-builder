@@ -43,7 +43,7 @@ test('capability-gated entry points refuse an agent without the capability', asy
   const request = { input: { messages: [] }, cwd: '/tmp', env: {}, signal: new AbortController().signal, save: () => {} }
   await assert.rejects(writeAgentHandoff('api-key', request, { getCli: () => '/x' }), /no hand-off memos/)
   const reader = { input: { question: 'q', urls: [] }, signal: new AbortController().signal, host: { getCli: () => '/x', env: {} } }
-  await assert.rejects(runWebReader('api-key', reader), /no Web reader/)
+  await assert.rejects(runWebReader('api-key', reader, undefined), /no Web reader/)
 })
 
 test('one-shot readiness: the API key needs a key; Claude Code only when the caller asks; Codex is always tried', () => {

@@ -200,6 +200,12 @@ test('「それでも送る」: only a one-line reason leaves main; the earlier 
   answer = { status: 409, body: { error: '…', code: 'ALREADY_SENT_FOR_SOURCE', alreadySent: { ...hidden, messageId: earlier.messageId, by: 'm-sato', at: earlier.at } } }
   const anonymous = await api.send('co', draft().id, HASH)
   assert.deepEqual(!anonymous.success && anonymous.alreadySent, { ...hidden })
+  // The permission a refusal asks for reaches the card's button; a name the card has no words for does not.
+  for (const [asked, kept] of [['mail', 'mail'], ['inbox', 'inbox'], ['minutes', 'minutes'], ['drive', undefined]] as const) {
+    answer = { status: 409, body: { error: '…', code: 'RECIPIENTS_UNVERIFIABLE', needsGoogleConsent: asked } }
+    const r = await api.send('co', draft().id, HASH)
+    assert.equal(!r.success && r.needsGoogleConsent, kept, asked)
+  }
 })
 
 test('a stored card keeps 「返事を待つ」 as offered; one stored before (or a reply) offers nothing', () => {
@@ -210,6 +216,7 @@ test('a stored card keeps 「返事を待つ」 as offered; one stored before (o
 })
 
 test('the record a mail moves is kept as the server said it; malformed says nothing', () => {
+  assert.deepEqual([readMailDraft({ ...draft(), answerRead: true })?.answerRead, readMailDraft({ ...draft(), answerRead: 'yes' })?.answerRead], [true, undefined])
   const afterSent = { record: 'さくら商事', action: 'お礼を送った', state: null }
   assert.deepEqual(readMailDraft({ ...draft(), afterSent })?.afterSent, afterSent)
   assert.equal(readMailDraft({ ...draft(), afterSent: { ...afterSent, state: 3 } })?.afterSent, undefined)

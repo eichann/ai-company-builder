@@ -1,6 +1,6 @@
 /**
- * What arrived from outside for a business plugin's step (services/plugins/step-arrivals.ts). A new table only, so an
- * older server ignores it. Part of the one schema run by db/index.ts.
+ * What arrived from outside for a business plugin's step (services/plugins/step-arrivals.ts). New tables only, so an
+ * older server ignores them. Part of the one schema run by db/index.ts.
  */
 export const stepArrivalSchema = `
     -- One row per arrival × plugin step: the same arrival never starts a step twice. What it says stays where it was kept
@@ -27,6 +27,19 @@ export const stepArrivalSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_step_arrivals_waiting ON step_arrivals(company_id, plugin_id, step, received_at) WHERE state = 'waiting';
     CREATE INDEX IF NOT EXISTS idx_step_arrivals_record ON step_arrivals(company_id, record_id) WHERE record_id IS NOT NULL;
+
+    -- One answer to one send starts a step once, however many times the mailbox is read again under another pointer
+    -- (services/plugins/step-reply.ts: the send's id and the answer's Message-ID, never words or an address).
+    -- arrival_id says which row took it.
+    CREATE TABLE IF NOT EXISTS step_arrival_replies (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      send_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      arrival_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, send_id, message_id),
+      FOREIGN KEY (company_id, arrival_id) REFERENCES step_arrivals(company_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_step_arrival_replies_arrival ON step_arrival_replies(company_id, arrival_id);
     -- What is over is over: a row ends once and is never another arrival's.
     CREATE TRIGGER IF NOT EXISTS step_arrivals_end_once BEFORE UPDATE ON step_arrivals
     WHEN OLD.state <> 'waiting' OR NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.plugin_id IS NOT OLD.plugin_id

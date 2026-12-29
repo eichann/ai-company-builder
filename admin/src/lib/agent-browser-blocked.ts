@@ -7,7 +7,7 @@ import type { BrowserBlockedHostItem } from './api'
 export const BLOCKED_TITLE = '止めた外部の読み込み先'
 
 export const BLOCKED_INTRO =
-  'メンバーの PC で、サイトのページが外部から読み込もうとして、止めたものです。広告や追跡のための読み込みも混ざるので、1件ずつ確かめて、必要なものだけ追加してください。追加すると、そのサイトの「詳しい設定」に入ります。'
+  'メンバーの PC で、サイトのページが外部から読み込もうとして、止めたものです。広告や追跡のための読み込みも混ざるので、1件ずつ確かめて、必要なものだけ追加してください。追加すると、そのサイトの「詳しい設定」に入ります。新しい版のアプリは外部の部品を止めないので、追加が要るのは主に古い版のアプリです。'
 
 /** Shown under a program's row: a program runs inside the page with the member's login. */
 export const BLOCKED_PROGRAM_NOTE =

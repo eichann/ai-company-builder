@@ -31,7 +31,7 @@ export interface CorrectionRunDeps {
   stopTurn: (conversationId: string) => void
 }
 
-const OFFLINE = 'サーバーにつながりませんでした。少し待ってから、もう一度押してください。'
+const OFFLINE = '通信できませんでした。少し待ってから、もう一度押してください。'
 const NOT_HERE = 'この手順が、この PC にまだ届いていません。同期してから、もう一度頼んでください。'
 const UNREADABLE = '前の内容をいま読めませんでした。少し待ってから、もう一度頼んでください。'
 const REFUSED = 'いまは直しを始められませんでした。少し待ってから、もう一度頼んでください。'

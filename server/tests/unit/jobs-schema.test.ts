@@ -76,7 +76,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = an earlier receipt, not known).
   google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT', 'private_source INTEGER'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.
-  record_ledger: ['delivery_seq INTEGER', 'origin TEXT', 'asked_by TEXT'],
+  // "The work on a site": the one whose end moved the record there (`on_result`).
+  record_ledger: ['delivery_seq INTEGER', 'origin TEXT', 'asked_by TEXT', 'site_run_id TEXT'],
   // records.md "The AI at the member's request": a member's turn's mark and its count.
   record_ai_tokens: ['member_turn INTEGER', 'asked_closes INTEGER NOT NULL DEFAULT 0'],
   // jobs.md "The set watch (schema 5)": the scheduled job whose approval closed a plugin step's request.
@@ -91,7 +92,7 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // 「返事の下調べ」: what the AI looked up for a draft, per version (never sent).
   outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
-  inbox_messages: ['from_digest TEXT'],
+  inbox_messages: ['from_digest TEXT', 'automatic INTEGER'],
   // services/mail/sent-numbers.ts: the number a sent mail really has.
   outbound_sends: ['sent_number TEXT'],
   // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).

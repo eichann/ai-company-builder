@@ -15,6 +15,7 @@ import { neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../
 import { agentEnv } from './agent-env'
 import { SECOND_OPINION_SYSTEM_PROMPT } from '../../shared/agents/second-opinion'
 import { SECOND_OPINION_MAX_ANSWER, SECOND_OPINION_MAX_OUTPUT, SecondOpinionError, type SecondOpinionJob, type SecondOpinionResult } from './second-opinion-runner'
+import { isClaudeModelUnavailableText } from './model-unavailable'
 
 const MAX_LINE = 2_000_000
 
@@ -53,6 +54,7 @@ export function readClaudeSecondOpinionMessage(message: unknown, state: { answer
   if (m.type === 'result') {
     if (m.is_error || m.subtype !== 'success' || typeof m.result !== 'string' || !m.result.trim()) {
       const text = typeof m.result === 'string' ? m.result : ''
+      if (isClaudeModelUnavailableText(text)) return new SecondOpinionError('model-unavailable', 'second opinion model unavailable')
       if (/log ?in|authenticat|api key/i.test(text)) return new SecondOpinionError('unavailable', 'Claude Code is not signed in')
       if (/usage limit|rate.?limit|429/i.test(text)) return new SecondOpinionError('limited', 'Claude Code usage limit')
       return new SecondOpinionError('failed', `second opinion ended without an answer (${String(m.subtype ?? 'unknown')})`)

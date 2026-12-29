@@ -131,7 +131,7 @@ export async function failureOf(w: RealWorld, c: AcceptanceCase, version: string
 /** One request, as its case makes it; a text when it was refused. */
 export async function ask(w: RealWorld, step: Step, version: string): Promise<Request | string> {
   const known = await pendingIds(w)
-  const failure = await failureOf(w, { file: nameOf(step), name: '承認のお願い', kind: 'example', steps: [step], approved: [], fingerprint: '', approval: 'proposed' }, version)
+  const failure = await failureOf(w, { file: nameOf(step), name: '承認のお願い', kind: 'example', steps: [step], approved: [], example: null, start: null, fingerprint: '', approval: 'proposed' }, version)
   if (failure) return failure
   const id = [...await pendingIds(w)].find(x => !known.has(x))
   return id ? { step, id, may: await approversOf(w, id) } : `${nameOf(step)}: 新しい承認待ちができていません`

@@ -21,13 +21,13 @@ export const WRITE_CARD_LIVE_REFRESH_MS = 2_000
 export const WRITE_CARD_UNSETTLED_REFRESH = Object.freeze({ firstMs: 15_000, firstReads: 8, laterMs: 60_000, laterReads: 8 })
 
 /**
- * How often a write card reads itself again, or null: while a `bf_` card's run goes on (every 2 s), and while the answer
+ * How often a write card reads itself again, or null: while a `bf_` card's run goes on (every 2 s) or it says that it is still being checked (`RecordLine.checking`, which main ends), and while the answer
  * buttons of a write in doubt are up — also once they can be pressed — so an answer given in the card's other window (the
  * main window and the consultation's own window) shows here too (agent-browser.md "A card in its consultation's own
  * window"), backing off by `reads` (how many times it was read for its answer buttons since it was last shown or brought to the front).
  */
 export function writeCardRefreshMs(cardId: string, view: BrowserWriteView | null, pressing: boolean, reads = 0): number | null {
-  if (cardId.startsWith('bf_') && !!view && view.phase !== 'finished' && view.phase !== 'failed') return WRITE_CARD_LIVE_REFRESH_MS
+  if (cardId.startsWith('bf_') && !!view && ((view.phase !== 'finished' && view.phase !== 'failed') || view.about?.checking)) return WRITE_CARD_LIVE_REFRESH_MS
   if (!view?.result?.confirm || pressing) return null
   const r = WRITE_CARD_UNSETTLED_REFRESH
   return reads < r.firstReads ? r.firstMs : reads < r.firstReads + r.laterReads ? r.laterMs : null

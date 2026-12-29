@@ -197,6 +197,8 @@ export interface RecordArrivalRow {
   via: { plugin: string; version: string } | null
   /** An AI's row the member asked for (`LedgerEntry.askedBy`), else null. */
   askedBy: string | null
+  /** The work on a site whose end moved it there (`LedgerEntry.siteRunId`), else null. */
+  siteRunId: string | null
   /** When it was written (the server's clock). */
   at: string
 }
@@ -439,6 +441,15 @@ export interface RecordRepository {
    * after an older server ran). In the caller's transaction; returns the combinations several records share.
    */
   rebuildUniqueKeys(types?: readonly string[]): Array<{ type: string; key: string; recordIds: string[] }>
+
+  /**
+   * The live records of `of` that point by their field `by` at each of these — the given ids, or the live records of
+   * `about` in `state` — and whether all of those are over (in one of `final`). One pass over `of`, however many are asked
+   * about; one that none points at is not in the answer.
+   */
+  belonging(asked: { of: string; by: string; final: readonly string[]; to: { ids: readonly string[] } | { about: string; state: string } }): Map<string, { ids: string[]; settled: boolean }>
+  /** Whether a record of `of` that pointed at `id` by its field `by` was removed at or after `since`. */
+  removedFrom(asked: { of: string; by: string; id: string; since: string }): boolean
 
   /** The record's ledger, oldest first. */
   ledger(recordId: string): LedgerEntry[]

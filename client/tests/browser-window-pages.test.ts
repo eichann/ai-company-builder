@@ -6,16 +6,20 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
 import fs from 'node:fs'
 import path from 'node:path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
-import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
+import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseDropScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
+import { BROWSER_CHOICES_SCRIPT } from '../shared/browser-choices'
+import type { InputPage } from '../electron/browser-window-input'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
-import { browserAccountMarkerScript } from '../shared/browser-browse'
+import { browserAccountMarkerScript, type BrowserBrowseAction, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
+import { BROWSER_FILLED_PLACES_SCRIPT } from '../shared/browser-filled-picture'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
 const go = () => new AbortController().signal
@@ -32,7 +36,10 @@ function page(contents: Fake.FakeContents, path: string, more: { point?: unknown
     [BROWSE_CLICKED_SCRIPT]: { el: { role: 'button', name: '保存' } },
     [BROWSER_FIELD_HEADINGS_SCRIPT]: [['title', more.heading ?? '件名', false]],
   }
-  contents.world = code => (code === browseFocusScript(1) ? true : code in answers ? JSON.stringify(answers[code]) : null)
+  contents.world = asked => {
+    const code = asked.endsWith(BROWSER_SNAPSHOT_SCRIPT) ? BROWSER_SNAPSHOT_SCRIPT : asked
+    return code === browseFocusScript(1) ? true : code in answers ? JSON.stringify(answers[code]) : null
+  }
 }
 const kinds = (contents: Fake.FakeContents) => contents.inputs.map(i => i.type)
 /** The site's second window, there with its page. */
@@ -118,7 +125,8 @@ void test('the site opens its second window: the operator reads, sees and presse
   assert.deepEqual([w, s].map(x => x.contents.debugger.commands.includes('Input.insertText')), [false, true])
   assert.equal(w.win.focused + s.win.focused, 0)
   w.window.focus()
-  assert.deepEqual([w.win.focused, s.win.focused], [1, 1], 'the person asks for it: they see where the AI is')
+  assert.deepEqual([w.win.focused, s.win.focused], [0, 0], 'the person asks while the AI has it: never the keyboard')
+  assert.deepEqual([w.win.shown.at(-1), s.win.shown.at(-1)], ['over the others', 'over the others'], 'they see where the AI is')
 
   // It closes itself between a look and a press.
   s.win.destroy()
@@ -261,6 +269,7 @@ void test('the person\'s wheel in the second window counts as in the first: the 
     w.window.browse.finished?.()
     w.win.emit('hide')
     assert.equal(w.window.leftOver?.(), !wheel)
+    assert.equal(w.window.person?.(), wheel)
     w.window.close()
   }
 })
@@ -285,7 +294,7 @@ function meanwhile(contents: Fake.FakeContents, { last, date }: { last: string |
   contents.world = async code => {
     ran.push(code)
     const answer = date && code === BROWSE_DATE_KIND_SCRIPT ? JSON.stringify('date') : code === browsePutDateScript('2026-12-26') ? true : world(code)
-    if (code === last) await at()
+    if (last !== null && code.endsWith(last)) await at()
     return answer
   }
   return ran
@@ -503,6 +512,154 @@ void test('the page goes on to another while it is drawn or read: no picture of 
   w.window.close()
 })
 
+/** A page of real HTML, asked with the app's own scripts. jsdom has no layout: each button is as high as it comes, all on the screen. */
+function realPage(contents: Fake.FakeContents, body: string, path = '/list') {
+  const w = new JSDOM(`<!doctype html><body>${body}`, { runScripts: 'outside-only', url: `https://op.test${path}` }).window
+  w.Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList
+  w.Element.prototype.getBoundingClientRect = function () {
+    const top = 10 + 20 * [...w.document.querySelectorAll('button')].indexOf(this as HTMLButtonElement)
+    return { x: 10, y: top, left: 10, top, right: 30, bottom: top + 10, width: 20, height: 10 } as DOMRect
+  }
+  w.document.elementFromPoint = (_x, y) => w.document.querySelectorAll('button')[Math.floor((y - 10) / 20)] ?? null
+  w.Element.prototype.scrollIntoView = () => {}
+  w.requestAnimationFrame = f => { setTimeout(f); return 0 }
+  w.Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
+  contents.world = code => w.eval(code)
+  return w.document
+}
+const row = (who: string) => `<li>${who} <button>編集</button></li>`
+const refsOf = (page: BrowserPageSnapshot | null) => page!.elements.map(e => e.ref)
+
+void test('a number stays its element\'s and is given to no other: what an earlier screen called 編集 of A never becomes 編集 of B', async () => {
+  const w = await operated()
+  const { browse } = w.window
+  const doc = realPage(w.contents, `<ul>${row('A')}${row('B')}</ul>`)
+  const [a, b] = refsOf(await browse.snapshot())
+  // A row more, above the others: they keep their numbers, and it has one of its own.
+  doc.querySelector('ul')!.insertAdjacentHTML('afterbegin', row('N'))
+  const [n, ...kept] = refsOf(await browse.snapshot())
+  assert.deepEqual([kept, [a, b].includes(n)], [[a, b], false])
+  // The list scrolled, its rows used again for others: the same buttons, now another person's.
+  const texts = [...doc.querySelectorAll('li')].map(li => li.firstChild!)
+  texts.forEach((t, i) => { t.nodeValue = `${'BCD'[i]} ` })
+  const now = refsOf(await browse.snapshot())
+  assert.deepEqual(now.filter(r => [n, a, b].includes(r)), [])
+  for (const old of [n, a, b]) {
+    const r = await browse.act({ do: 'click', ref: old }, go())
+    assert.deepEqual([r.outcome, r.why], ['refused', 'moved'])
+  }
+  assert.deepEqual(kinds(w.contents), [])
+  assert.equal((await browse.act({ do: 'click', ref: now[0] }, go())).outcome, 'ok')
+  w.window.close()
+})
+
+void test('a number of one page is no element\'s of the next, nor of the window the site opens beside it, nor of the first one again', async () => {
+  const w = await operated()
+  const { browse } = w.window
+  realPage(w.contents, `<ul>${row('A')}${row('B')}</ul>`)
+  const given = refsOf(await browse.snapshot())
+  realPage(w.contents, `<ul>${row('A')}${row('B')}</ul>`, '/next')
+  w.contents.emit('did-navigate', {}, 'https://op.test/next')
+  const next = refsOf(await browse.snapshot())
+  const s = await withSecond(w)
+  realPage(s.contents, `<ul>${row('A')}</ul>`, '/pick')
+  const beside = refsOf(await browse.snapshot())
+  const all = [...given, ...next, ...beside]
+  assert.deepEqual([all.length, new Set(all).size], [5, 5])
+  const r = await browse.act({ do: 'click', ref: given[0] }, go())
+  assert.deepEqual([r.outcome, r.why, kinds(s.contents)], ['refused', 'moved', []])
+  w.window.close()
+})
+
+/** A drag or a key on a page of one button (1): what of it went in, by the window's own input and by the gate's connection. */
+async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; shut?: boolean; stuck?: boolean; late?: boolean; goneOn?: boolean; zoom?: number; code?: (code: string) => unknown } = {}) {
+  const w = await operated()
+  page(w.contents, '/')
+  w.contents.zoom = o.zoom ?? 1
+  const { world } = w.contents
+  w.contents.world = code => {
+    if (code.includes(browseDropScript(50, 60))) return !o.shut
+    return o.code?.(code) ?? (/a\.(at|focus|key)\(/.test(code) ? JSON.stringify({ ok: true, role: 'button', logLabel: 'b' }) : world(code))
+  }
+  await w.window.browse.snapshot()
+  if (o.goneOn) w.contents.emit('did-navigate', {}, 'https://op.test/next')
+  if (o.stuck) w.contents.debugger.answers = method => { if (method === 'Input.dispatchMouseEvent') throw new Error('not taken'); return {} }
+  const order: string[] = []
+  const answers = w.contents.debugger.answers
+  w.contents.debugger.answers = (method, params) => { if (method.startsWith('Input.')) order.push(method); return answers(method, params) }
+  const stop = new AbortController()
+  const { sendInputEvent } = w.contents
+  w.contents.sendInputEvent = input => {
+    sendInputEvent.call(w.contents, input)
+    order.push(String(input.type))
+    if (input.type === 'mouseMove' && input.button === 'left' && !stop.signal.aborted) {
+      if (o.drags) w.contents.debugger.tells('Input.dragIntercepted', { data: { items: [], dragOperationsMask: 1, files: ['/etc/hosts'] } })
+      if (o.stops) stop.abort()
+    }
+    if (o.late && input.type === 'mouseUp') w.contents.debugger.tells('Input.dragIntercepted', { data: { items: [], dragOperationsMask: 1 } })
+  }
+  const r = await w.window.browse.act(action, stop.signal)
+  const sent = w.contents.debugger.sent.filter(c => c.method.startsWith('Input.')).map(c => ({ ...c.params, method: c.method.slice(6) }) as Record<string, unknown>)
+  w.window.close()
+  return { ...r, inputs: w.contents.inputs, sent, order }
+}
+
+void test('a drag is let go whatever happens: where it was meant, or outside the page when it is stopped or may not be dropped; a page\'s own drag never leaves the page, and carries no file of this computer', async () => {
+  const drag = { do: 'drag', x: 5, y: 6, toX: 50, toY: 60 } as const
+  const of = (sent: Array<Record<string, unknown>>, method: string, key: string) => sent.filter(c => c.method === method).map(c => c[key])
+  for (const drags of [false, true]) {
+    const done = await handed(drag, { drags })
+    const last = done.inputs.at(-1)!
+    assert.deepEqual([done.outcome, done.pageWrite, last.type, last.x, last.y], ['ok', false, 'mouseUp', 50, 60])
+    assert.deepEqual(of(done.sent, 'dispatchDragEvent', 'type'), drags ? ['dragEnter', 'dragOver', 'drop'] : [])
+    assert.deepEqual(of(done.sent, 'dispatchDragEvent', 'data').map(d => (d as { files: string[] }).files), drags ? [[], [], []] : [])
+    // The computer's own drag is kept off for as long as this one lasts, and no longer.
+    assert.deepEqual(of(done.sent, 'setInterceptDrags', 'enabled'), [true, false])
+    const cut = await handed(drag, { drags, stops: true })
+    const up = cut.inputs.at(-1)!
+    assert.deepEqual([cut.outcome, up.type, Number(up.x) < 0, of(cut.sent, 'dispatchDragEvent', 'type').includes('drop')], ['failed', 'mouseUp', true, false])
+  }
+  // A zoomed window: every event of a drag, its release too, at the window's point; the page's own stay as they were.
+  const zoomed = await handed(drag, { drags: true, zoom: 2 })
+  assert.deepEqual([zoomed.inputs.at(0)!.x, zoomed.inputs.at(-1)!.type, zoomed.inputs.at(-1)!.x, zoomed.inputs.at(-1)!.y], [10, 'mouseUp', 100, 120])
+  assert.deepEqual(of(zoomed.sent, 'dispatchDragEvent', 'x'), [50, 50, 50])
+  // A drag the page only tells of as it takes the release is ended, not left held.
+  assert.deepEqual(of((await handed(drag, { late: true, stops: true })).sent, 'dispatchDragEvent', 'type'), ['dragCancel'])
+  const shut = await handed(drag, { drags: true, shut: true })
+  assert.deepEqual([shut.outcome, of(shut.sent, 'dispatchDragEvent', 'type'), Number(shut.inputs.at(-1)!.x) < 0], ['failed', ['dragCancel'], true])
+  // A page that never takes the moves is not taken to carry nothing, and one that has not taken the release keeps the
+  // computer's drag off.
+  const stuck = await handed(drag, { stuck: true })
+  assert.deepEqual([stuck.outcome, Number(stuck.inputs.at(-1)!.x) < 0, of(stuck.sent, 'setInterceptDrags', 'enabled')], ['failed', true, [true]])
+  const ordered = await handed(drag, {})
+  const release = ordered.order.indexOf('mouseUp')
+  assert.deepEqual(ordered.order.slice(release), ['mouseUp', 'Input.dispatchMouseEvent', 'Input.setInterceptDrags'])
+  // The other end is looked at before anything goes in: another site's frame there takes nothing.
+  const there = await handed(drag, { code: code => (/a\.at\(50, 60\)/.test(code) ? JSON.stringify({ ok: false, why: 'frame' }) : undefined) })
+  assert.deepEqual([there.outcome, there.why, there.inputs], ['refused', 'frame', []])
+})
+
+void test('a key that selects or deletes goes in by the gate\'s connection alone, never as input the app\'s menu hears; a delete key tells whether the page wrote; neither goes into another document', async () => {
+  for (const [key, wrote] of [['Mod+A', undefined], ['Delete', false], ['Backspace', false]] as const) {
+    const done = await handed({ do: 'key', key })
+    assert.deepEqual([done.outcome, done.inputs, done.sent.map(c => c.method), done.pageWrite], ['ok', [], ['dispatchKeyEvent', 'dispatchKeyEvent'], wrote], key)
+    const gone = await handed({ do: 'key', key }, { goneOn: true })
+    assert.deepEqual([gone.outcome, gone.why, gone.sent], ['refused', 'moved', []], key)
+  }
+})
+
+void test('the system\'s editing command goes with a key only where a key alone does not edit, and the command key is that system\'s', async () => {
+  for (const [mac, modifiers, commands] of [[true, 4, ['selectAll']], [false, 2, undefined]] as const) {
+    const sent: Array<Record<string, unknown>> = []
+    const p = { still: () => true, debugger: { command: async (_m: string, params: Record<string, unknown>) => { sent.push(params); return true } } } as unknown as InputPage
+    // Loaded here: it reaches `electron`, which the stand-in has to be in place for.
+    const { pressEditKey } = await import('../electron/browser-window-input')
+    assert.equal(await pressEditKey(p, 'Mod+A', mac), true)
+    assert.deepEqual([sent[0].type, sent[0].modifiers, sent[0].commands, sent[1].type], ['rawKeyDown', modifiers, commands, 'keyUp'])
+  }
+})
+
 void test('an element that is not any more what the operator was shown (the page moved on) is not pressed', async () => {
   const w = await operated()
   page(w.contents, '/')
@@ -677,7 +834,7 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   const pressed = press('f')
   await until(() => held.length === 1)
   const from = held[0].page!
-  assert.deepEqual(Object.keys(from).sort(), ['behind', 'entered', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
+  assert.deepEqual(Object.keys(from).sort(), ['behind', 'choices', 'entered', 'gone', 'headings', 'picture', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
   assert.equal((await from.headings())?.get('title')?.heading, '件名')
   assert.equal((await from.words())?.lines[0].places[1], '1,200')
   assert.equal(typeof login, 'string')
@@ -692,6 +849,30 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   c.loaded()
   await pressed.stop()
   w.window.close()
+})
+
+void test('the picture of a page whose form is held: closed parts are told from before the press, for the page answers nothing of itself then; one with fields in them, or never looked at, gives none', { timeout: 20_000 }, async () => {
+  const input = { localName: 'input', backendNodeId: 7 }
+  for (const [root, filled, shown] of [
+    [{ localName: 'html', children: [input] }, true, true],
+    [{ localName: 'div', shadowRoots: [{ shadowRootType: 'closed', children: [input] }] }, true, false],
+    [{ localName: 'html' }, false, false],
+  ] as const) {
+    const { w, c, held, press } = await heldForm()
+    const { world } = c
+    const fields: EnteredField[] = filled ? [{ key: 'title', name: 'title', heading: '件名', how: 'typed', value: 'a', words: 'a', here: true }] : []
+    c.world = code => (code === BROWSER_FILLED_PLACES_SCRIPT ? JSON.stringify({ view: [400, 300], scroll: [0, 0], fields: [{ name: 'title', box: [10, 10, 100, 20], around: null }], hidden: [] })
+      : code === browserEnteringScript({ do: 'press', ref: 1 }) ? JSON.stringify({ fields, words: '' }) : world(code))
+    // Chromium keeps what is asked of a page itself until its held navigation is over.
+    c.debugger.answers = method => (method === 'Page.captureScreenshot' ? { data: 'AAAA' } : method !== 'DOM.getDocument' ? {} : c.loading ? new Promise(() => {}) : { root })
+    const pressed = press('f')
+    await until(() => held.length === 1)
+    const picture = await held[0].page!.picture!(new Set(['title']))
+    assert.equal(typeof picture === 'object' && picture !== null, shown, JSON.stringify(picture))
+    c.loaded()
+    await pressed.stop()
+    w.window.close()
+  }
 })
 
 void test('what a page does with the call for a reading: kept, too late, or guessed before it came, nothing is read; what the page answers itself is used for nothing', async () => {
@@ -965,4 +1146,58 @@ void test('a choice made in the site\'s second window, which closes over it, is 
   await until(() => held.length === 1)
   assert.deepEqual(await held[0].page!.entered!(), [picked])
   w.window.close()
+})
+
+void test('what a field offers to choose from is as its page says it at the write; a page that only repeats the choice has the last one seen, and a page that does not answer has none', { timeout: 10_000 }, async () => {
+  const { held, work } = holding()
+  const w = await operated(work)
+  const { browse } = w.window
+  const offers = (c: Fake.FakeContents, answer: string | null) => {
+    page(c, '/')
+    const { world } = c
+    c.world = code => (code === BROWSER_CHOICES_SCRIPT ? answer : world(code))
+  }
+  const now = async () => { const v = await held.at(-1)!.page!.choices!(); return v && [...v] }
+  offers(w.contents, '{"offers":[["what",[["前の言葉","1"]]]],"repeats":[]}')
+  await browse.snapshot()
+  offers(w.contents, '{"offers":[["what",[["安全の基本","1"]]]],"repeats":[]}')
+  sends(w.contents, 'a', false)
+  await until(() => held.length === 1)
+  assert.deepEqual(await now(), [['what', [['安全の基本', '1']]]])
+  offers(w.contents, null)
+  assert.equal(await now(), null, 'it has a choice, and does not say what it offers')
+  offers(w.contents, '{"offers":[],"repeats":[]}')
+  assert.deepEqual(await now(), [], 'it had the field as its write was held, and has it no more')
+  offers(w.contents, '{"offers":[["what",[["安全の基本","1"]]]],"repeats":[]}')
+  await browse.snapshot()
+  // Its confirmation only repeats it.
+  w.contents.emit('did-navigate', {}, 'https://op.test/confirm')
+  offers(w.contents, '{"offers":[],"repeats":["what"]}')
+  await browse.snapshot()
+  sends(w.contents, 'b', false)
+  await until(() => held.length === 2)
+  assert.deepEqual(await now(), [['what', [['安全の基本', '1']]]])
+  assert.deepEqual([...browse.choices!()], [['what', [['安全の基本', '1']]]])
+  // A later page with a field of its own by that name, which offers nothing.
+  w.contents.emit('did-navigate', {}, 'https://op.test/other')
+  offers(w.contents, '{"offers":[],"repeats":[]}')
+  sends(w.contents, 'c', false)
+  await until(() => held.length === 3)
+  assert.deepEqual(await now(), [], 'what another page offered is not taken for it')
+  await browse.leave()
+  assert.equal(await browse.enter(() => false, work), true)
+  assert.deepEqual([...browse.choices!()], [], 'a new use knows none of it')
+  w.window.close()
+})
+
+// Measured in Electron: sent 400,200 into a window at zoom 1.25, the page got 320,160 — a press checked on one thing landed
+// on another. A site's window keeps the zoom its member set (⌘+ / ⌘−).
+void test('a press is put where the page has the point, whatever the zoom of the window', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  w.contents.zoom = 1.25
+  await w.window.browse.snapshot()
+  assert.equal((await w.window.browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  assert.deepEqual(w.contents.inputs.map(i => [i.type, i.x, i.y]), ['mouseMove', 'mouseDown', 'mouseUp'].map(type => [type, Math.round(POINT.x * 1.25), Math.round(POINT.y * 1.25)]))
+  await w.window.browse.leave()
 })

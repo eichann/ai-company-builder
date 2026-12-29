@@ -1,4 +1,4 @@
-// 設定 → 使う記録 (design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2): the member's own choice, per kind of record, of
+// 設定 → 画面に出す物 (design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2): the member's own choice, per kind of record, of
 // what their screen shows. 会議 has a third value, 画面に出さずに読む (`hidden`), said as it is. A kind the company does not
 // use (「使う機能」) is not offered. The server decides and answers `show` / `runs`; this only shows and asks.
 import { SpinnerGap } from '@phosphor-icons/react'
@@ -33,7 +33,7 @@ export function RecordSwitchesSection({ companyId, features }: { companyId: stri
   const offered = RECORD_SWITCHES.filter(w => features[RECORD_SWITCH_FEATURE[w]] && switches?.switches[w])
   return (
     <div data-record-switches className="space-y-5 px-8 pb-8 pt-7">
-      <SectionHeader title="使う記録" description="あなたの画面に出す記録を選びます。ほかの人の画面は変わりません。オフにしても記録は消えず、探す・リンクからは開けます。" />
+      <SectionHeader title="画面に出す物" description="あなたの画面に出す記録を選びます。ほかの人の画面は変わりません。オフにしても記録は消えず、探す・リンクからは開けます。" />
       {status === 'loading' ? (
         <div className="flex items-center gap-2 py-10 text-body text-text-muted"><SpinnerGap size={16} className="animate-spin" />{CALM.loading}</div>
       ) : status === 'unsupported' ? (

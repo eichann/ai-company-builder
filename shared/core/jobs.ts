@@ -26,6 +26,7 @@ import { PLUGIN_STEP_TOOLS } from './plugin-flow-declaration'
 import { deliverableFolderProblem } from './plugin-step-runs'
 import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
+import { readStepSiteReads, type StepSiteRead } from './step-site-reads'
 import { isInt, isObj, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 import {
   isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseStepEventTrigger, parseTimeTrigger,
@@ -190,6 +191,11 @@ export const JOB_SET_FIRST_READ_LOCK = 'set_first_read'
  */
 export const JOB_STEP_EVENT_LOCK = 'plugin_step_event'
 /**
+ * The app's lock for a business plugin's step that reads a site (`JobStepRun.siteReads`): an app names it beside `plugin_step`
+ * only when this PC can read one with nobody there. Any other app would start its AI and have nothing to read with.
+ */
+export const JOB_STEP_SITE_LOCK = 'plugin_step_site'
+/**
  * How long an event occurrence run by the PC waits for the responsible person's app by default (owner memo D6: one day;
  * `missed.expiresAfterMinutes`). The admin form's default (stage 4b-3); the parser keeps the range of every job.
  */
@@ -253,6 +259,8 @@ export interface JobStepRun {
   creates: string[]
   /** The 業務の関数 the run may ask. Written only when there is one: every other definition stays byte for byte what it was (absent = none). */
   computes?: string[]
+  /** What the run may read on a site (step-site-reads.ts). Written only when there is one, like `computes`. */
+  siteReads?: StepSiteRead[]
 }
 export type JobStepProcedure = { source: 'plugin'; fingerprint: string } | { source: 'company_skill'; skill: string; fingerprint: string }
 
@@ -578,7 +586,8 @@ const STEP_RUN_LIST_MAX = 50
 /** Schema 7's run (`JobStepRun`): every key, every word from its own list. */
 function parseStepRun(v: Obj, problems: string[]): JobStepRun | null {
   const asks = Object.prototype.hasOwnProperty.call(v, 'computes')
-  if (!keysExactly(v, ['kind', 'plugin', 'step', 'procedure', 'tools', 'actions', 'creates', ...(asks ? ['computes'] : [])], 'run', problems)) return null
+  const looks = Object.prototype.hasOwnProperty.call(v, 'siteReads')
+  if (!keysExactly(v, ['kind', 'plugin', 'step', 'procedure', 'tools', 'actions', 'creates', ...(asks ? ['computes'] : []), ...(looks ? ['siteReads'] : [])], 'run', problems)) return null
   const start = problems.length
   if (typeof v.plugin !== 'string' || !PLUGIN_ID_RE.test(v.plugin) || v.plugin.length > 40) problems.push('run.plugin.BAD')
   if (typeof v.step !== 'string' || !ONTOLOGY_NAME_RE.test(v.step)) problems.push('run.step.BAD')
@@ -604,10 +613,12 @@ function parseStepRun(v: Obj, problems: string[]): JobStepRun | null {
   if (!creates) problems.push('run.creates.BAD')
   const computes = asks ? uniqueStrings(v.computes, c => ONTOLOGY_NAME_RE.test(c), STEP_RUN_LIST_MAX) : null
   if (asks && !computes?.length) problems.push('run.computes.BAD')
-  // What it changes, makes and computes goes through its record tools.
-  if (tools && !tools.includes('records') && ((actions?.length ?? 0) > 0 || (creates?.length ?? 0) > 0 || asks)) problems.push('run.NEEDS_RECORDS')
+  const siteReads = looks ? readStepSiteReads(v.siteReads) : null
+  if (looks && !siteReads) problems.push('run.siteReads.BAD')
+  // What it changes, makes, computes and reads for goes through its record tools.
+  if (tools && !tools.includes('records') && ((actions?.length ?? 0) > 0 || (creates?.length ?? 0) > 0 || asks || looks)) problems.push('run.NEEDS_RECORDS')
   if (problems.length > start || !procedure || !tools || !actions || !creates) return null
-  return { kind: 'plugin_step', plugin: v.plugin as string, step: v.step as string, procedure, tools, actions, creates, ...(computes ? { computes } : {}) }
+  return { kind: 'plugin_step', plugin: v.plugin as string, step: v.step as string, procedure, tools, actions, creates, ...(computes ? { computes } : {}), ...(siteReads ? { siteReads } : {}) }
 }
 
 /** The empty grant: a triggered step's job grants nothing in a job's words (its ceiling is its run's, `JobStepRun`). */
@@ -1125,7 +1136,7 @@ export const JOB_OUTCOME_CODES = [
   // 4b-4 PR2, a set watch's occurrence (schema 5): its combination is no longer one of `JOB_SET_WATCH_OPENED` (a line taken
   // out: its jobs stop), or the meeting it was made for is no longer the record's (the meeting link changed).
   'SET_WATCH_NOT_OPENED', 'SET_WATCH_MEETING_CHANGED',
-  // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
+  // 「画面に出す物」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
   // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
   'RECORD_SWITCH_OFF',
   // 2c, a business plugin's step started by a meeting's minutes (schema 7 `step_event`): skipped at once and told to the
@@ -1140,7 +1151,7 @@ export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
  * before it ran out, and the responsible person's ACB was not heard from since its time / was; the others are what the app
  * said when it gave the run back (`client/electron/features/ai-turns/job-runs.ts`). Never a judgement said as fact.
  */
-export const JOB_RUN_APP_CAUSES = ['PROCEDURE_NOT_HERE', 'NOT_SYNCED', 'OFFLINE', 'CLOCK_NOT_TRUSTED'] as const
+export const JOB_RUN_APP_CAUSES = ['PROCEDURE_NOT_HERE', 'NOT_SYNCED', 'OFFLINE', 'CLOCK_NOT_TRUSTED', 'SITE_NOT_READ', 'SITE_NOT_FOUND'] as const
 export const JOB_STOP_CAUSES = ['NO_APP_ACTIVITY', 'APP_NOT_TAKEN', ...JOB_RUN_APP_CAUSES] as const
 export type JobStopCause = typeof JOB_STOP_CAUSES[number]
 export function isJobStopCause(v: unknown): v is JobStopCause {

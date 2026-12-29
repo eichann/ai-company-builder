@@ -1,0 +1,39 @@
+# What unguarded-calls.mjs leaves out when it counts the app's rules in the middle of browser work (browser-word-pattern,
+# browser-word-list, browser-tool-arg). What belongs here: the bottom layer (what is sent is compared, which site is
+# allowed, logins, secrets), what is no rule about a page (the app's own notation and its own sentences), and what a machine
+# can say for certain.
+# One line each: `file | 理由`, `file#name | 理由` (the top-level declaration it stands in), `file#schema.field | 理由`.
+# Any other rule about how a page is read goes away, and the AI reads instead.
+client/shared/browser-access.ts | 下：使ってよいサイトを頼む・許可する
+client/shared/browser-attach.ts | 下：サイトへ送るファイルの照合と、限られたフォルダの名前を隠すこと
+client/shared/browser-device.ts | 下：この PC の登録（許可）
+client/shared/browser-entered.ts | 下：送る中身と、本人が見た・言った値の照合
+client/shared/browser-line-writes.ts | 下：送る中身の照合と承認のカード
+client/shared/browser-list-places.ts | 下：表の行と、送る中身の照合
+client/shared/browser-runner.ts | 下：承認された計画と、送る中身の照合
+client/electron/features/browser/access.ts | 下：使ってよいサイトを頼む・許可する
+client/electron/features/browser/attach-files.ts | 下：サイトへ送るファイルの照合
+client/electron/features/browser/device.ts | 下：この PC の登録（許可）
+client/electron/features/browser/frame-writes.ts | 下：送る前に1つずつ止めて照合する
+client/electron/features/browser/kept-logins.ts | 下：ログインの保管
+client/electron/features/browser/login-wait.ts | 下：ログイン待ちの知らせ
+client/electron/features/browser/runner.ts | 下：承認された計画と、送る中身の照合
+client/electron/features/browser/write-line-runner.ts | 下：送る中身の照合
+client/electron/features/browser/write-lines.ts | 下：送る中身の照合と承認のカード
+client/shared/browser-browse-script.ts#BROWSER_ONE_TIME_CODE_WORDS | 下：ログインの確認コードの欄で止まる
+client/electron/features/browser/carried-values.ts#MORE_SECRET_WORDS_RE | 下：秘密の欄の値を運ばない
+client/shared/browser-frame-writes.ts#plainLabel | 下：本人が言った値の見出しと、送る欄の見出しの照合
+client/shared/browser-frame-writes.ts#WORK_VALUE_MARK_RE | アプリの記号 <<値N>>
+client/shared/browser-frame-writes.ts#WORK_VALUE_MARK_ANYWHERE_RE | アプリの記号 <<値N>>
+client/shared/browser-frame-writes.ts#VALUE_MARK_IN_WORDS_RE | アプリの記号 <<値N>> を、カードに出す時に値へ戻す
+client/shared/browser-carried.ts#CARRIED_REF_RE | アプリの記号 <<読んだ値N>>
+client/shared/browser-carried.ts#REF_RE | アプリの記号 <<読んだ値N>>
+client/shared/browser-carried.ts#looksLikeRef | アプリの記号 <<読んだ値N>>
+client/shared/browser-carried.ts#NOTE_LINE_RE | アプリが書いた経緯の1行を読み戻す
+client/shared/browser-list.ts#listVerb | カードのボタンの言葉の活用
+client/electron/features/browser/list-work.ts#fact | アプリが書いた文の頭を外す
+client/shared/browser-already-there.ts#readAlreadyThere | アプリが書いた区切りの文（何ページ目か）を、根拠の行に使わせない
+client/shared/browser-part-read.ts#dayMeant | 機械で言い切れる事：AI が読んだ日付の年・月・日が、画面の文字の数と合うか
+client/shared/browser-seen-after.ts#dayOf | 下の段の照合：マスの全部が日付の時だけ、年・月・日・曜日・時刻を数として比べる（機械で言い切れる事）
+client/electron/browser-request/inspect-tool.ts#browserWorkSchema.for_record | 下：その記録を進めてよいかはサーバーが決める（許可）
+client/electron/features/browser/page-values.ts#SECRET_WORDS | 下：秘密らしい行は、送った後の画面の文をカードに出す時に落とす

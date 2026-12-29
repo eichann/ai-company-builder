@@ -56,6 +56,9 @@ export interface OutboundMailWiringDeps {
   concerned: OutboundMailDeps['concerned']
   /** Whether a run's step sends one mail (its `sends:` as the plugin is installed now). */
   oneMailOfRun: OutboundMailDeps['oneMailOfRun']
+  /** What an answer to a mail starts (services/plugins/step-arrivals.ts, built later: called only after construction). */
+  replyBound: NonNullable<OutboundMailDeps['replyBound']>
+  readsAnswers: NonNullable<OutboundMailDeps['readsAnswers']>
   /** Whether a job of the member waits for them to finish their meeting's review themselves (the jobs' own answer). */
   reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
   /** The plugins' steps hear that the member sent what a run drafted. */
@@ -99,7 +102,9 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
         const now = access.memberOf(companyId, userId)?.role
         return !!now && minutes.attendsNow(companyId, userId, now, meetingId) && deps.calendarGrantNow(companyId, userId)
       }
-      return r.ok ? { attendees: r.value, still } : null
+      if (r.ok) return { attendees: r.value, still }
+      // Turned off by the member is not a permission to ask for: allowing again would not turn it back on.
+      return r.body.code === 'GOOGLE_NOT_CONNECTED' && !r.body.turnedOff ? 'not-allowed' : null
     },
     bundleContacts: (member, bundleId) => pluginImport.recordContacts(member, bundleId),
     contactSources: companyId => pluginImport.contactProviders(companyId),
@@ -122,6 +127,8 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     corrections: deps.corrections,
     openBefore: deps.openBefore,
     oneMailOfRun: deps.oneMailOfRun,
+    replyBound: deps.replyBound,
+    readsAnswers: deps.readsAnswers,
     linked: { ...deps.linked, memberOf: deps.memberOf },
   })
 

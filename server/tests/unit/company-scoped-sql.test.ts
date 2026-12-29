@@ -104,6 +104,7 @@ const WITHOUT_HANDLE: Record<string, [tables: string[], reason: string]> = {
   'adapters/sqlite/agent-sandbox.ts': [['agent_sandbox_history', 'agent_sandbox_overrides', 'agent_sandbox_settings'], NAMES_COMPANY],
   'adapters/sqlite/agent-stops.ts': [['agent_stop_clients', 'agent_stops'], NAMES_COMPANY],
   'adapters/sqlite/browser-blocked-hosts.ts': [['browser_blocked_hosts'], NAMES_COMPANY],
+  'adapters/sqlite/browser-read-sends.ts': [['browser_read_sends'], NAMES_COMPANY],
   'adapters/sqlite/client-activity.ts': [['client_activity'], NAMES_COMPANY],
   'adapters/sqlite/cloud-deliveries.ts': [['ai_cloud_deliveries', 'ai_cloud_limits', 'ai_cloud_quota_waits'], 'a cloud runner is found by its pass alone, before a company is known'],
   'adapters/sqlite/companies.ts': [['companies'], 'the registry of companies itself'],

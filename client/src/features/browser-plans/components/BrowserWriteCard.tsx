@@ -19,6 +19,7 @@ import { CarriedValues } from './CarriedValues'
 import { OperatorTrail } from './OperatorTrail'
 import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
+import { FilledPicture } from './FilledPicture'
 import { PressAsk, SettledButton } from './PressAsk'
 import { TextValue } from './TextValue'
 import { inPieces, useAllSeen } from './SeenPieces'
@@ -146,6 +147,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const times = computedTimes(mine, dayTime)
   const addresses = view.addresses || times ? <>{times && <MoreSection title={CARRIED_WORDS.cardCalcTimes}>{times}</MoreSection>}{view.addresses && <MoreSection title={W.planAddresses}>{view.addresses.join('\n')}</MoreSection>}</> : null
   const plan = view.sentences.length > 0 ? <MoreSection title={result ? W.wasToDo : W.willDo}>{view.sentences.join('\n')}</MoreSection> : null
+  const forRecord = view.about ? <p data-for-record className="mt-3 break-words text-body text-text">{view.about.line}</p> : null
   const reminderPorts = reminders?.ports
 
   // A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, the rows they
@@ -154,7 +156,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   // fingerprint is the one pressed.
   if (view.press) {
     return (
-      <PressAsk key={view.press.seq} label={view.title} press={view.press} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders}
+      <PressAsk key={view.press.seq} label={view.title} press={view.press} picture={view.picture} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders} about={forRecord}
         onAnswer={(pressed, choice) => sendPress(view.press!.seq, pressed, choice)}
         more={<>
           {view.sentences[0] && <MoreSection title={W.aiWords}>{view.sentences[0]}</MoreSection>}
@@ -167,22 +169,24 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
 
   // A write outside the run's promise waits for the person: nothing is sent until they answer.
   if (view.ask) {
-    const { unseen = [], items } = view.ask
+    const { seq, unseen = [], items } = view.ask
     // Values nobody was shown and nothing else: the line and the values, the rest folded.
     const alone = unseen.length > 0 && items.length === 0
-    const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, yes, ports.answers) : allowBrowserWrite(companyId, cardId, yes)))
+    const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, seq, yes, ports.answers) : allowBrowserWrite(companyId, cardId, seq, yes)))
     return (
       <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
-        title={!alone ? WW.askTitle : UW.title(unseen)}
+        title={view.ask.afterReply ? WW.askAfterReply : !alone ? WW.askTitle : UW.title(unseen)}
         alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
         values={[
           ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
           ...(alone ? [] : [{ label: W.sendsTo, value: view.siteLabel, from: view.ask.does }]),
         ]}
-        primary={<SettledButton key={JSON.stringify([items, unseen])} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
+        primary={<SettledButton key={seq} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
-        note={`${alone ? UW.waits : WW.askNote}${until ?? ''}`}
+        note={`${items.length === 0 ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
+        {forRecord}
+        <FilledPicture picture={view.picture} />
         {values}
       </InfoCard>
     )
@@ -220,14 +224,17 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         </> : undefined}
         note={confirm ? (confirm.canNow ? W.confirmUnknown : confirm.from ? W.confirmAt(time(confirm.from)) : undefined) : undefined}
         more={<>{!split && lists}{!confirm && <List heading={W.unknownList} items={result.unknown} />}<List heading={W.byHandList} items={result.byHand} />{plan}{preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}{read}{addresses}{trail}</>}>
+        {forRecord}
         {/* A stopped run: what it asks first (the operator's question with its two answers), then why it stopped, once. */}
         {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
         {asks && <p role="status" className="mt-3 text-body text-text-muted">{result.headline}</p>}
         {view.fixDraft && <FixDraftAsk say={say} beside={!!next} />}
         {receipts.length > 0 && <KeyValues values={big as [InfoValue]} />}
         {receipts.length > 2 && <Facts values={receipts.slice(2).map(r => ({ label: r.label, value: r.value, from: r.asSent ? W.receiptAsSent : W.receiptFrom }))} />}
+        {result.afterSend && <List heading={W.afterSend} items={result.afterSend} />}
         {checks.differs.length > 0 && <Facts label={W.differs} values={checks.differs} />}
         {split && lists}
+        {result.tried && <List heading={W.tried} items={result.tried} />}
         {/* Asked of the member: which write it is about stands with the question. */}
         {confirm && <><List heading={W.confirmList} items={about.map(writeLineSaid)} /><List heading={W.otherUnknownList} items={others.map(writeLineSaid)} /></>}
         {values}
@@ -257,6 +264,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       others={ready && view.cancellable ? <Button disabled={busy} onClick={() => press(() => (ports.outbound ? cancelBrowserWrite(companyId, cardId, ports.outbound) : cancelBrowserWrite(companyId, cardId)))}>{W.cancel}</Button> : undefined}
       note={ready ? until ?? undefined : undefined}
       more={addresses || trail ? <>{addresses}{trail}</> : undefined}>
+      {forRecord}
       {view.sentences.length > 1 && <ul aria-label={W.willDo} className="mt-3 space-y-1 text-body text-text">{view.sentences.slice(1).map((s, i) => <li key={i} className="break-words">{s}</li>)}</ul>}
       {confirming && <>
         <p className="mt-3 text-small text-text-muted">{W.aiProposed}</p>

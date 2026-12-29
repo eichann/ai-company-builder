@@ -20,6 +20,7 @@
  * Pure: main, the renderer and tests use it.
  */
 import { appCardKind } from './app-card'
+import { SOURCE_WORK_NAME } from './thing-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { isDateValue, normalizeRecordTitle } from '../../shared/core/record-types'
 import { shareFolderOf } from './share-proposals'
@@ -117,14 +118,13 @@ export const ASK_PROPOSAL_WORDS = {
   placeFolder: (folder: string) => `「${folder}」を見られる人`,
   placeCompany: '会社のみんな',
   placeBundle: 'つながる案件・プロジェクトと同じ人たち',
-  open: '元の記録を開く',
   press: '頼む',
   pressing: '頼んでいます…',
   decline: 'やめる',
   done: (name: string) => `${name}さんに頼みました。引き受けを待っています。`,
   declined: '頼まないことにしました（何も作っていません）。',
-  changed: 'この案のあと、元の記録が変わりました。何も作っていません。記録を開いて確かめてから、もう一度頼んでください。',
-  gone: '元の記録が見つかりません（消えたか、見られなくなっています）。何も作っていません。',
+  changed: `この案のあと、${SOURCE_WORK_NAME}の内容が変わりました。何も作っていません。${SOURCE_WORK_NAME}を開いて確かめてから、もう一度頼んでください。`,
+  gone: `${SOURCE_WORK_NAME}が見つかりません（消えたか、見られなくなっています）。何も作っていません。`,
   already: '同じ件名の、まだ終わっていないやることがもうあります。重ねて頼まないよう、何も作っていません。',
   openMade: 'やることを開く',
   unknownPerson: 'この人に頼めるか確かめられませんでした。何も作っていません。',

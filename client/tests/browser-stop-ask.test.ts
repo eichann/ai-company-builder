@@ -204,7 +204,7 @@ test('the question is one clean line within 300 (cut, never refused); anything b
   const long = parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: `一行目\n二行目‮${'あ'.repeat(400)}` }), ctx)
   assert.ok('answer' in long && long.answer.do === 'stop')
   const q = long.answer.question
-  assert.ok(q !== null && q.length === BROWSER_TRAIL_LIMITS.question && q.startsWith('一行目 二行目 ') && !/[\n‮]/.test(q), q ?? '')
+  assert.ok(q !== null && q.length === BROWSER_TRAIL_LIMITS.question && q.startsWith('一行目 二行目あ') && !/[\n‮]/.test(q), q ?? '')
   const none = parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: null }), ctx)
   assert.ok('answer' in none && none.answer.do === 'stop' && none.answer.question === null)
   for (const bad of [3, ['x'], { q: 'x' }]) assert.deepEqual(parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: bad }), ctx), { problem: 'stop' })
@@ -263,4 +263,16 @@ test('the buttons\' words: fixed plain words only — no card number, no tool wo
   const stop = stopAnswerMessage('cancel')
   assert.equal(stop.includes(QUESTION), false)
   assert.match(stop, /やめます/)
+})
+
+test('a read run\'s login card is taken like a write run\'s: it waits, goes on once when the person is back, and only with a consultation', () => {
+  const w = workWorld([], null)
+  const of = { companyId: COMPANY, conversationId: 'conv-1', host: HOST }
+  assert.equal(w.wiring.loginAsk(of, RUN, null), true)
+  assert.deepEqual(w.wiring.waiting(COMPANY).map(c => [c.cardId, c.kind]), [[RUN, 'login']])
+  assert.equal(w.wiring.decide(COMPANY, RUN, 'returned')?.ok, false, 'not before ［開いてログインする］')
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'login'), { ok: true })
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'returned'), { ok: true })
+  assert.equal(w.wiring.decide(COMPANY, RUN, 'returned')?.ok, false, 'one continuation')
+  assert.deepEqual(w.writes, [])
 })

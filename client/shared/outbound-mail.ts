@@ -34,6 +34,10 @@ export interface MailDraftCard {
   at: string
 }
 
+/** The Google permissions a send can ask for from the card (the server's `needsGoogleConsent`). */
+export const MAIL_CONSENTS = ['mail', 'inbox', 'minutes'] as const
+export type MailConsent = (typeof MAIL_CONSENTS)[number]
+
 export const MAIL_WORDS = {
   slackDraft: 'Slack の返事の下書き',
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
@@ -140,6 +144,11 @@ export const MAIL_WORDS = {
   unconfirmed: '確かめられなかったこと',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
+  /** A recipient cannot be verified for want of the member's own permission (RECIPIENTS_UNVERIFIABLE). */
+  consentInbox: '受信を読むことを許可する',
+  consentInboxNote: '返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。何も送っていません。',
+  consentMinutes: '予定と議事録を読むことを許可する',
+  consentMinutesNote: '宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。何も送っていません。',
   openSlackSettings: 'Slack の設定を開く',
   setFirst: '先に確かめる物があります。一緒に用意されたものが決まってから送れます。',
   setWaits: (name: string | null) => `${name ? `${name}さん` : 'ほかの人'}の承認を待っています。承認されたら送れます。`,
@@ -153,8 +162,10 @@ export const MAIL_WORDS = {
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   /** What the mail's sending moves with it; once sent, that it did not (`OutboundMailView.afterSent`). */
   afterSent: (a: MailAfterSent) => (a.state ? `送ると、「${a.record}」を「${a.state}」に進めます。` : `送ると、「${a.record}」の［${a.action}］も一緒に行います。`),
+  /** Before it is sent: a business's step reads its answer (`OutboundMailView.answerRead`). */
+  answerRead: '返信が届いたら、あなたの AI が読んで、次の用意をします。',
   afterKnownSent: (a: MailAfterSent) => `［送られていた］を押すと、「${a.record}」${a.state ? `を「${a.state}」に進めます` : `の［${a.action}］も一緒に行います`}。`,
-  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。記録の画面で［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
+  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。開いて［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
   awaitReplyTitle: '返事を待つと',
   awaitReplyDay: '知らせる日',
   awaitReplyNote: '相手から返事が来たら AI が中身を確かめます。来なければ、その日に AI が催促の下書きを用意します（送るのはあなたです）。',
@@ -180,7 +191,7 @@ export const MAIL_WORDS = {
   attachmentOfRecord: '記録から作った PDF です。',
   /** The document is another one than when the mail's words were written. */
   attachmentRecordChanged: 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。金額などが合っているか確かめてください。',
-  attachmentNotRenewed: 'もとの記録が変わりましたが、PDF を作り直せませんでした。このままでは送れません。ファイルを外すと、メールだけを送れます。',
+  attachmentNotRenewed: '元の仕事の内容が変わりましたが、PDF を作り直せませんでした。このままでは送れません。ファイルを外すと、メールだけを送れます。',
   attachmentsChecking: '付いているファイルを確かめています。もとの資料が変わっていれば、PDF を作り直します。',
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
@@ -296,6 +307,7 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
     ...readAfterSent(d.afterSent),
+    ...(d.answerRead === true ? { answerRead: true as const } : {}),
     ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
     ...readBasis(d.basis),
     ...readEarlierToSame(d.earlierToSame),
@@ -416,7 +428,7 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
 }
 
 /** The words are older than the record: what the AI does about it by itself (`digest`: the document of now). */
-const recordChangedForAi = (digest: string) => `もとの記録が変わっています。金額などを読み直し、本文を直してください（mail_draft_update に、直した body と documentsRead: ["${digest}"] を一緒に渡す）。`
+const recordChangedForAi = (digest: string) => `元の仕事の内容が変わっています。金額などを読み直し、本文を直してください（mail_draft_update に、直した body と documentsRead: ["${digest}"] を一緒に渡す）。`
 
 /** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
 const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'
@@ -450,7 +462,7 @@ export type MailAttachmentOpenResult = { success: true } | { success: false; off
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =
   | { success: true; draft: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: string; recipients?: MailRecipientsView; recipient?: MailRecipientView }
-  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: 'mail'; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
+  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: MailConsent; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
 
 /** A version change the card makes (the person's own edit). */
 export interface MailDraftEdit {

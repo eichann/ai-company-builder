@@ -20,6 +20,8 @@ export interface OsAbilities {
   keepsWindowBehind: boolean
   /** The system draws a Word or Excel file to be read, with no window. */
   drawsDocuments: boolean
+  /** A key sent into a page edits its text only with the system's editing command beside it, and the command key is Meta. */
+  editsByCommand: boolean
 }
 
 /** `platform` is given by tests only. */
@@ -32,5 +34,6 @@ export function osAbilities(platform: NodeJS.Platform = process.platform): OsAbi
     // Elsewhere the call that lowers a window would keep it on top of them all.
     keepsWindowBehind: platform === 'darwin',
     drawsDocuments: platform === 'darwin',
+    editsByCommand: platform === 'darwin',
   }
 }

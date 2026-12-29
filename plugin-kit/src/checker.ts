@@ -5,7 +5,8 @@
  * - `package`           the core's own rules (validatePluginPackage, with the mapping's money rule: no field that is
  *                       not money writes back the outside amount a money field reads) and the shelf's folder rules — the
  *                       same code the server runs, so a pass here is a pass on the shelf.
- * - `dead-end`          a state that is not final but no action leaves (work would stop there for good);
+ * - `dead-end`          a state that is not final but no action leaves (work would stop there for good); a step begun once
+ *                       all that belongs to a record is over that no person can have done again, or do themselves (warning);
  *                       a state nothing reaches (warning).
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
@@ -14,6 +15,7 @@
  *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
  *                       written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
+ * - `reply-words` a step an answer starts, with an action that writes a sentence: the server refuses it where others read the record;
  * - `outside-no-approvals` a step the AI runs by itself, without `approvals`, whose AI may use an operation of the
  *                       connector: one that moves money always asks, and the run cannot use it (warning); what else
  *                       asks depends on the connector and the company's mapping (info). A step that uses none: nothing.
@@ -63,7 +65,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, isReplyStep, isSettledStep, holdsWords, BRIDGE_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
   readOkBy,
 } from './contract'
@@ -85,7 +87,7 @@ import { writtenBackFindings } from './written-back'
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'same-turn' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class' | 'by-hand'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class' | 'by-hand' | 'reply-words'
   /** The demo script plays what today's app does not do yet (info; demo/not-yet-said.ts, by `check` itself). */
   | 'demo-not-yet'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
@@ -313,6 +315,31 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
   }
   for (const [sname, step] of Object.entries(manifest.steps)) {
     const where = `plugin.yaml: steps.${sname}`
+    const parent = isSettledStep(step) ? types[step.when.about] : undefined
+    if (isSettledStep(step) && parent) {
+      const { about, state } = step.when
+      const label = parent.stateLabels?.[state] ?? state
+      // It starts once each time an action brings the record there: with none, what stopped halfway is never done again.
+      if (!Object.values(parent.actions).some(a => byAPerson(a) && a.to === state && fromStates(parent, a.from).some(s => s !== state))) {
+        out.push({ rule: 'dead-end', severity: 'warning', where, message: `手順「${step.label}」は、「${parent.label}」が「${label}」になるたびに1回だけ始まりますが、人が「${label}」に戻す操作がないので、やり直せません。ほかの状態から to: ${state} で戻す操作を、types/${about}.md に足してください` })
+      }
+      // Its assignee's AI may not come (turned off, a PC that is not opened): they are told that they can go on themselves.
+      if (!(step.actions ?? []).some(n => { const a = parent.actions[n.slice(about.length + 1)]; return a && byAPerson(a) })) {
+        out.push({ rule: 'dead-end', severity: 'warning', where, message: `手順「${step.label}」の結果を書く操作は AI だけのものなので、AI が始められない時（自動を切っている・PC を開かない）に、担当が自分で進められません。actions の操作の who に assignee を足してください` })
+      }
+    }
+    // Only the record tells who reads it, so the server decides at the write; here its maker hears of it before anything runs.
+    if (isReplyStep(step)) {
+      const def = types[step.when.about]
+      for (const n of step.actions ?? []) {
+        const a = def?.actions[n.slice(step.when.about.length + 1)]
+        if (!a) continue
+        const words = [...Object.entries(a.args).filter(([, kind]) => holdsWords(kind)).map(([f]) => def.fields[f]?.label ?? f), ...(a.note === 'required' ? ['メモ'] : [])]
+        if (words.length > 0) {
+          out.push({ rule: 'reply-words', severity: 'warning', where, message: `手順「${step.label}」の操作「${a.label}」は「${words.join('・')}」に文を書きます。返信は送った本人だけに届いた物なので、ほかの人も読む記録には、この手順の AI は文を書けません（書こうとすると断られます）。日付・数・選ぶ欄・はい/いいえ にして、文は返事の下書きに書かせてください。本人だけの記録で使うなら、文の欄を optional にしてください` })
+        }
+      }
+    }
     // The core's one rule: the server refuses such a version at install, and the app would skip the step.
     for (const said of stepRunNameProblems({ id: manifest.id, steps: { [sname]: null } })) {
       out.push({ rule: 'step-name', severity: 'error', where, message: `${said}。ACB はこの版を入れられません。手順の名前（steps の見出し）を短くしてください` })

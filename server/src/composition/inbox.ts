@@ -54,7 +54,7 @@ export interface InboxLaneDeps {
   taskSettings: (companyId: string) => TaskSettings
   /** 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). */
   inboxOn?: InboxDeps['enabled']
-  /** The member's own 来た連絡 / 返事のお願い (「使う記録」, tasks.md). */
+  /** The member's own 来た連絡 / 返事のお願い (「画面に出す物」, tasks.md). */
   takesFor?: InboxDeps['takesFor']
   ownAiMakes?: InboxDeps['ownAiMakes']
   /** Role resolution (connector-roles.md), from lane A. */
@@ -85,6 +85,8 @@ export interface InboxLaneDeps {
   threadUnreadable?: InboxDeps['threadUnreadable']
   /** Whether the AI's run on a record stopped (the sweep of stuck messages). */
   stoppedRun?: InboxDeps['stoppedRun']
+  /** An answer to a member's mail may start a business's step. */
+  replyCame?: InboxDeps['replyCame']
 }
 
 /**
@@ -188,6 +190,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
     threadUnreadable: deps.threadUnreadable,
     stoppedRun: deps.stoppedRun,
+    replyCame: deps.replyCame,
     sentMailNumber: async (companyId, userId, providerMessageId) => {
       const copy = await deps.mailReader.getMessage(companyId, userId, providerMessageId)
       return copy.ok ? { ok: true, number: copy.value.messageIdHeader } : copy

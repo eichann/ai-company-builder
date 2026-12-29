@@ -15,6 +15,7 @@
 import { BROWSER_RUN_ACTIONS, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
 import type { BrowserFillLost } from './browser-browse'
 import { cleanLabel } from './browser-page'
+import { BROWSER_STOP_ANSWER_LIMITS, stopOptions, stopLine } from './browser-stop-answer'
 
 /** The most fields one answer may fill (`fill`, browser-operator-answer.ts). Here, so the prompts, the reading and the memo share it without a cycle. */
 export const BROWSER_FILL_MAX = 40
@@ -47,6 +48,10 @@ export interface BrowserTrailStep {
   label: string | null
   /** The operator's own words for the step (outside text), or null when it gave none. */
   reason: string | null
+  /** The app did not do it, and why. */
+  refused?: BrowserRefusal
+  /** What the page then tried to send was stopped: the person had not approved anything yet. */
+  sendStopped?: true
   /** The value was put again into a field that held it, and whether the site has it is not known. */
   saveUnknown?: true
   /** A `fill` (always there on one); `label` is then the field it stopped at. */
@@ -69,11 +74,12 @@ const FILL_LAST = ['unknown', 'cut', 'changed', 'unsaved', 'unsure'] as const
  */
 export const BROWSER_ANSWER_PROBLEMS = [
   'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'fill', 'fill-preview', 'done', 'stop',
-  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
+  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label', 'sends', 'ask-send',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
 export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem, string>> = {
   'not-json': '答えが JSON 1つではありませんでした',
+  'ask-send': 'ask_send の write が番号ではないか、今は使えない答えでした',
   shape: '答えに "do" がないか、知らない "do" でした',
   keys: '答えに決まりにない項目があるか、要る項目がありませんでした',
   notes: 'notes が文字でないか、長すぎました',
@@ -86,7 +92,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   path: 'go の path が、このサイトのアドレスの形ではありませんでした',
   seconds: 'wait の seconds が 1〜5 ではないか、待つ言葉（text）が正しくありませんでした（どちらか1つだけ）',
   scroll: 'scroll は "to":"down" か "up"、または "text":"<言葉>" のどちらか1つです',
-  key: 'key は Enter・Escape・Tab・ArrowDown・ArrowUp・ArrowLeft・ArrowRight のどれか1つです',
+  key: 'key は、初めに書いてあるキーのどれか1つです',
   'fill-preview': '下見でまとめて入力しようとしました',
   fill: 'fill の fields が {"ref":…,"text":"…"} か {"ref":…,"option":"…"} の一覧（40個まで、同じ ref は1回だけ）ではありませんでした',
   done: 'done の形が決まりに合いませんでした',
@@ -99,16 +105,43 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   'plan-values': 'plan の values が一覧でないか、多すぎました（10個まで）',
   'plan-value': 'plan の values の1つが {"label":"…","value":"…"} の形ではありませんでした',
   'plan-writes': 'plan の writes が決まりに合いませんでした',
+  sends: '今回送る物と回数（sends）がないか、frames と合いませんでした。同じ答えに sends を付けて答え直してください',
   'plan-label': 'plan の values に、ファイルの呼び名（ファイル1 など）か「限られたフォルダ」が入っていました（入れる値は person.values のとおりに書く）',
 }
 /** A parser's problem as one of the fixed codes (anything else: `shape`). */
 export const answerProblemOf = (problem: string): BrowserAnswerProblem =>
   ((BROWSER_ANSWER_PROBLEMS as readonly string[]).includes(problem) ? problem as BrowserAnswerProblem : 'shape')
 
+/** Why the app did not do an operator's action, in plain words (the operator itself reads the codes). */
+export const BROWSER_REFUSAL_WORDS = {
+  outside: '押す所が画面の外でした',
+  frame: '中を読めない枠の中でした',
+  file: 'ファイルを選ぶ所でした',
+  password: 'パスワードの欄でした',
+  'not-editable': '文字を入れられる所ではありませんでした',
+  nothing: 'そこに押せる物がありませんでした',
+  moved: '見た時から画面が変わっていました',
+  covered: '上に別の物が重なっていました',
+  'no-such-option': '同じ言葉の選択肢がありませんでした',
+  'several-options': '同じ言葉の選択肢がいくつもありました',
+  disabled: 'まだ使えない状態でした',
+  'no-such-text': '探した言葉が画面にありませんでした',
+  'use-select': '選択肢から選ぶ欄でした',
+  sending: '送っている途中でした',
+  label: 'ファイルの呼び名を入れようとしました',
+  'no-value': 'その番号の値がありませんでした',
+  'value-mixed': '値の番号が、ほかの文字と混ざっていました',
+  'one-by-one': '前にまとめて入れた時に、保存を確かめられない欄がありました',
+} as const
+export type BrowserRefusal = keyof typeof BROWSER_REFUSAL_WORDS
+
 /** What the card says was done: the stored log's words, and those only the card has. */
-const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key', 'fill'] as const
+const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key', 'fill', 'drag'] as const
 export type BrowserTrailAction = typeof BROWSER_TRAIL_ACTIONS[number]
 const trailAction = (v: unknown): BrowserTrailAction | null => ((BROWSER_TRAIL_ACTIONS as readonly unknown[]).includes(v) ? v as BrowserTrailAction : null)
+
+/** The last thing the operator did, as the loop's history keeps it. */
+export interface TriedAction { do: BrowserTrailAction | 'attach' | 'ask_send'; outcome: 'ok' | 'failed' | 'refused' | 'stopped'; why?: BrowserRefusal }
 
 export interface BrowserTrailRun {
   phase: BrowserTrailPhase
@@ -138,7 +171,7 @@ export const BROWSER_TRAIL_WORDS = {
   heading: 'ブラウザ操作の係の AI のメモ（係の AI が書いたもの。確かめた事実ではありません）',
   open: '係の AI のメモを見る',
   phase: { browse: '読む作業', preview: '下見', work: '書く作業' } satisfies Record<BrowserTrailPhase, string>,
-  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力' } satisfies Record<BrowserTrailAction, string>,
+  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力', drag: '引っぱった' } satisfies Record<BrowserTrailAction, string>,
   fill: ({ names, of, gone = [], unsure = [], last }: BrowserTrailFill, label: string | null) => (last === 'unsaved' ? 'まとめて入れた時は、サイトに保存されない欄がありました'
     : last === 'unsure' ? 'まとめて入れた時は、サイトに保存されたか確かめられませんでした'
     : names.length === of ? `${of}個すべて入りました`
@@ -148,6 +181,8 @@ export const BROWSER_TRAIL_WORDS = {
   filled: '入れた欄',
   gone: '入れた後に、消えたか変わった欄',
   unsure: '入ったか確かめられなかった欄',
+  refused: (why: BrowserRefusal) => `できませんでした：${BROWSER_REFUSAL_WORDS[why]}`,
+  sendStopped: 'この時、画面がサイトへ送ろうとした物を、アプリが止めました（［任せる］の前なので、送っていません）',
   saveUnknown: 'この時、画面には値がありましたが、サイトに保存されたかは分かりませんでした',
   noName: '名前のない欄',
   end: { done: '終えた', plan: '計画をまとめた', stop: '止まった' } satisfies Record<BrowserTrailEnd, string>,
@@ -209,6 +244,10 @@ export function createOperatorTrail(phase: BrowserTrailPhase) {
     fillLost(lost: BrowserFillLost): void { if (lastFill?.fill) lastFill.fill = { names: [], of: lastFill.fill.of, last: lost === 'unsure' ? 'unsure' : 'unsaved' } },
     /** Of the last step (one past what is shown says nothing). */
     saveUnknown(): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].saveUnknown = true },
+    /** The last step was not done. */
+    refused(why: BrowserRefusal): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].refused = why },
+    /** A send of the page was stopped before the approval, after the last step. */
+    sendStopped(): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].sendStopped = true },
     end(kind: BrowserTrailEnd, reason: unknown): void { end = { kind, reason: trailLine(reason) } },
     notes(v: unknown): void { if (v !== undefined) notes = trailNotes(v) },
     /** The app ended the run on an answer out of its form (`bad-answer`): which rule, in fixed words. */
@@ -264,8 +303,9 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
       if (!isMap(s) || trailAction(s.action) === null || typeof s.page !== 'string' || (s.page !== '' && !lineOrNull(s.page, L.label))) return null
       if (!lineOrNull(s.label, L.label) || !lineOrNull(s.reason, L.reason)) return null
       const fill = readTrailFill(s.fill)
-      if ((s.action === 'fill') !== (fill !== null) || (s.saveUnknown !== undefined && s.saveUnknown !== true)) return null
-      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(s.saveUnknown === true ? { saveUnknown: true as const } : {}), ...(fill ? { fill } : {}) })
+      if ((s.action === 'fill') !== (fill !== null) || (s.saveUnknown !== undefined && s.saveUnknown !== true) || (s.sendStopped !== undefined && s.sendStopped !== true)) return null
+      if (s.refused !== undefined && !(typeof s.refused === 'string' && Object.prototype.hasOwnProperty.call(BROWSER_REFUSAL_WORDS, s.refused))) return null
+      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(s.refused !== undefined ? { refused: s.refused as BrowserRefusal } : {}), ...(s.sendStopped === true ? { sendStopped: true as const } : {}), ...(s.saveUnknown === true ? { saveUnknown: true as const } : {}), ...(fill ? { fill } : {}) })
     }
     let end: BrowserTrailRun['end'] = null
     if (r.end !== null) {
@@ -303,7 +343,11 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   a sign from the page (design memo 「ログインで止まったら続きから」 12-23, Codex review 2 and 5).
  * Any other stop asks nothing: its fixed words are the first line, and there is no button.
  */
-export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login'; resume?: true; look?: true }
+export type BrowserStopNext =
+  /** `answer`: the card takes the person's answer until then (browser-stop-answer.ts); absent: ［そのまま進める］ alone. */
+  | { kind: 'decide'; question: string; answer?: { options: string[]; until: string } }
+  | { kind: 'question'; question: string }
+  | { kind: 'login'; resume?: true; look?: true }
 
 /**
  * The screen at the moment a write task stopped to ask (agent-browser.md "The stopped card shows the screen"): the image the
@@ -407,7 +451,15 @@ export function loginResumeMessage(site: string): string {
 
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */
 export function stopQuestion(v: unknown): string | null {
-  return trailLine(v, L.question)
+  if (typeof v !== 'string') return null
+  return stopLine(v, L.question) || null
+}
+
+const readStopAnswerOffer = (v: unknown): { options: string[]; until: string } | null => {
+  if (!isMap(v) || Object.keys(v).length !== 2 || !Array.isArray(v.options) || v.options.length > BROWSER_STOP_ANSWER_LIMITS.options) return null
+  const options = stopOptions(v.options)
+  if (options.length !== v.options.length || options.some((o, i) => o !== (v.options as unknown[])[i])) return null
+  return typeof v.until === 'string' && Number.isFinite(Date.parse(v.until)) ? { options, until: v.until } : null
 }
 
 /** A stopped card's `next` as the renderer is handed it (exact keys, the question one clean line within its cap), or null. */
@@ -416,8 +468,10 @@ export function readBrowserStopNext(v: unknown): BrowserStopNext | null {
   if (v.kind === 'login' && Object.keys(v).length === 1) return { kind: 'login' }
   if (v.kind === 'login' && Object.keys(v).length === 2 && v.resume === true) return { kind: 'login', resume: true }
   if (v.kind === 'login' && Object.keys(v).length === 2 && v.look === true) return { kind: 'login', look: true }
-  if ((v.kind === 'decide' || v.kind === 'question') && Object.keys(v).length === 2 && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
-    return { kind: v.kind, question: v.question }
+  if ((v.kind === 'decide' || v.kind === 'question') && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
+    if (Object.keys(v).length === 2) return { kind: v.kind, question: v.question }
+    const answer = v.kind === 'decide' && Object.keys(v).length === 3 ? readStopAnswerOffer(v.answer) : null
+    if (answer) return { kind: 'decide', question: v.question, answer }
   }
   return null
 }

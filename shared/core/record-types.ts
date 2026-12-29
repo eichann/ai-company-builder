@@ -32,6 +32,9 @@ export const ONTOLOGY_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
 
 export const FIELD_KINDS = ['text', 'long_text', 'number', 'date', 'datetime', 'boolean', 'person', 'choice', 'record', 'tags'] as const
 export type FieldKind = typeof FIELD_KINDS[number]
+/** Kinds that hold no words of anyone's: one of a declared list, a figure, a day, a person or a record. Any other may hold a sentence. */
+const WORDLESS_KINDS: readonly FieldKind[] = ['number', 'date', 'datetime', 'boolean', 'choice', 'person', 'record']
+export const holdsWords = (kind: FieldKind | undefined): boolean => kind === undefined || !WORDLESS_KINDS.includes(kind)
 
 /**
  * Kind `tags` (owner decision 2026-11-01, 「何個も値を持てる項目」): a list of
@@ -513,6 +516,50 @@ export function isCorrection(action: Pick<ActionDef, 'to' | 'args' | 'links' | '
   return action.to === null && (action.links?.length ?? 0) === 0 && kinds.length > 0 && kinds.every(k => k === 'text' || k === 'long_text')
     && action.notify.length === 0 && action.handTo === null && action.attach.length === 0 && (action.okFrom?.length ?? 0) === 0
     && action.approval === 'none' && !action.decision
+}
+
+/** Fields whose value only says something: never who a record is for, what it points at, or a file. */
+const SAID_KINDS: readonly FieldKind[] = ['text', 'long_text', 'number', 'date', 'datetime', 'boolean', 'choice', 'tags']
+
+/**
+ * What each thing an action's definition can say does when what started it is an answer anyone could write: `free` says
+ * only who may, from where or what it is called; the others are refused unless empty. A new key of `ActionDef` does not
+ * compile until it is placed here, and a key this build does not know is refused.
+ */
+const FROM_AN_ANSWER: Record<keyof ActionDef, 'free' | 'args' | 'approval' | 'state' | 'links' | 'more'> = {
+  label: 'free', from: 'free', who: 'free', whoUnless: 'free', whoFallback: 'free', aiOnRequest: 'free', via: 'free',
+  // A person's OK only, never the AI's; the note is words, held where the record's words are.
+  okFrom: 'free', note: 'free', optional: 'free',
+  args: 'args', approval: 'approval', to: 'state', links: 'links',
+  handTo: 'more', notify: 'more', attach: 'more', decision: 'more', historyLine: 'more',
+}
+
+export interface AnswerBreaches {
+  state: boolean
+  /** Arguments that write something other than what is said: a person, another record, money. */
+  fields: string[]
+  links: boolean
+  /** Anything else it does besides writing fields. */
+  more: boolean
+}
+
+/**
+ * The one rule for what an action may do when what started it is an answer anyone could write (a business plugin's
+ * `mail_reply` step): write what was said into the record's own fields, and nothing else. Asked of the package's types
+ * when it is checked, and of the definition in force right before such a run writes. Null: it may. Pure.
+ */
+export function answerBreaches(def: Pick<TypeDefinition, 'fields'>, action: ActionDef): AnswerBreaches | null {
+  const found: AnswerBreaches = { state: false, fields: [], links: false, more: false }
+  for (const [key, value] of Object.entries(action)) {
+    const is = Object.prototype.hasOwnProperty.call(FROM_AN_ANSWER, key) ? FROM_AN_ANSWER[key as keyof ActionDef] : 'more'
+    if (is === 'free' || value === undefined || value === null || value === false || (Array.isArray(value) && value.length === 0)) continue
+    if (is === 'args') {
+      found.fields = Object.entries(action.args).filter(([f, kind]) => !SAID_KINDS.includes(kind)
+        || (def.fields[f] !== undefined && !SAID_KINDS.includes(def.fields[f].kind)) || isMoneyField(def, f)).map(([f]) => f)
+    } else if (is === 'approval') found.more ||= value === 'prior' || (value !== 'none' && value !== 'undoable')
+    else found[is] = true
+  }
+  return found.state || found.links || found.more || found.fields.length > 0 ? found : null
 }
 
 /**

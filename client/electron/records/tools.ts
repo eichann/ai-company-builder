@@ -112,7 +112,7 @@ export interface ExtraRecordTools {
  * Makes one connector's tools for a turn (`tool-providers.ts`); null = none (not set up for the
  * company, or its feature is off: `turn.features`, the company's 「使う機能」 read with the types).
  */
-export type RecordToolProvider = (access: RecordTurnAccess, signal?: AbortSignal, turn?: { features: CompanyFeatures }) => Promise<ExtraRecordTools | null>
+export type RecordToolProvider = (access: RecordTurnAccess, signal?: AbortSignal, turn?: { features: CompanyFeatures; calendarEntries?: boolean }) => Promise<ExtraRecordTools | null>
 
 export interface RecordToolSpec extends RecordToolDescriptor {
   /** Shows an approval request: the answer becomes the app's approval card in the reply. */
@@ -204,7 +204,7 @@ async function notOwnRecord(access: RecordTurnAccess, recordId: string, expected
   if (memberId !== null && !others && fields.every(f => held[f] === memberId)) return null
   return {
     code: 'OTHERS_NOT_HERE',
-    error: 'ほかの人が関わる記録なので（その人に知らせが届くため）、ここではできません。メンバーに、その記録の画面から行うか、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
+    error: 'ほかの人が関わるので（その人に知らせが届くため）、ここではできません。メンバーに、それを開いて行うか（題で伝える。「記録」とは言わない）、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
   }
 }
 
@@ -276,7 +276,7 @@ const LOOKUPS: RecordToolSpec[] = [
   {
     name: 'records_get', readOnly: true, pureRead: true, schema: z.object({ id }).strict(),
     display: recordToolDisplay('records_get'),
-    description: '記録を1件、つながりと一緒に読む。version は操作のときの expectedVersion に使う。fromOldConnection: true の記録は前のつなぎ先から取り込んだもの（いまは使われていない）：操作も最新化もできない。links のうち path を持つものはつながったファイル（会社のフォルダの中のパス。名前だけで中身は入っていない）：中身が要るときは、ふだんの道具でそのファイルを読む（メンバーが見られるものだけ）。broken: true は、会社のフォルダ（サーバー）にいまそのパスが無いこと：消えた、まだ同期されていない、.personal/ や非公開フォルダへ動いた、のどれかです（会社のフォルダの中で動かしたものは、同期のあと自動で新しい場所に付け替わります）。.personal/ の中へのつながりはサーバーから見えないので、いつも broken: true（または broken なし）になります。そのときは、メンバーの Mac にそのファイルがあるかを、ふだんのファイルの道具で確かめてください。local を持つものはメンバー本人の作業フォルダのファイル（そのフォルダの中のパス）：ふだんの道具で読む。drive を持つものは Google Drive のファイル：中身は drive_read（fileId）でだけ読む（メンバーが選んだファイルと、メンバーの drive_put で置いたファイルだけ読める。読めないときはメンバーに Drive で選び直してもらう）。people は答えに出てくる人（担当・始めた人など）の id → 名前：メンバーには名前で、道具には id で。\nRead one record with its links; pass its `version` as `expectedVersion` when acting on it. A record with fromOldConnection: true came through an earlier connection and is no longer used: nothing can be run on it. Links with a `path` are linked files (company paths — names only, never contents): when you need what is in one, read it with your normal file tools (only what the member can read). A file link with broken: true means the path is not in the company folder on the server now: deleted, not synced yet, or moved into .personal/ or a private folder (a move inside the company folder follows on its own after the member syncs). A link into .personal/ is never visible to the server, so it always reads broken: true (or no broken at all) — check with your normal file tools whether the file is on the member\'s Mac. A link with `local` is a file in the working folder of the member themself (`path` inside it): read it with your normal file tools. A link with `drive` is a Google Drive file: read it only with drive_read(fileId) — it works only for files the member picked or the member\'s own drive_put made; otherwise ask the member to pick it again. `people` maps the person ids in the answer (assignee, requester…) to names: use the name when talking to the member, the id in tool calls.',
+    description: '記録を1件、つながりと一緒に読む。version は操作のときの expectedVersion に使う。fromOldConnection: true の記録は前のつなぎ先から取り込んだもの（いまは使われていない）：操作も最新化もできない。links のうち path を持つものはつながったファイル（会社のフォルダの中のパス。名前だけで中身は入っていない）：中身が要るときは、ふだんの道具でそのファイルを読む（メンバーが見られるものだけ）。broken: true は、会社のフォルダ（サーバー）にいまそのパスが無いこと：消えた、まだ同期されていない、.personal/ や非公開フォルダへ動いた、のどれかです（会社のフォルダの中で動かしたものは、同期のあと自動で新しい場所に付け替わります）。.personal/ の中へのつながりはサーバーから見えないので、いつも broken: true（または broken なし）になります。そのときは、メンバーの Mac にそのファイルがあるかを、ふだんのファイルの道具で確かめてください。local を持つものはメンバー本人の作業フォルダのファイル（そのフォルダの中のパス）：ふだんの道具で読む。drive を持つものは Google Drive のファイル：中身は drive_read（fileId）でだけ読む（メンバーが選んだファイルと、メンバーの drive_put で置いたファイルだけ読める。読めないときはメンバーに Drive で選び直してもらう）。people は答えに出てくる人（担当・始めた人など）の id → 名前：メンバーには名前で、道具には id で。承認のお願いが差し戻されているとき、sentBack に「だれが・いつ・なぜ」が入る：直さずに同じ内容で頼み直さない。\nRead one record with its links; pass its `version` as `expectedVersion` when acting on it. A record with fromOldConnection: true came through an earlier connection and is no longer used: nothing can be run on it. Links with a `path` are linked files (company paths — names only, never contents): when you need what is in one, read it with your normal file tools (only what the member can read). A file link with broken: true means the path is not in the company folder on the server now: deleted, not synced yet, or moved into .personal/ or a private folder (a move inside the company folder follows on its own after the member syncs). A link into .personal/ is never visible to the server, so it always reads broken: true (or no broken at all) — check with your normal file tools whether the file is on the member\'s Mac. A link with `local` is a file in the working folder of the member themself (`path` inside it): read it with your normal file tools. A link with `drive` is a Google Drive file: read it only with drive_read(fileId) — it works only for files the member picked or the member\'s own drive_put made; otherwise ask the member to pick it again. `people` maps the person ids in the answer (assignee, requester…) to names: use the name when talking to the member, the id in tool calls. When an approval request is sent back, `sentBack` says who, when and why; do not ask again unchanged.',
     request: input => ({ method: 'GET', path: `/item/${enc(String(input.id))}` }),
   },
   {
@@ -515,7 +515,7 @@ const mailId = z.string().regex(/^outbound_message-[0-9a-z]{6,32}$/)
 /** PDFs, and HTML documents as PDFs, on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
 const mailAttachments = z.array(z.object({
   path: z.string().min(1).max(500).optional().describe('会社フォルダの中の PDF か HTML の資料のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.html」） / a PDF or HTML document path in the company folder'),
-  record: z.string().regex(RECORD_ID_RE).optional().describe('記録から作る資料（見積書など）を付けるとき：もとの記録の id（path の代わり） / the record a document (a quote…) is made from, in place of path'),
+  record: z.string().regex(RECORD_ID_RE).optional().describe('記録から作る資料（見積書など）を付けるとき：もとにする仕事の id（path の代わり） / the record a document (a quote…) is made from, in place of path'),
   document: z.string().min(1).max(40).optional().describe('record と一緒に：資料の名前（例「見積書」）。1つしかなければ省ける / with record: which document; leave out when the record has only one'),
   driveFileId: z.string().regex(/^[A-Za-z0-9_-]{10,200}$/).optional().describe('このメールの案件につないである Google Drive の PDF を付けるとき：その案件の記録の links にある drive の fileId（path の代わり） / a Drive PDF linked to this mail\'s own case: the fileId of its drive link, in place of path'),
 }).strict()).max(3)
@@ -581,7 +581,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       toRefs: z.array(mailRef).min(1).max(20).optional(), ccRefs: z.array(mailRef).max(20).optional(),
       subject: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(),
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
-      documentsRead: z.array(z.string().regex(SHA256_HEX_RE)).max(3).optional().describe('「もとの記録が変わっています」と言われたときだけ：記録を読み直し、金額などを合わせた body と一緒に、そこに書かれた値を渡す / only after reading the changed record again, with the corrected body: the value the answer named'),
+      documentsRead: z.array(z.string().regex(SHA256_HEX_RE)).max(3).optional().describe('「元の仕事の内容が変わっています」と言われたときだけ：その仕事を読み直し、金額などを合わせた body と一緒に、そこに書かれた値を渡す / only after reading the changed record again, with the corrected body: the value the answer named'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
       basis: mailBasis,
@@ -1245,10 +1245,10 @@ export function recordsInstructions(features: CompanyFeatures = DEFAULT_FEATURES
  * only when asked. Words only in a consultation — nobody can tell there what was asked; a run is refused by the server.
  */
 export function onlyWhenAskedInstructions(kinds: unknown): string {
-  // In the words of 「使う記録」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
+  // In the words of 「画面に出す物」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
   const words = Array.isArray(kinds) ? kinds.flatMap(k => (isRecordSwitch(k) && isAiMadeRecordSwitch(k) ? [RECORD_SWITCH_NAMES[k]] : [])) : []
   if (words.length === 0) return ''
-  return `\n\nメンバーは「使う記録」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
+  return `\n\nメンバーは「画面に出す物」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
 }
 
 export interface RecordTools {
@@ -1360,16 +1360,19 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   let onlyWhenAsked: unknown
   // Whether it takes what a meeting's reading found; an older server sends none: the reading ends as before.
   let meetingFindings: boolean
+  // Whether this company can put events on a calendar (the proposal tool's gate); an older server sends none: no tool.
+  let calendarEntries: boolean
   // The types a migration keeps 「見るだけ」 ride on it too; an older server sends none.
   let retired: TypeRetirements
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
-      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown; meetingFindings?: unknown }
+      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown; meetingFindings?: unknown; calendarEntries?: unknown }
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
     onlyWhenAsked = answer.onlyWhenAsked
     meetingFindings = answer.meetingFindings === true
+    calendarEntries = answer.calendarEntries === true
     retired = typeRetirementsFrom(answer.retiredTypes)
   } catch (error) {
     await access.close()
@@ -1415,7 +1418,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   const minutesRestart = new Set<string>()
   const fieldKindOf = (type: string, field: string) => types.find(t => t.name === type)?.fields[field]?.kind
   // A provider's tool never replaces a record tool or an earlier provider's (first one wins).
-  const provided = await Promise.all((options.toolProviders ?? []).map(p => p(access, signal, { features }).catch(() => null)))
+  const provided = await Promise.all((options.toolProviders ?? []).map(p => p(access, signal, { features, calendarEntries }).catch(() => null)))
   const owner = new Map<string, ExtraRecordTools>()
   const extraSpecs: RecordToolDescriptor[] = []
   let extraInstructions = ''

@@ -75,7 +75,7 @@ export interface JobEventDeps {
    */
   minutesReviewId?: MinutesReviewId
   /**
-   * Whether the responsible person's 会議 runs by itself for this job (「使う記録」, tasks.md): off, a meeting starts no job of
+   * Whether the responsible person's 会議 runs by itself for this job (「画面に出す物」, tasks.md): off, a meeting starts no job of
    * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
    */
   meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
@@ -129,6 +129,18 @@ export function eventShown(handle: CompanyData, member: Member,
 /** An occurrence's slot as an answer may carry it: an event one's is its event's time in company time, never its delivery number (§11). */
 export function shownSlot(occ: Pick<JobOccurrenceRow, 'eventSeq' | 'dueSlot' | 'dueAt' | 'timeZone'>): string {
   return occ.eventSeq !== null && occ.eventSeq !== undefined ? companyNow(Date.parse(occ.dueAt), occ.timeZone) : occ.dueSlot
+}
+
+/** What the fields a timed step's site reads name are called now (a definition holds their machine names). */
+export function siteFieldNames(records: CompanyData['records'], d: JobDefinition | null): { fieldNames?: Record<string, string> } {
+  if (d?.run.kind !== 'plugin_step' || !d.run.siteReads) return {}
+  const types = currentTypes(records)
+  const fieldNames: Record<string, string> = {}
+  for (const r of d.run.siteReads) for (const field of [...Object.values(r.takes), ...Object.values(r.gives ?? {})]) {
+    const label = types.get(r.record)?.definition.fields[field]?.label
+    if (label) fieldNames[`${r.record}.${field}`] = label
+  }
+  return { fieldNames }
 }
 
 /** The record's state and assignee at one of its versions (its ledger replayed), or null when the ledger cannot say. */
@@ -530,7 +542,7 @@ export function createJobEvents(deps: JobEventDeps) {
         if (handle.jobs.hasMeetingOccurrence(job.id, event.meetingId)) continue
         // The step may not run now (its plugin off or stopped, its procedure not the accepted one): this reading makes nothing.
         if (!deps.timedSteps?.stepNow(handle.companyId, definition)) continue
-        // 「使う記録」 (F20): the responsible person's meetings start nothing of theirs unless the company requires the job.
+        // 「画面に出す物」 (F20): the responsible person's meetings start nothing of theirs unless the company requires the job.
         if (!(deps.meetingsRunFor?.(handle.companyId, responsible.userId, job.id) ?? true)) continue
         // A meeting they do not read is not theirs: nothing made, nobody told (not even that there was a meeting).
         if (!stepEventShown(handle, responsible, event.meetingId, event.meetingId)) continue

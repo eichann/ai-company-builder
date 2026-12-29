@@ -23,6 +23,7 @@ interface Result {
   error?: string
   enter: Entered[]
   leave: Left[]
+  movedTo: Array<{ how: string; run: string; pressed: string; at: string; during: number; back: { url: string; asked: number }; behind: boolean; again: number }>
   forms: Array<{ url: string; entered: boolean; another: boolean; sameAddress: boolean; reached: string[] }>
   openedAtSecondTry: Record<'enter' | 'leave', NotOpening>
   cut: Record<'enter' | 'leave', NotOpening>
@@ -128,6 +129,22 @@ test('opened afresh, the page is where it was: the same address to its fragment,
   for (const c of result.enter) assert.equal(c.storage, 'yes', c.url)
 })
 
+test('approved work that ends at an address opened by asking for it goes back to where it began: the app asks for that address no more', { skip }, () => {
+  const [link, go, savedThenLink, ...kept] = result.movedTo
+  for (const [c, how] of [[link, 'link'], [go, 'go'], [savedThenLink, 'a save that leads on, then a link']] as const) {
+    assert.deepEqual(c, { how, run: 'work', pressed: 'ok', at: '/p/moved', during: 1, back: { url: '/p/a', asked: 1 }, behind: false, again: 1 })
+  }
+  // A page the site shows once it took the save, one the work was done on, one moved within, one the site led on to, and any page that was only read stay shown.
+  assert.deepEqual(kept.map(c => [c.how, c.run, c.pressed, c.at, c.back.url]), [
+    ['a save that leads on', 'work', 'ok', '/p/moved', '/p/moved'],
+    ['link, then a save', 'work', 'ok', '/p/moved', '/p/moved'],
+    ['link, then a move within it', 'work', 'ok', '/p/within', '/p/within'],
+    ['form', 'work', 'ok', '/p/after', '/p/after'],
+    ['link', 'read', 'ok', '/p/moved', '/p/moved'],
+    ['link', 'preview', 'ok', '/p/moved', '/p/moved'],
+  ])
+})
+
 test('a form\'s answer is opened afresh as a page: the form is never sent again', { skip }, () => {
   assert.deepEqual(result.forms.map(f => f.url), ['https://op.test/p/posted', 'https://op.test/p/posted#x'])
   for (const f of result.forms) assert.deepEqual({ ...f, url: '' }, { url: '', entered: true, another: true, sameAddress: true, reached: ['form by page'] }, f.url)
@@ -145,7 +162,7 @@ test('an address that does not open at once is asked once more; the window is ne
   for (const [when, c] of Object.entries(result.notOpened)) {
     assert.equal(c.url, 'closed', when)
     // The known reason (the site sent the window elsewhere), then what happened to the window.
-    assert.match(c.told.at(-1)!, /^このサイトが、登録していないアドレスへ移ろうとしたため.*サイトの窓を閉じました/)
+    assert.match(c.told.at(-1)!, /^このサイトが、別のアドレス「evil\.test」へ移ろうとしたため.*サイトの窓を閉じました/)
     assert.deepEqual(c.reached, [], when)
   }
   assert.equal(result.notOpened.enter.entered, false)
@@ -197,7 +214,7 @@ test('after the AI acted, a window closed instead of handed back always tells th
     assert.deepEqual([c.pressed, c.url, c.told.length, c.reached], ['ok', 'closed', 1, []])
   }
   assert.equal(askLogin.told[0], `サイトへのログインが要りました。${CLOSED}`)
-  assert.match(notOpened.told[0]!, /^このサイトが、登録していないアドレスへ移ろうとしたため.*サイトの窓を閉じました/)
+  assert.match(notOpened.told[0]!, /^このサイトが、別のアドレス「evil\.test」へ移ろうとしたため.*サイトの窓を閉じました/)
   // Not known, or of an earlier move of the page's: none is given.
   for (const c of unknown) assert.equal(c.told[0], CLOSED)
 })

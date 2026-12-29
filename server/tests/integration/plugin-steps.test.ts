@@ -429,7 +429,7 @@ describe('a turn the member\'s own press put there (`pressed`): read from the le
   })
 })
 
-describe('「使う記録」 (F20, record-switch-work.test.ts): a step run by itself stops with the member’s やること, unless required', () => {
+describe('「画面に出す物」 (F20, record-switch-work.test.ts): a step run by itself stops with the member’s やること, unless required', () => {
   it('off: no ai_turn step listed or claimed for them; required: listed again', async () => {
     const a = recordOf('1000000001')
     const workTurns = () => (services.pluginSteps.turns(member).value.turns as Json[]).filter(t => t.step === 'work')

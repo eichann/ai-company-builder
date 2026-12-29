@@ -98,7 +98,7 @@ function one(r, me, names) {
     keyValues: at.big || [wished],
     values: [{ label: WORK.whatIs, value: WORK.what(r) }, at.big ? wished : null, ...(at.values || [])],
     primary: mine ? at.primary : null,
-    others: [...(mine ? at.others : []), { label: '記録を開く', onclick: pressed(() => ask('ui.open', { target: 'record', recordId: r.id })) }],
+    others: [...(mine ? at.others : []), { label: `「${r.title}」を開く`, onclick: pressed(() => ask('ui.open', { target: 'record', recordId: r.id })) }],
     note: mine ? at.note : '',
     more: [...WORK.facts(r).map(f => el('p', {}, `${f.label}: ${f.value}`)), old ? el('p', { style: 'white-space: pre-wrap' }, `前に聞いた時の答え: ${r.fields.answer}`) : null],
   }, mine ? at.own : null)

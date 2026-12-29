@@ -153,7 +153,7 @@ test('words older than the record: the AI is told to read it again and which doc
     const { w, tools } = world({ attachments: [{ name: 'a.pdf', size: 3, sha256: 'c'.repeat(64), bytesDeleted: false, record: { id: DEAL, plugin: 'sample-flow', document: 'quote', digest: 'd'.repeat(64), ...older } }] })
     const t = await tools()
     const told = JSON.parse(await t.execute('mail_draft_update', { id: MAIL, expectedVersion: 1, body: 'もう少し丁寧に' }))
-    assert.match(told.attachments[0].changed, new RegExp(`もとの記録が変わっています。.*documentsRead: \\["${'e'.repeat(64)}"\\]`))
+    assert.match(told.attachments[0].changed, new RegExp(`元の仕事の内容が変わっています。.*documentsRead: \\["${'e'.repeat(64)}"\\]`))
     await t.execute('mail_draft_update', { id: MAIL, expectedVersion: 1, body: '直した', documentsRead: ['e'.repeat(64)] })
     assert.deepEqual(w.puts.at(-1), { expectedVersion: 1, body: '直した', documentsRead: ['e'.repeat(64)] })
   }

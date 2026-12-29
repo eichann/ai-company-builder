@@ -480,8 +480,9 @@ test('minutes_read hands each model what fits its context: a 1M-token model the 
   assert.equal(JSON.parse(standard.outs[0].slice(standard.outs[0].lastIndexOf('\n') + 1)).truncated, true)
 })
 
-test('modelHasLargeContext: the registry\'s 1M models and the chat default; Sonnet, Haiku, Codex\'s live catalog and anything unknown are standard', () => {
+test('modelHasLargeContext: the registry\'s 1M models and the chat default; the Sonnet alias, Haiku, Codex\'s live catalog and anything unknown are standard', () => {
   assert.equal(modelHasLargeContext('claude-code', 'opus-5-6'), true)
+  assert.equal(modelHasLargeContext('claude-code', 'sonnet-5-6'), true)
   assert.equal(modelHasLargeContext('claude-code', 'opus-5-5'), true)
   assert.equal(modelHasLargeContext('claude-code', 'fable-5'), true)
   assert.equal(modelHasLargeContext('claude-code', undefined), true)
@@ -720,7 +721,7 @@ test('an operation without an AI tool: the AI says where in the app to do it, ne
   assert.match(tools.specs.find(s => s.name === 'task__set_bundle')!.description, /null を渡す/)
 })
 
-test('the kinds the member turned off (「使う記録」) are told to the AI; nothing is said without any, or by an older server', async () => {
+test('the kinds the member turned off (「画面に出す物」) are told to the AI; nothing is said without any, or by an older server', async () => {
   const instructions = async (extra: object) => {
     const fetch = (async (url: string) => new Response(JSON.stringify({ success: true, data: url.endsWith('/types')
       ? { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })), ...extra }
@@ -729,7 +730,7 @@ test('the kinds the member turned off (「使う記録」) are told to the AI; n
     return (await createRecordTools((await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!))!.instructions
   }
   const plain = await instructions({})
-  assert.doesNotMatch(plain, /使う記録/)
+  assert.doesNotMatch(plain, /画面に出す物/)
   assert.equal(await instructions({ onlyWhenAsked: ['unknown', 3] }), plain)
   assert.match(await instructions({ onlyWhenAsked: ['tasks', 'decisions'] }), /やること・決めたことをオフ.*頼んだときだけ/)
 })

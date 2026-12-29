@@ -394,7 +394,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   })
   // The consultations the app started about a record move to 「終わったもの」 once that record is settled (FB #54).
   useSettledConsultationsClose({ companyId: currentCompany?.id ?? '', userId, tabs, closeTab, heldTabId: aiTurns.heldTabId })
-  const aiTurnNotice = aiTurns.notice && <AiTurnNotice text={aiTurns.notice} canResume={aiTurns.canResume} onResume={aiTurns.resume} />
+  const aiTurnNotice = aiTurns.notice && <AiTurnNotice text={aiTurns.notice} canResume={aiTurns.canResume} onResume={aiTurns.resume} sitePress={aiTurns.sitePress} />
 
   const openSettings = useCallback(() => setShowSettings(true), [])
   const openInWindow = useCallback((sessionId: string) => { void moveToWindow(sessionId) }, [moveToWindow])

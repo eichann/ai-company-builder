@@ -1,4 +1,4 @@
-// 「使う記録」 as the server would answer it, for the preview pages (tests/*-ui.tsx). The server's own judgement
+// 「画面に出す物」 as the server would answer it, for the preview pages (tests/*-ui.tsx). The server's own judgement
 // (shared/core/record-switches.ts) makes `show` / `runs`, so a page never works it out by itself.
 //   ?records=default            a member who never chose (everything on)
 //   ?records=tasks:off,meetings:hidden   the member's choices
