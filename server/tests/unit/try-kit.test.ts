@@ -317,6 +317,58 @@ describe('the door an AI operates the trial app through', () => {
     expect(fs.existsSync(file)).toBe(false)
   })
 
+  /** As much of a page as `sendToChat` asks about: boxes with a 「送る」, hidden, covered or refusing. */
+  function page(boxes: Array<{ hidden?: boolean; covered?: boolean; keeps?: boolean; deaf?: boolean }>, dialog?: string) {
+    const sent: string[] = []
+    let focused: { value: string; deaf?: boolean } | undefined
+    const made = boxes.map((how, i) => {
+      const base = { getClientRects: () => [1], scrollIntoView: () => {}, hidden: how.hidden }
+      const field = { ...base, value: '', deaf: how.deaf, focus() { focused = how.hidden ? undefined : field }, select: () => {} }
+      const box = { querySelectorAll: () => [field], parentElement: null }
+      const button = {
+        ...base, parentElement: box, disabled: false, covered: how.covered,
+        contains: () => false,
+        getBoundingClientRect: () => ({ left: i * 100, top: 0, width: 10, height: 10 }),
+        click: () => { sent.push(`${i}:${field.value}`); if (!how.keeps) field.value = '' },
+      }
+      return { button, field }
+    })
+    const window_ = dialog ? [{ getClientRects: () => [1], innerText: dialog }] : []
+    const globals = {
+      document: {
+        querySelectorAll: (selector: string) => (selector.startsWith('[aria-label') ? made.map(m => m.button) : window_),
+        elementFromPoint: (x: number) => { const hit = made[Math.floor(x / 100)]!.button; return hit.covered ? {} : hit },
+        execCommand: (_c: string, _ui: boolean, text: string) => { if (focused && !focused.deaf) focused.value = text },
+      },
+      getComputedStyle: (el: { hidden?: boolean }) => ({ visibility: el.hidden ? 'hidden' : 'visible' }),
+      getSelection: () => null,
+    }
+    const send = new Function(...Object.keys(globals), `return (${control.sendToChat})`)(...Object.values(globals)) as (text: string) => Promise<{ ok: boolean; why?: string }>
+    return { send, sent }
+  }
+
+  it('sends through the box in front, not one kept behind another tab', async () => {
+    const behind = page([{ hidden: true }, {}])
+    expect(await behind.send('こんにちは')).toEqual({ ok: true })
+    expect(behind.sent).toEqual(['1:こんにちは'])
+  })
+
+  it('says at once why nothing was sent', async () => {
+    const cases = [
+      { boxes: [{ covered: true }], dialog: 'はじめの案内', why: '前に窓があります（「はじめの案内」）' },
+      { boxes: [{ covered: true }], why: '下に隠れています' },
+      { boxes: [{ hidden: true }], why: '画面にありません' },
+      { boxes: [{ deaf: true }], why: '入りませんでした' },
+      { boxes: [{ keeps: true }], why: '残ったままです' },
+    ]
+    for (const { boxes, dialog, why } of cases) {
+      const made = page(boxes, dialog)
+      const out = await made.send('こんにちは')
+      expect(out.ok).toBe(false)
+      expect(out.why).toContain(why)
+    }
+  }, 20_000)
+
   it('records what the AI called and got back, and why it was turned down', async () => {
     const h = shortDir()
     temporary.push(h)

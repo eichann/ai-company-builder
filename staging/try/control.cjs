@@ -51,19 +51,49 @@ function inPage({ act, target, text, nth }) {
   return { ok: true, matched: found.length, name: namesOf(el)[0] ?? el.tagName }
 }
 
-/** Types into the box beside the visible 「送る」 button and presses it (the AI's chat, とまり included). */
-function sendToChat(text) {
-  const button = [...document.querySelectorAll('[aria-label="送る"]')].find(b => b.getClientRects().length > 0)
-  if (!button) return { ok: false, why: '「送る」ボタンが画面にありません（相談の画面を開いてください）' }
+/**
+ * Types into the box beside the 「送る」 button a person could press now (the AI's chat, とまり included),
+ * presses it, and answers only once the box let the words go. Every other outcome says why, at once.
+ */
+async function sendToChat(text) {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  // A tab kept mounted behind another is `visibility: hidden` and still has a place on screen.
+  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const clean = s => (s ?? '').replace(/\s+/g, ' ').trim()
+  const onTop = el => {
+    el.scrollIntoView({ block: 'nearest' })
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return Boolean(hit) && (hit === el || el.contains(hit))
+  }
+  const inFront = () => {
+    const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true]')].find(shown)
+    return dialog ? `前に窓があります（「${clean(dialog.innerText).slice(0, 60)}」）。閉じてから送ってください` : null
+  }
+  const buttons = [...document.querySelectorAll('[aria-label="送る"]')].filter(shown)
+  const button = buttons.find(onTop)
+  if (!button) return { ok: false, why: inFront() ?? (buttons.length ? '「送る」ボタンが何かの下に隠れています（ui shot で確かめてください）' : '「送る」ボタンが画面にありません（相談の画面を開いてください）') }
   let box = button.parentElement
-  while (box && !box.querySelector('[contenteditable=true],textarea')) box = box.parentElement
-  const field = box?.querySelector('[contenteditable=true],textarea')
+  let field
+  while (box && !field) {
+    field = [...box.querySelectorAll('[contenteditable=true],textarea')].find(shown)
+    box = box.parentElement
+  }
   if (!field) return { ok: false, why: '入力欄が見つかりません' }
+  const written = () => clean('value' in field ? field.value : field.innerText)
   field.focus()
   if (field.select) field.select()
   else getSelection().selectAllChildren(field)
   document.execCommand('insertText', false, text)
-  return new Promise(resolve => setTimeout(() => { if (button.disabled) return resolve({ ok: false, why: '「送る」が押せない状態です' }); button.click(); resolve({ ok: true }) }, 200))
+  await wait(200)
+  if (!written().includes(clean(text))) return { ok: false, why: inFront() ?? '入力欄に文が入りませんでした' }
+  if (button.disabled) return { ok: false, why: inFront() ?? '「送る」が押せない状態です（AI の準備がまだかもしれません。ui shot で確かめてください）' }
+  button.click()
+  for (let i = 0; i < 30; i++) {
+    await wait(100)
+    if (!written().includes(clean(text))) return { ok: true }
+  }
+  return { ok: false, why: inFront() ?? '「送る」を押しましたが、文が入力欄に残ったままです（前の返事の途中かもしれません。ui text で確かめてください）' }
 }
 
 // ------------------------------------------------------------------ what the AI called and got back
