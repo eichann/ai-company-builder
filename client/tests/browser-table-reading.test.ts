@@ -141,3 +141,9 @@ test('a factor the table writes nothing of gives no number; a note is no row', a
   assert.deepEqual(beside.got!.values, [1, 2000])
   assert.deepEqual(await values('x,金額\na,100\n※返品は含みません,\n', one()), [[1, 100]])
 })
+
+test('words that only begin like a note are a row, counted; a heading in 円 alone grounds no factor', async () => {
+  for (const name of ['注文の品', '単位認定料', '備考欄の印刷']) assert.deepEqual(await values(`x,金額\na,100\n${name},\n`, one()), [[2, 100]], name)
+  for (const note of ['注：返品は含みません', '単位: 円', '※以上']) assert.deepEqual(await values(`x,金額\na,100\n${note},\n`, one()), [[1, 100]], note)
+  assert.equal(await values('x,金額（円）\na,100\n', one({ times: [{ by: 1000, lines: [2] }] })), null)
+})
