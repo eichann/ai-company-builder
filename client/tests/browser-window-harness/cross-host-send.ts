@@ -47,6 +47,8 @@ interface Seen {
   topFrame?: boolean
   fetchSite?: string
   requestedMethod?: string
+  contentType?: string
+  override?: boolean
 }
 const seen: Seen[] = []
 
@@ -62,7 +64,7 @@ function startServer() {
       hits.push({ method: req.method ?? '', host, path: url, body: body.slice(0, 200) })
       res.setHeader('access-control-allow-origin', `https://${PAGE_HOST}`)
       res.setHeader('access-control-allow-credentials', 'true')
-      res.setHeader('access-control-allow-headers', 'content-type, x-extra')
+      res.setHeader('access-control-allow-headers', 'content-type, x-extra, x-http-method-override')
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
       // `/redirect-…`: 307, the method and body kept by the browser.
       if (url.startsWith('/redirect-same/')) { res.writeHead(307, { location: `/moved/${url.slice('/redirect-same/'.length)}` }); res.end(); return }
@@ -76,6 +78,8 @@ function startServer() {
 /** What a case does with a request at each place. */
 interface Rule {
   cancel?: (method: string) => boolean
+  /** Refused at the headers hook. */
+  cancelHeaders?: (method: string, override: boolean) => boolean
   /** What to do with a DevTools pause (default: continue it). */
   pause?: (requestId: string, method: string) => void
 }
@@ -100,8 +104,8 @@ async function main() {
   })
   ses.webRequest.onBeforeSendHeaders((d, callback) => {
     const header = (name: string) => Object.entries(d.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
-    seen.push({ at: 'headers', method: d.method, ...parse(d.url), fetchSite: header('sec-fetch-site'), requestedMethod: header('access-control-request-method') })
-    callback({ cancel: false })
+    seen.push({ at: 'headers', method: d.method, ...parse(d.url), fetchSite: header('sec-fetch-site'), requestedMethod: header('access-control-request-method'), contentType: header('content-type'), override: header('x-http-method-override') !== undefined })
+    callback({ cancel: rule.cancelHeaders?.(d.method, header('x-http-method-override') !== undefined) === true })
   })
 
   const win = new BrowserWindow({ show: false, webPreferences: { partition: 'cross-host-send', sandbox: true, contextIsolation: true, nodeIntegration: false } })
@@ -149,6 +153,7 @@ async function main() {
     large: p => post(p, `body: 'q=' + 'a'.repeat(200000)`),
     xhr: p => `new Promise(r => { const x = new XMLHttpRequest(); x.open('POST', 'https://${DATA_HOST}${p}'); x.withCredentials = true; x.onloadend = () => r(x.status); x.send(new URLSearchParams({ q: 'list' })) })`,
     keepalive: p => post(p, `keepalive: true, ${form}`),
+    override: p => post(p, `headers: { 'x-http-method-override': 'DELETE' }, ${form}`),
     child: p => `new Promise(done => { const f = document.createElement('iframe'); f.src = '/frame'; f.onload = () => done(f.contentWindow.eval(${JSON.stringify(post(p, form))})); document.body.append(f) })`,
   }
 
@@ -161,6 +166,9 @@ async function main() {
   await one('cancel-all-form', shapes.form!, { cancel: () => true })
   await one('cancel-post-json', shapes.json!, { cancel: m => m === 'POST' })
   await one('cancel-options-json', shapes.json!, { cancel: m => m === 'OPTIONS' })
+  // Refused at the headers hook: a send carrying a method-override header, and any send.
+  await one('headers-refuse-override', shapes.override!, { cancelHeaders: (_m, override) => override })
+  await one('headers-refuse-post', shapes.json!, { cancelHeaders: m => m === 'POST' })
   // A 307 to another path of the same host, and to the page's host: what is judged again.
   await one('redirect-same', () => post('/redirect-same/x', form))
   await one('redirect-back', () => post('/redirect-back/x', form))
@@ -168,12 +176,13 @@ async function main() {
   // The DevTools connection goes while a send is paused there. Racy, so each is run many times.
   const TIMES = 20
   const dropped: Record<string, { times: number; paused: number; reached: number }> = {}
-  const drop = async (name: string, script: (p: string) => string, before: (requestId: string) => void) => {
+  const drop = async (name: string, script: (p: string) => string, before: (requestId: string) => void, also: Rule = {}) => {
     const result = { times: TIMES, paused: 0, reached: 0 }
     for (let i = 0; i < TIMES; i++) {
       scene = `${name} ${i}`
       let gone = false
       rule = {
+        ...also,
         pause: (requestId, method) => {
           if (method !== 'POST') { void dbg.sendCommand('Fetch.continueRequest', { requestId }).catch(() => {}); return }
           result.paused++
@@ -196,6 +205,8 @@ async function main() {
   await drop('fail-sent', shapes.form!, requestId => quiet(dbg.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })))
   await drop('unanswered-json', shapes.json!, () => {})
 
+  // The same, the headers hook refusing: does its no still hold once the connection is gone?
+  await drop('override-refused-at-headers', shapes.override!, () => {}, { cancelHeaders: (_m, override) => override })
   writeResult({ versions: { electron: process.versions.electron, chrome: process.versions.chrome }, cases, dropped })
   app.exit(0)
 }

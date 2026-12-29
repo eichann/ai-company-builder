@@ -17,7 +17,7 @@ import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-interface Seen { at: 'before' | 'headers' | 'fetch'; method: string; host: string; path: string; body?: string; parts?: string[]; topFrame?: boolean; fetchSite?: string; requestedMethod?: string }
+interface Seen { at: 'before' | 'headers' | 'fetch'; method: string; host: string; path: string; body?: string; parts?: string[]; topFrame?: boolean; fetchSite?: string; requestedMethod?: string; contentType?: string; override?: boolean }
 interface Case { outcome: unknown; seen: Seen[]; hits: Array<{ method: string; host: string; path: string; body: string }> }
 interface Result { error?: string; versions: { electron: string; chrome: string }; cases: Record<string, Case>; dropped: Record<string, { times: number; paused: number; reached: number }> }
 let result: Result
@@ -67,7 +67,8 @@ test('measured', { skip }, () => {
     const line = (s: Seen) => [s.at, s.method, `${s.host.split('.')[0]}${s.path}`,
       s.body !== undefined ? `body=${s.body.length}` : s.at !== 'headers' ? 'body=-' : '',
       s.parts?.length ? `[${s.parts.join('+')}]` : '', s.at === 'before' ? `top=${s.topFrame}` : '',
-      s.fetchSite ? `site=${s.fetchSite}` : '', s.requestedMethod ? `asks=${s.requestedMethod}` : ''].filter(Boolean).join(' ')
+      s.fetchSite ? `site=${s.fetchSite}` : '', s.requestedMethod ? `asks=${s.requestedMethod}` : '',
+      s.contentType ? `type=${s.contentType.split(';')[0]}` : '', s.override ? 'override' : ''].filter(Boolean).join(' ')
     console.log(`## ${name}: outcome=${c.outcome} server=[${c.hits.map(h => `${h.method} ${h.host.split('.')[0]}${h.path} ${h.body.length}`).join(', ')}]`)
     for (const s of c.seen) if (s.path !== '/frame') console.log(`   ${line(s)}`)
   }
