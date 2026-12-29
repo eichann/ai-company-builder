@@ -63,3 +63,9 @@ test('the answer names the row by one of the two, and says what was read off it'
   assert.ok('answer' in read({ words: 'みほん商店', date: '2026-12-03' }))
   for (const bad of [{ amount: 1 }, { ref: 1, words: 'a', amount: 1 }, { ref: 9, amount: 1 }, { ref: 1 }, { ref: 1, date: '12/3' }, { words: ' ', amount: 1 }]) assert.ok('problem' in read(bad), JSON.stringify(bad))
 })
+
+test('a day without its year, another money, or a payment in parts is never for certain', () => {
+  const sure = (text: string) => rowSays(text, { date: '2026-12-03', amount: 1200 })
+  assert.deepEqual(sure('2026/12/3 みほん商店 1,200円'), { sure: true })
+  for (const text of ['12/3 みほん商店 1,200円', '2026/12/3 みほん商店 USD 1200', '2026/12/3 みほん商店 1200 ドル', '2026/12/3 みほん商店 分割 1/3 1,200円', '2026/12/3 みほん商店 3回払 1,200円', '2026/12/3 利用 2026/12/27 支払 1,200円']) assert.deepEqual(sure(text), { sure: false }, text)
+})

@@ -1286,7 +1286,7 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   fileLost: 'サイトのファイルは受け取れませんでした',
   keptRows: (n: number) => `一覧の行の画像${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
-  rowAmountUnsure: '行の画像の金額は、AI の読みです（行にほかの数もあります）。サイトの画面で確かめてください',
+  rowAmountUnsure: '行の画像の日付や金額は、AI の読みです（アプリは言い切れません）。サイトの画面で確かめてください',
   kept: (n: number) => `受け取ったファイル${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
   /** A number the app counted in a file the site handed out. */
   countedIn: (text: string, line: string) => `${text}（${line}）`,

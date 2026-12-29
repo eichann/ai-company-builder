@@ -72,7 +72,7 @@ export function fileWordsForAi(last: BrowserFileWord): string {
 /** The name each kept file goes by, for the consultation AI to attach or have put together later: it opens nothing. */
 export const keptWordsForAi = (kept: ReadonlyArray<{ ref: string; tooLargeToAttach: boolean; row?: { date: string | null; amount: number | null; sure: boolean } }>): string => (kept.length === 0 ? '' : [
   'サイトから受け取ったファイルを、このPCのアプリの中に置きました。あなたもユーザーも中身は開けません。送る作業で添付する時や、プラグインのプログラムに渡す時は、下の名前をそのまま files に指定してください。7日を過ぎると使えなくなり、このPCで守りのないAIを使うと消えます。',
-  ...kept.map(k => `- ${k.ref}${k.tooLargeToAttach ? '（10MB を超えるので添付はできません）' : ''}${k.row ? `（一覧の1行の画像。${[k.row.date ? `日付 ${k.row.date}` : '', k.row.amount !== null ? `金額 ${k.row.amount}円${k.row.sure ? '' : '（AI の読み。行にほかの数もあるので、アプリは金額だと言い切れません）'}` : ''].filter(Boolean).join('・')} は行の文字にあります）` : ''}`),
+  ...kept.map(k => `- ${k.ref}${k.tooLargeToAttach ? '（10MB を超えるので添付はできません）' : ''}${k.row ? `（一覧の1行の画像。${[k.row.date ? `日付 ${k.row.date}` : '', k.row.amount !== null ? `金額 ${k.row.amount}円${k.row.sure ? '' : '（AI の読み。アプリは日付と金額を言い切れません）'}` : ''].filter(Boolean).join('・')} は行の文字にあります）` : ''}`),
 ].join('\n'))
 
 /** The count's numbers as the member's card draws them (outside text in `how` and the AI's `others`: never the consultation AI's). */

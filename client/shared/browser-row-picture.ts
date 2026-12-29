@@ -77,19 +77,26 @@ function amountsIn(plain: string): number[] {
   return words.flatMap(word => { const m = AMOUNT.exec(word); return m ? [(m[1] || m[2] ? -1 : 1) * Number(m[3])] : [] })
 }
 
+// Another money than yen, or a payment in parts: which number was paid, in what, is not for the app to say.
+const NOT_PLAIN_YEN = /USD|EUR|GBP|CNY|KRW|[$€£₩]|ドル|ユーロ|ポンド|ウォン|元|分割|回払|回目/i
+
 /**
- * Both, where given, stand in the row's own words: null if not. `sure`: the row has no other number the amount could be
- * taken for; with a balance or a number of something beside it, which one is the amount is the AI's reading.
+ * Both, where given, stand in the row's own words: null if not. `sure`: they can be nothing else there — a day written
+ * with its year and no other day beside it, plain yen, no payment in parts, no other number (a balance). Else what they
+ * are is the AI's reading.
  */
 export function rowSays(text: string, claim: RowClaim): { sure: boolean } | null {
   if (claim.date === null && claim.amount === null) return null
   const plain = text.normalize('NFKC').replace(/(?<=\d),(?=\d{3})/g, '')
   const days = [...plain.matchAll(DAY)].map(m => ({ year: m[1] ?? m[4], month: Number(m[2] ?? m[5]), day: Number(m[3] ?? m[6]) }))
+  let dated = true
   if (claim.date !== null) {
     const [year, month, day] = claim.date.split('-').map(Number)
-    if (!days.some(d => d.month === month && d.day === day && (d.year === undefined || Number(d.year) === year))) return null
+    const found = days.filter(d => d.month === month && d.day === day && (d.year === undefined || Number(d.year) === year))
+    if (found.length === 0) return null
+    dated = days.length === 1 && found[0]!.year !== undefined
   }
-  if (claim.amount === null) return { sure: true }
-  const amounts = amountsIn(plain)
-  return amounts.includes(claim.amount) ? { sure: amounts.length === 1 } : null
+  const amounts = claim.amount === null ? null : amountsIn(plain)
+  if (amounts && !amounts.includes(claim.amount!)) return null
+  return { sure: dated && !NOT_PLAIN_YEN.test(plain) && (amounts === null || amounts.length === 1) }
 }
