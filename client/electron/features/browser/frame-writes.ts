@@ -44,6 +44,7 @@ import type { FilledPicture } from '../../../shared/browser-filled-picture'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
+import type { PressShot } from '../../../shared/browser-line-writes'
 import { assembleHeldParts, attachCardItem, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
 import { allKeptBack, type AccountStop, type WriterHalt } from '../../../shared/browser-work-outcome'
 
@@ -74,7 +75,7 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture> }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write that the app keeps, to be shown as pictures. */ kept?: AttachedFile[]; shots?: PressShot[] }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -648,7 +649,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept) ? { kept: built.files.flatMap(f => (f.file.kept ? [f.file] : [])) } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()

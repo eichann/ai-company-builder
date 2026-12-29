@@ -214,6 +214,7 @@ import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createOperatorQuestions } from './features/browser/operator-questions'
 import { createReceiveStore } from './features/browser/receive-file'
+import { createKeptFiles } from './features/browser/keep-received'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
@@ -1090,6 +1091,9 @@ const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browse
 if (receiveStore.first) startDownloadsIn(receiveStore.first)
 lifecycle.willQuit(() => receiveStore.clear())
 onSignOut.forget(() => receiveStore.clear())
+// Received files kept a week for a later step: the app's own folder, under the same rule.
+const keptFiles = createKeptFiles({ root: path.join(userDataDir(), 'browser-kept'), enclosed: browser.enclosedOnly, mine: hasInstanceLock, userId: session.userId })
+onSignOut.forget(() => keptFiles.clear())
 // This account's site logins (「ブラウザ操作」).
 onSignOut.forget(() => browser.signedOut())
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
@@ -1205,6 +1209,7 @@ const browserLoginWaits = createLoginWaits({ userId: session.userId, person: per
 onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowseDeps = {
   receive: () => receiveStore,
+  kept: () => keptFiles,
   carried: browserCarried,
   part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
@@ -1306,6 +1311,7 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
     companyRoot, tempRoot: browserStandInRoot(),
     // A file the member picked in a connected service: the server copies it with their own permission.
     picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
+    kept: (ref, max) => keptFiles.read(companyId, ref, max),
     readers: async () => {
       const mine = await browserPrivateFolders.mine(companyId)
       return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
@@ -1318,6 +1324,8 @@ onSignOut.forget(() => memberGiven.clear())
 // What an operator still at work asks the member, and their reply (this app run's memory only).
 const operatorQuestions = createOperatorQuestions({ userId: session.userId })
 onSignOut.forget(() => operatorQuestions.clear())
+// A PDF's pages as pictures: for a mail's card, and a browser send's.
+const pdfPages = createPdfPagesShell()
 const browserWorks = wireBrowserWork({
   questions: operatorQuestions,
   reminders: reminderDesk,
@@ -1346,6 +1354,7 @@ const browserWorks = wireBrowserWork({
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
+  pagesOfPdf: pdfPages,
 })
 onSignOut.forget(() => browserWorks.clear())
 browserLoginAsk = browserWorks.loginAsk
@@ -1676,7 +1685,7 @@ const madePdfs = createMadePdfs({
   },
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf, pdfPages: createPdfPagesShell() })
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf, pdfPages })
 // The task list (features/tasks): read and changed with the session here; the server decides who may.
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
@@ -1745,6 +1754,7 @@ const runPluginProgram = wirePluginPrograms({
   writeArea: writeAreaOfConsultation,
   runs: aiTurnClaims,
   finishing: conversationId => tomari.finishing(conversationId),
+  kept: keptFiles,
   start: () => forkProgramProcess(path.join(__dirname, 'program-child.js')),
   wasm: async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),
 })

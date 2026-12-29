@@ -361,6 +361,9 @@ export interface BrowserWriteResultView {
 }
 
 /** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
+/** A picture of a file the send carries that only the app holds (kept-shots.ts); `screen` null: it could not be drawn. */
+export interface PressShot { name: string; screen: BrowserStopScreen | null }
+
 export interface PressRow {
   label: string; value: string; byAi: boolean; money?: true; sent?: string
   /** Sent empty though a value of this name was given or seen. */
@@ -412,7 +415,7 @@ export interface BrowserWriteView {
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; shots?: PressShot[] }
   /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
   picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
@@ -552,5 +555,14 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}), ...(i.leftOut === true ? { leftOut: true as const } : {}), ...(i.wrongField === true ? { wrongField: true as const } : {}) })
   }
   if (p.unplanned !== undefined && p.unplanned !== true) return null
-  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}) }
+  // Pictures out of shape drop the card whole: a send is never pressed with a file the person was to see left unsaid.
+  if (p.shots !== undefined && !(Array.isArray(p.shots) && p.shots.length <= 10)) return null
+  const shots: PressShot[] = []
+  for (const raw of (p.shots as unknown[] | undefined) ?? []) {
+    const shot = raw as { name?: unknown; screen?: unknown } | null
+    const screen = shot?.screen == null ? null : readBrowserStopScreen(shot.screen)
+    if (!shot || !isStrMax(shot.name, 200) || (shot.screen != null && !screen)) return null
+    shots.push({ name: shot.name, screen })
+  }
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(shots.length > 0 ? { shots } : {}) }
 }

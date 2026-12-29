@@ -50,6 +50,8 @@ import type { CarriedValues } from './carried-values'
 import type { ReminderAskInput, ReminderDesk } from '../reminders/desk'
 import { createSentPages, oneValuePerLabel } from './page-values'
 import type { PreparedAttach, RunAttachments } from './attach-files'
+import type { PagesOfPdf } from '../doc-frames/pdf-pages'
+import { keptShots } from './kept-shots'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
@@ -109,6 +111,8 @@ export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
    * folder. Absent: a request naming files is refused before anything opens.
    */
   attachments?(companyId: string, companyRoot: string | null): RunAttachments
+  /** A PDF's pages as pictures, for the send's card of a file the app keeps (doc-frames/pdf-pages.ts). */
+  pagesOfPdf?: PagesOfPdf
   /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
   carried?: CarriedValues
   /** 催促 that go with a request (features/reminders/desk.ts): offered beside its press. Absent: none. */
@@ -351,7 +355,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if ((files.length > 0 && !input.companyRoot) || !deps.attachments) return refused(W.attachUnavailable)
         runFiles = deps.attachments(companyId, input.companyRoot)
         for (const [i, f] of files.entries()) {
-          const p = await runFiles.prepare(f)
+          const p = await runFiles.prepareSend(f)
           if (!p.ok) return refused(W.attachRefused(i + 1, p.why))
           prepared.push(p.prepared)
         }
@@ -664,13 +668,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (reminder) await reminder.page((await q.page?.words().catch(() => null)) ?? null, actions.n).catch(() => {})
         // Before the press is registered: none of its time goes by for it.
         const picture = await q.picture?.().catch(() => 'failed' as const) ?? null
+        const shots = q.kept ? await keptShots(q.kept, deps.pagesOfPdf) : []
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
         if (cut.signal.aborted || !current()) return { kind: 'denied' }
         const token = r.pressToken
         const until = Math.min(Date.parse(r.expiresAt), now() + BROWSER_PRESS_HOLD_MS, Date.parse(run.expiresAt) || now() + BROWSER_PRESS_HOLD_MS, workUntil.at)
-        return up.pressed(q, picture, r.press, { until, signal: cut.signal }, () => api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })))
+        return up.pressed({ ...q, ...(shots.length > 0 ? { shots } : {}) }, picture, r.press, { until, signal: cut.signal }, () => api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })))
       }
       const writerPress: WriterPress = { ask: askPress, sha256Hex: (d) => createHash('sha256').update(d).digest('hex') }
       const writerPromise: WriterPromise | null = promised

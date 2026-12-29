@@ -29,7 +29,8 @@ import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
-import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL } from '../../../shared/browser-file-words'
+import type { KeptFiles } from './keep-received'
+import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL, keptWordsForAi } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage, signInPlace } from './page-operation'
 import { readPageValues } from './page-values'
@@ -77,6 +78,8 @@ export interface BrowserBrowseDeps {
   carried?: CarriedValues
   /** Where a file the site hands out lies while it is read (receive-file.ts); absent, or no `carried`: every download stays refused. */
   receive?: () => ReceiveStore
+  /** Where a received file stays for a later step. Absent: a PDF is not received. */
+  kept?: () => Pick<KeptFiles, 'keep'>
   /** What a company's Skill reads for one of its records (part.ts); absent: no Skill can be named. */
   part?: OpenPart
   /** The waits before the operator is asked again after no answer (tests shorten them). */
@@ -207,6 +210,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
+        ...(deps.kept ? { keep: file => deps.kept!().keep(companyId, { host, ...file }) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null
@@ -337,7 +341,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file ? { fileLost: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file && file.last !== 'file-kept' ? { fileLost: true } : {}), ...(files?.kept().length ? { kept: files.kept().length } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
         readAt, siteLabel: host, trail: [trail.view()],
         ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
@@ -345,7 +349,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), ...(end.kind === 'done' ? {} : { unfinished: true as const }), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, shown, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), ...(end.kind === 'done' ? {} : { unfinished: true as const }), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, shown, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', keptWordsForAi(files?.kept() ?? []), file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

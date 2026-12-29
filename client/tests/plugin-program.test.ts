@@ -374,6 +374,7 @@ test("the app's wiring counts a held run, and とまり's finishing without a pr
     writeArea: async () => null,
     runs: { runsConversation: () => held, pluginStepRunFiles: () => ['営業/linked.txt'] },
     finishing: () => finishing,
+    kept: { read: async () => 'not-file', keep: async () => null },
     start, wasm,
   } satisfies PluginProgramsWiring)
   for (const nobody of [wired(true, null), wired(false, { enforced: true })]) {
@@ -385,4 +386,25 @@ test("the app's wiring counts a held run, and とまり's finishing without a pr
   const main = fs.readFileSync(fileURLToPath(new URL('../electron/main.ts', import.meta.url)), 'utf8')
   const wiring = /wirePluginPrograms\(\{[\s\S]*?\n\}\)/.exec(main)?.[0] ?? ''
   assert.match(wiring, /\n {2}runs: aiTurnClaims,\n {2}finishing: conversationId => tomari\.finishing\(conversationId\),\n/)
+})
+
+test('files the app keeps are handed in by their name, and what is made of them is kept the same way: nowhere the AI can open', async () => {
+  const c = company(); c.put('営業/a.txt', 'A')
+  const stored: Array<{ ending: string; body: string }> = []
+  const kept = {
+    read: async (_company: string, ref: string) => (ref === 'acb-kept:one.pdf' ? { name: 'one.pdf', bytes: new Uint8Array([66]), modified: '', host: 'op.test' } : 'not-file' as const),
+    keep: async (_company: string, f: { ending: string; read(): Iterable<Uint8Array> }) => { stored.push({ ending: f.ending, body: Buffer.concat([...f.read()]).toString() }); return { ref: 'acb-kept:made.txt' } },
+  }
+  const wired = (more: Partial<Parameters<typeof createPluginPrograms>[0]> = {}) => createPluginPrograms({ source: async () => JOIN, privateFolders: async () => [], run, writeArea: async () => null, unattendedFiles: () => null, kept, ...more })
+  const got = await wired()(call(c.root, ['営業/a.txt', 'acb-kept:one.pdf']))
+  assert.deepEqual(got, { outcome: 'made', files: ['acb-kept:made.txt'], note: null })
+  assert.deepEqual(stored, [{ ending: 'txt', body: 'AB' }])
+  assert.equal(fs.existsSync(path.join(c.root, '営業/.personal')), false, 'nothing of it in the company folder')
+  assert.equal(fs.existsSync(path.join(c.root, '.personal')), false)
+  await refusedWith(wired()(call(c.root, ['acb-kept:other.pdf'])), /見つかりません/)
+  await refusedWith(wired({ unattendedFiles: () => ['acb-kept:one.pdf'] })(call(c.root, ['acb-kept:one.pdf'])), /人がいない回/)
+  c.checkout('営業/限り'); c.put('営業/限り/p.txt')
+  await refusedWith(wired({ privateFolders: async () => ['営業/限り'] })(call(c.root, ['営業/限り/p.txt', 'acb-kept:one.pdf'])), /まとめて使えません/)
+  const talking = wired({ run: async () => ({ ok: false, reason: 'failed', message: '中身は…' }) as never })
+  assert.doesNotMatch(JSON.stringify(await talking(call(c.root, ['acb-kept:one.pdf']))), /中身は/)
 })

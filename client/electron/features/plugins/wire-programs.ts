@@ -12,6 +12,7 @@ export interface PluginProgramsWiring {
   runs: { runsConversation(conversationId: string): boolean; pluginStepRunFiles(conversationId: string): readonly string[] }
   /** とまり's finishing of a consultation; `enforced`: it was started without a press. */
   finishing: (conversationId: string) => { enforced?: boolean } | null | undefined
+  kept: NonNullable<PluginProgramsDeps['kept']>
   start: ProgramProcessDeps['start']
   wasm: ProgramProcessDeps['wasm']
 }
@@ -24,6 +25,7 @@ export function wirePluginPrograms(w: PluginProgramsWiring) {
       return mine.success ? mine.folders.map(f => f.path) : null
     },
     writeArea: w.writeArea,
+    kept: w.kept,
     // A run this app holds, or とまり's finishing started without a press: nobody is there.
     unattendedFiles: conversationId => w.runs.runsConversation(conversationId) || w.finishing(conversationId)?.enforced ? w.runs.pluginStepRunFiles(conversationId) : null,
     run: createProgramRunner({ start: w.start, wasm: w.wasm }),

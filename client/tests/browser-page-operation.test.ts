@@ -194,6 +194,7 @@ function world(o: World) {
 
 /** One small file, read by main (no disk). */
 const oneFile = (): RunAttachments => ({
+  prepareSend(f) { return this.prepare(f) },
   async prepare() { return { ok: true, prepared: { file: { name: '見積.pdf', type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }, standIn: '/stand-in.pdf', privateFolders: [] } } },
   async preparePicked() { return { ok: false, why: 'missing' } as never },
   keep: () => () => {}, approved: () => new Map(), async dispose() {},

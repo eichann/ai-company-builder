@@ -18,6 +18,7 @@ import { insideDeliverableFolder } from '../../../../shared/core/plugin-step-run
 import type { ProgramInput } from '../../../../shared/core/plugin-program-run'
 import type { PluginAiProgram } from '../../../../shared/types/plugins'
 import { readCompanyFile, type CompanyFileRefusal } from '../../company-file'
+import { isKeptRef, type KeptReader } from '../../../shared/browser-kept'
 import { linkOnTheWay } from '../../file-guards'
 import { checkDeliverableFolder, type WriteArea } from '../../write-guard'
 import { deepestPrivateFolder } from '../../private-origin'
@@ -43,6 +44,14 @@ export interface PluginProgramsDeps {
    * the files linked to its record: with what is in the step's deliverable folder, all a program may be handed.
    */
   unattendedFiles: (conversationId: string) => readonly string[] | null
+  /**
+   * Files the app kept where no AI can open them (shared/browser-kept.ts): read by their reference, and what a program
+   * makes of them is kept the same way. Absent: a reference names nothing.
+   */
+  kept?: {
+    read: (companyId: string, ref: string, maxBytes: number) => ReturnType<KeptReader>
+    keep: (companyId: string, file: { host: string; ending: string; read(): Iterable<Uint8Array> }) => Promise<{ ref: string } | null>
+  }
 }
 
 export interface ProgramCall {
@@ -83,7 +92,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     return linked.some(l => pathKey(l) === pathKey(rel)) || (typeof area === 'string' && insideDeliverableFolder(rel, area))
   }
 
-  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string } | { error: string }> {
+  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string; unopened: boolean } | { error: string }> {
     const values: ProgramInput['values'] = {}
     const files: ProgramInput['files'] = {}
     let privates: readonly string[] | null | undefined
@@ -91,6 +100,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     let firstFolder: string | null = null
     let count = 0
     let total = 0
+    let unopened = false
     for (const spec of call.program.inputs) {
       const given = call.input[spec.name]
       if (spec.kind !== 'files') { values[spec.name] = typeof given === 'string' || typeof given === 'number' || typeof given === 'boolean' ? given : null; continue }
@@ -99,6 +109,16 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
         const at = `${i + 1} 番目の`
         if (++count > PROGRAM_LIMITS.inFiles) return { error: `ファイルは ${PROGRAM_LIMITS.inFiles} 個までです。` }
         if (typeof asked !== 'string') return { error: `${at}${UNREADABLE.place}` }
+        if (isKeptRef(asked)) {
+          if (deps.unattendedFiles(call.conversationId) !== null) return { error: `${at}ファイルは、人がいない回では使えません。` }
+          const own = await deps.kept?.read(call.companyId, asked, ATTACH_LIMITS.fileBytes) ?? 'not-file'
+          if (typeof own === 'string') return { error: `${at}${UNREADABLE[own]}` }
+          total += own.bytes.length
+          if (total > PROGRAM_LIMITS.inBytes) return { error: `ファイルが合わせて ${PROGRAM_LIMITS.inBytes / 1024 / 1024} MB を超えます。` }
+          unopened = true
+          files[spec.name].push({ name: own.name, data: own.bytes })
+          continue
+        }
         privates ??= await deps.privateFolders(call.companyId).catch(() => null)
         if (privates === null) return { error: '見られるフォルダを確かめられませんでした。つながってから、もう一度お試しください。' }
         const listed = privates.map(p => ({ path: p }))
@@ -123,9 +143,11 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
       }
     }
     if (restricted.size > 1) return { error: '見られる人が違うフォルダのファイルは、まとめて使えません。' }
+    // Kept files have no folder that says who may read them: nothing of a private folder goes into one.
+    if (unopened && restricted.size > 0) return { error: '非公開フォルダのファイルと、受け取ったファイルは、まとめて使えません。' }
     const top = firstFolder?.split('/')[0] ?? ''
     // A file at the top of the company folder or in its own `.personal/`: the company folder's `.personal/`.
-    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top) }
+    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top), unopened }
   }
 
   /** Whether the folder of an earlier run holds exactly these files. */
@@ -182,9 +204,19 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     if (!ran.ok) {
       if (ran.reason === 'timeout') return refused('時間がかかりすぎたので止めました。ファイルを分けてください。')
       if (ran.reason === 'memory') return refused('ファイルが大きすぎて処理できませんでした。分けてください。')
-      return { ...refused('プラグインのプログラムが止まりました。'), ...(ran.message ? { programSaid: ran.message } : {}) }
+      return { ...refused('プラグインのプログラムが止まりました。'), ...(ran.message && !got.unopened ? { programSaid: ran.message } : {}) }
     }
     if (call.signal?.aborted) return refused('止めました。')
+    if (got.unopened) {
+      // Made of files no AI may open: kept the same way, and nothing of the program's own words (they could carry them).
+      const refs: string[] = []
+      for (const f of ran.files) {
+        const put = await deps.kept!.keep(call.companyId, { host: 'made', ending: path.extname(f.name).slice(1).toLowerCase(), read: () => [f.bytes] })
+        if (!put) return refused('ファイルを置けませんでした。')
+        refs.push(put.ref)
+      }
+      return { outcome: 'made', files: refs, note: null }
+    }
     const made = await publish(root, got.base, ran.files, area.a).catch(() => null)
     if (made === 'area') return refused('この手順で保存できる場所の外になるため、作れません。')
     if (made === null) return refused('ファイルを置けませんでした。')

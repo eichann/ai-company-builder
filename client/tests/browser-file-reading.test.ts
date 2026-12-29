@@ -13,6 +13,8 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import { createFileReading } from '../electron/features/browser/file-reading'
+import { createRunAttachments } from '../electron/features/browser/attach-files'
+import { createKeptFiles } from '../electron/features/browser/keep-received'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
 import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
@@ -49,7 +51,7 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
@@ -68,6 +70,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false,
     window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried: createCarriedValues({ first: 1 }), log: { info: log, warn: log },
     ...(more.receive === false ? {} : { receive: () => store }),
+    ...(more.keeps ? { kept: () => more.keeps! } : {}),
     ...(more.part ? { part: async () => ({ part: { site: HOST, task: '申込みの一覧', steps: null, gives: [{ label: '件数', own: {} as never, asked: { field: 'f', value: 'v' }, shown: (v: string) => v }], reader: () => ({ item: () => ({}) as never, read: () => null }) } }) } : {}),
     api: {
       runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }),
@@ -262,6 +265,37 @@ test('a file that came while the operator thought of its last step: the button i
   assert.deepEqual([r.materials.length, r.presses()], [steps, 1])
 })
 
+const PDF = Buffer.from('%PDF-1.7\n青木ひみつ 領収書\n%%EOF')
+const keptStore = () => {
+  const root = path.join(makeTempDir('acb-kept-'), 'kept')
+  return { root, files: createKeptFiles({ root, enclosed: { ...enclosed, mayHold: () => true }, mine: true, userId: () => 'u-1' }) }
+}
+
+test('a PDF is not read: it is kept by the app, the AI gets its name only, and a later send attaches it by that name', async () => {
+  const kept = keptStore()
+  const r = await run({ press: hands(PDF), answers: [click, '{"do":"done","result":"見ました","unread":[]}'], items: [], keeps: kept.files })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  const ref = /acb-kept:[a-z0-9.-]+/.exec(answer.words)![0]
+  assert.match(ref, /^acb-kept:\d{8}-\d{6}-op\.test-[0-9a-f]{8}\.pdf$/)
+  assert.ok(!answer.words.includes(kept.root), 'no place of it is told')
+  const card = JSON.stringify(r.card(answer.runId))
+  assert.match(card, /受け取ったファイル1件/); assert.doesNotMatch(card, /受け取れませんでした/)
+  assert.equal(r.tables.length + r.rows.length, 0, 'no AI is shown it')
+  assert.doesNotMatch(JSON.stringify([answer.words, card, r.materials, r.finished]), new RegExp(SECRET))
+  assert.deepEqual(r.left(), [], 'nothing stays where it was received')
+  const attach = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-stand-in-'), readers: async () => [], kept: (name, max) => kept.files.read('company-1', name, max) })
+  const prepared = await attach.prepareSend(ref)
+  assert.ok(prepared.ok)
+  assert.deepEqual(Buffer.from(prepared.prepared.file.bytes), PDF)
+  assert.match(prepared.prepared.file.from!, /受け取った物（op\.test）/)
+})
+
+test('with nowhere to keep it a PDF is not received', async () => {
+  const said = await words(await run({ press: hands(PDF), answers: [click, done] }))
+  assert.doesNotMatch(said, /置きました/); assert.match(said, /受け取れませんでした/)
+})
+
 test('after a file was received, a later one that is not: no number, and never the page\'s in its place', async () => {
   const excel = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('xl/workbook.xml')])
   const r = await run({ press: (door, n) => hands(n === 1 ? CSV : excel)(door, n), answers: [click, click, '{"do":"done","result":"見ました","unread":[]}'] })
@@ -304,4 +338,12 @@ test('a run that may not go on while the file is read: the reading is cut', asyn
   t.mock.timers.tick(45_000)
   await done
   assert.equal((asked as AbortSignal | null)?.aborted, true)
+})
+
+test('a PDF after a counted table leaves the table\'s numbers: both are had', async () => {
+  const r = await run({ press: (door, n) => hands(n === 1 ? CSV : PDF)(door, n), answers: [click, click, done], keeps: keptStore().files })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(answer.words, /1500/)
+  assert.match(answer.words, /acb-kept:/)
 })
