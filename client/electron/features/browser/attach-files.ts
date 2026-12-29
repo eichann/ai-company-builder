@@ -12,6 +12,7 @@ import { pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
 import { readCompanyFile } from '../../company-file'
+import { isKeptRef, type KeptReader } from '../../../shared/browser-kept'
 import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
@@ -114,12 +115,19 @@ export interface RunAttachments {
 }
 
 /** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy }): RunAttachments {
+export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
 
   async function read(companyPath: string): Promise<AttachedFile | AttachRefusal> {
+    if (isKeptRef(companyPath)) {
+      const own = await deps.kept?.(companyPath, BROWSER_ATTACH_LIMITS.fileBytes) ?? 'not-file'
+      if (typeof own === 'string') return own
+      const sha256 = createHash('sha256').update(own.bytes).digest('hex')
+      // It is in no folder of the company's: where it came from is said instead.
+      return { name: own.name, type: attachContentType(own.name), bytes: own.bytes, sha256, folder: '', modified: own.modified, from: `このPCに受け取った物（${own.host === 'made' ? '受け取った物から作成' : own.host}）` }
+    }
     const got = await readCompanyFile(deps.companyRoot, companyPath, BROWSER_ATTACH_LIMITS.fileBytes)
     if (typeof got === 'string') return got
     const { name, folder, bytes, modified, changed } = got

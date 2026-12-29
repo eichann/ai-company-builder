@@ -28,7 +28,7 @@ import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
-import { keepFile, sweepKept } from './keep-received'
+import type { KeptFiles } from './keep-received'
 import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL, keptWordsForAi } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage, signInPlace } from './page-operation'
@@ -76,6 +76,8 @@ export interface BrowserBrowseDeps {
   carried?: CarriedValues
   /** Where a file the site hands out lies while it is read (receive-file.ts); absent, or no `carried`: every download stays refused. */
   receive?: () => ReceiveStore
+  /** Where a received file stays for a later step. Absent: a PDF is not received. */
+  kept?: () => Pick<KeptFiles, 'keep'>
   /** What a company's Skill reads for one of its records (part.ts); absent: no Skill can be named. */
   part?: OpenPart
   /** The waits before the operator is asked again after no answer (tests shorten them). */
@@ -125,7 +127,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook; /** The member's company folder on this PC, where a received file is kept. */ companyRoot?: string | null
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook
   }): Promise<BrowserBrowseOutcome> {
     const { look } = input
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
@@ -205,13 +207,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
-        ...(input.companyRoot ? { keep: file => keepFile(input.companyRoot!, { host, ...file }) } : {}),
+        ...(deps.kept ? { keep: file => deps.kept!().keep(companyId, { host, ...file }) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null
         },
       }) : null
-      if (files && input.companyRoot) await sweepKept(input.companyRoot)
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
       /** The member's ［開いてログインする］ on this run's card: only a consultation of theirs can go on after it. */
       const offerLogin = (signInAt: string | null): boolean => !look && !!input.conversationId && deps.userId() === userId
