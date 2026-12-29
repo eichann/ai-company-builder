@@ -1,0 +1,23 @@
+# One-off measurements for 「試し場」. Removed once it has run.
+name: try probe (one-off)
+on:
+  push:
+    branches: [feat/try-place]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - name: Fetch the Electron binary
+        working-directory: client
+        run: npx --no install-electron
+      - name: Probe
+        run: |
+          E=$(cd client && node -e 'process.stdout.write(require("electron"))')
+          "$E" .github/try-probe/main.cjs 2>&1 | grep probe
+          echo "== with blink features off"
+          PROBE_BLINK='WebTransport,RTCPeerConnection,PeerConnection,ServiceWorker' "$E" .github/try-probe/main.cjs 2>&1 | grep -E "probe\] (apis|service)"
