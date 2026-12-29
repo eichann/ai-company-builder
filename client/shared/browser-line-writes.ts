@@ -292,6 +292,7 @@ export const BROWSER_WRITE_CARD_WORDS = {
   unknown: (k: number) => `${k}つ目が届いたか分かりません。`,
   doneList: '済んだこと',
   notDoneList: 'していないこと（送っていません）',
+  tried: 'アプリが止めた送信の中身（サイトには書き込まれていません）',
   unknownList: '分からないこと',
   /** Beside ［済んでいた］: the one write it is about, then the others nobody knows of either. */
   confirmList: '確かめる書き込み',
@@ -348,6 +349,8 @@ export interface BrowserWriteResultView {
   confirm: { from: string | null; canNow: boolean; line?: string } | null
   /** The numbers the site answered to the writes (`asSent`: the write itself carried it), shown large. Absent: none. */
   receipts?: Array<{ label: string; value: string; asSent?: true }>
+  /** What the sends the app stopped held of the person's own values (`stoppedSendContents`). Absent: nothing to show. */
+  tried?: string[]
 }
 
 /** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
@@ -449,7 +452,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
       if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean' || !(c.line === undefined || isStrMax(c.line, 1000))) return null
       confirm = { from: c.from as string | null, canNow: c.canNow, ...(c.line !== undefined ? { line: c.line as string } : {}) }
     }
-    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts) }
+    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts), ...(strList(r.tried, 5, 1000) && r.tried.length > 0 ? { tried: [...r.tried] } : {}) }
   }
   if (x.cancellable !== undefined && typeof x.cancellable !== 'boolean') return null
   // A trail not in its shape or past its caps is left off (the card itself still shows).

@@ -763,6 +763,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
+        // Not what was carried from another site (`from`): that is outside text, not the person's own.
+        said: (input.values ?? []).filter(v => !v.from),
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {
             run: logId(run.runId), fields: logAmount(n.fields, ''), entered: logAmount(n.entered, ''), asked: logAmount(n.asked, ''),

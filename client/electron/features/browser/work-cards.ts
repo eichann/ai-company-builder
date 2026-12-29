@@ -232,7 +232,13 @@ export const stopAsks = (next: BrowserStopNext | null): boolean | 'login' => (ne
 function resultOf(outcome: WorkOutcome<FrameWriteRecord>, headline: string): BrowserWriteResultView {
   const lines = (records: readonly FrameWriteRecord[]) => records.map(r => r.line)
   const unknown = lines(outcome.inDoubt)
-  return { outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
+  // Shown only when nothing was written at all (a later write that went would hold the same values), and not for what the
+  // person's own stop kept back: that is not the app stopping a send.
+  const { end } = outcome
+  const byStop = end.kind === 'stopped' && (end.why === 'stop-button' || end.why === 'ai-stopped')
+  const nothingWritten = !byStop && end.kind !== 'unknown' && outcome.done.length === 0 && outcome.inDoubt.length === 0 && outcome.notDone.every(r => r.outcome === 'refused' || r.outcome === 'not-sent')
+  const tried = nothingWritten ? [...new Set(outcome.notDone.flatMap(r => r.contents ?? []))].slice(0, 5) : []
+  return { ...(tried.length > 0 ? { tried } : {}), outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
 }
 
 /** The result of a run that stopped before its work began (no write was held). */

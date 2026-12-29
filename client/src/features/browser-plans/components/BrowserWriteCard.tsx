@@ -233,6 +233,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         {receipts.length > 2 && <Facts values={receipts.slice(2).map(r => ({ label: r.label, value: r.value, from: r.asSent ? W.receiptAsSent : W.receiptFrom }))} />}
         {checks.differs.length > 0 && <Facts label={W.differs} values={checks.differs} />}
         {split && lists}
+        {result.tried && <List heading={W.tried} items={result.tried} />}
         {/* Asked of the member: which write it is about stands with the question. */}
         {confirm && <><List heading={W.confirmList} items={about.map(writeLineSaid)} /><List heading={W.otherUnknownList} items={others.map(writeLineSaid)} /></>}
         {values}

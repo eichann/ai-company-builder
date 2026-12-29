@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressAlone, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressAlone, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, stoppedSendContents, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type PlanTimes, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import type { BrowserFieldHeading, BrowserFillLost } from '../../../shared/browser-browse'
@@ -127,10 +127,15 @@ const absoluteFrom = (location: string, base: string): string => {
   try { return new URL(location, base).href } catch { return location }
 }
 
+/** Why a write was not sent that is the person's own answer (or a test run's end), not the app stopping something. */
+const STOPPED_BY_PERSON: readonly WorkWriteWhy[] = ['not-pressed', 'not-allowed', 'trial']
+
 /** One held write as the card and the operator learn of it (main's memory only). */
 export interface FrameWriteRecord {
   /** The frame's method and pattern (never the path the page sent: it may name an object). */
   line: string
+  /** A write the app stopped: what of the person's own it held (`stoppedSendContents`), for their card alone. */
+  contents?: string
   outcome: BrowserRunWriteOutcome
   /** The site's status when it answered (a non-success status makes the write `unknown`). */
   status: number | null
@@ -216,6 +221,8 @@ export interface FrameWriterDeps {
   application?: () => WriterApplication | null
   /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
   known?: ReadonlyArray<{ label: string; value: string }>
+  /** The person's own values alone: the only ones a stopped send's card may show (`stoppedSendContents`). */
+  said?: ReadonlyArray<{ label: string; value: string }>
   /** The person's own of them: one sent empty is named afterwards (`sentEmpty`). A value only seen in the preview is not: emptying it may be the task. */
   given?: ReadonlyArray<{ label: string; value: string }>
   /**
@@ -341,7 +348,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; ofFill: boolean; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage }
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; ofFill: boolean; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage; contents?: string }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
   /** The replies whose following write the person was shown and let go. */
@@ -379,7 +386,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // In the order the page made them: a send told after its page was looked at stands before the writes that followed it.
     const at = keptNth.filter(n => n < h.nth).length
     keptNth.splice(at, 0, h.nth)
-    records.splice(at, 0, { ...r, frame: h.frame, afterAction: h.afterAction, why: r.why ?? null, ...(h.pressed ? { pressed: h.pressed } : {}) })
+    // Stopped by the app, not by the person's own answer (or a test): their card says what it held.
+    const stoppedByApp = (outcome === 'refused' || outcome === 'not-sent') && !(r.why && STOPPED_BY_PERSON.includes(r.why))
+    records.splice(at, 0, { ...r, ...(stoppedByApp && h.contents ? { contents: h.contents } : {}), frame: h.frame, afterAction: h.afterAction, why: r.why ?? null, ...(h.pressed ? { pressed: h.pressed } : {}) })
     if (log.length < 60) log.splice(at, 0, workWriteLogStep({ after: deps.stepsSoFar(), frame: h.frame, method: h.method, path: h.path, host: deps.host, outcome }))
   }
 
@@ -438,6 +447,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       return fail
     }
     const shape = shapeOf.shape
+    h.contents = stoppedSendContents(shape, deps.said ?? []) ?? undefined
     h.method = shape.method
     h.path = shape.path
     // Outside every frame (an autosave, another target, a frame used up): refused, never asked for.
