@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import vm from 'node:vm'
+import { BrowserWindow, FakeContents } from './browser-window-fake/electron'
 import { opened, until } from './browser-window-fake/window'
 import type { BrowserRecordingObserver } from '../shared/browser-recorder'
 
@@ -142,4 +143,36 @@ void test('while the AI operates, another host is asked before a read and never 
   assert.equal(leaves('https://10.0.0.1/rows', asks('GET')), false)
   assert.equal(leaves('https://api.vendor.net/rows', asks('GET'), { webContentsId: undefined }), false, 'not the page\'s')
   w.window.close()
+})
+
+/** What the page's `window.open` of `url` gets: the window made for it, or null (refused). */
+function pageOpens(w: Awaited<ReturnType<typeof opened>>, url: string) {
+  const answer = w.contents.opens!({ url, disposition: 'new-window' })
+  if (answer.action !== 'allow') return null
+  const contents = new FakeContents(w.ses)
+  answer.createWindow!({ ...answer.overrideBrowserWindowOptions, webContents: contents, fullscreen: true })
+  return BrowserWindow.made.at(-1)!
+}
+
+void test('while the person browses, the page may open one window on a public address; it says where it is and goes before the AI has the window', async () => {
+  const w = await opened()
+  const popup = pageOpens(w, AWAY)!
+  assert.ok(popup)
+  assert.equal(popup.options.title, '今のアドレス: login.vendor.net')
+  assert.equal(popup.options.fullscreen, undefined, 'only the size is the page\'s to ask')
+  assert.equal(popup.webContents.tells('will-frame-navigate', { url: 'https://10.0.0.1/', isMainFrame: true }), true, 'no private address from it either')
+  assert.equal(popup.webContents.opens!({ url: AWAY }).action, 'deny', 'it opens none of its own')
+  assert.equal(pageOpens(w, AWAY), null, 'one at a time')
+  await w.window.setMode('ai', { stopped: () => false })
+  assert.equal(popup.destroyed, true)
+  assert.equal(pageOpens(w, AWAY), null, 'none while the AI operates')
+  w.window.close()
+})
+
+void test('no window for an address inside this computer\'s network, for plain http, or left open when the site\'s window closes', async () => {
+  const w = await opened()
+  for (const url of ['https://10.0.0.1/', 'http://login.vendor.net/', 'https://printer.local/', 'about:blank']) assert.equal(pageOpens(w, url), null, url)
+  const popup = pageOpens(w, AWAY)!
+  w.window.close()
+  assert.equal(popup.destroyed, true)
 })

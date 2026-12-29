@@ -12,7 +12,7 @@ import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import {
   blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
-  frameSeenByPageGate, hostForLog, isReadMethod, isReadPreflight, navigationAllowed, offSite, onSignInHost, proxyHelperHosts, proxyLetsSockets, publicHostOf, refusedMoveWords, windowNavigationAllowed,
+  BROWSER_WORDS, frameSeenByPageGate, hostForLog, isReadMethod, isReadPreflight, navigationAllowed, offSite, onSignInHost, personBrowses, proxyHelperHosts, proxyLetsSockets, publicHostOf, refusedMoveWords, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
@@ -546,6 +546,36 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     contents.on('will-attach-webview', event => event.preventDefault())
   }
 
+  /** The size is the site's to ask for; nothing else of a window is (its place, on top of others, full screen). */
+  function sizeOnly(made: Electron.BrowserWindowConstructorOptions): Electron.BrowserWindowConstructorOptions {
+    const asked = { ...made }
+    for (const key of Object.keys(asked)) if (!['webContents', 'width', 'height', 'webPreferences'].includes(key)) delete asked[key as keyof typeof asked]
+    return asked
+  }
+
+  /**
+   * A window the site's page opens while the person browses (a login or a statement on another host): the same session
+   * and so the same rules for every request and move; no gate and nothing of the AI's — it is closed before the AI has
+   * the window (`closePersons`). Its title says where it is. It opens no window of its own.
+   */
+  function openForPerson(ses: Session, state: SessionState, url: string, open: Set<BrowserWindow>): Electron.WindowOpenHandlerResponse {
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: { webPreferences: sitePreferences(ses) },
+      createWindow: made => {
+        const titled = (at: string) => `${BROWSER_WORDS.addressNow}${new URL(at).host}`
+        const win = new BrowserWindow({ ...sizeOnly(made), show: true, title: titled(url) })
+        const contents = win.webContents
+        open.add(win)
+        win.on('closed', () => { open.delete(win) })
+        win.on('page-title-updated', event => event.preventDefault())
+        contents.on('did-navigate', (_event, at) => { if (!win.isDestroyed()) win.setTitle(titled(at)) })
+        guardContents(contents, state, { reached() {}, refused() {}, mainTarget: null, refusedTarget: null })
+        return contents
+      },
+    }
+  }
+
   /** The site's own second window: everything the first one's state says, but its own page and gate; its opener hears of it once its guards are on. */
   function openBeside(ses: Session, state: SessionState, may: SecondWindow): Electron.WindowOpenHandlerResponse {
     return {
@@ -553,9 +583,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       overrideBrowserWindowOptions: { webPreferences: sitePreferences(ses) },
       createWindow: made => {
         // The size is the site's to ask for; nothing else of a window is (its place, on top of others, full screen).
-        const asked: Electron.BrowserWindowConstructorOptions = { ...made }
-        for (const key of Object.keys(asked)) if (!['webContents', 'width', 'height', 'webPreferences'].includes(key)) delete asked[key as keyof typeof asked]
-        const win = new BrowserWindow({ ...asked, show: false, title: may.title })
+        const win = new BrowserWindow({ ...sizeOnly(made), show: false, title: may.title })
         const contents = win.webContents
         // Without the first window's gate it reaches nowhere.
         const own: SecondWindowState = Object.create(state, {
@@ -583,21 +611,28 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     const writeKey = browserWritePartition(partition)
     const reads = pageless(readKey, ses, state, 'read-session')
     const writes = pageless(writeKey, ses, state, 'ai-write-session')
+    /** The windows open for the person alone (`openForPerson`), one at a time. */
+    const persons = new Set<BrowserWindow>()
+    const closePersons = () => { for (const win of [...persons]) if (!win.isDestroyed()) win.destroy() }
     return {
       state,
       window(options, signIn, beside) {
         const win = new BrowserWindow({ ...options, webPreferences: sitePreferences(ses) })
         gateIsOn(state, false)
         state.contentsId = win.webContents.id
+        win.on('closed', closePersons)
         guardContents(win.webContents, state, signIn, details => {
           const may = beside(details)
-          return may && openBeside(ses, state, may)
+          if (may) return openBeside(ses, state, may)
+          if (!personBrowses(state) || persons.size > 0 || !windowNavigationAllowed(state, details.url, true)) return null
+          return openForPerson(ses, state, details.url, persons)
         })
         return win
       },
       shut(contentsId, first) {
         if (state.contentsId !== contentsId) return false
         first()
+        closePersons()
         state.hold?.end()
         state.site = null
         state.mode = 'human'
@@ -608,6 +643,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       route: hosts => routeOnly(ses, hosts, state),
       async matchMode(contentsId, mode) {
         if (state.contentsId !== contentsId || !state.site) return
+        if (mode === 'ai') closePersons()
         await routeOnly(ses, state.site, state)
         if (mode === 'ai') { await ses.closeAllConnections(); await cutPublic(state) }
       },

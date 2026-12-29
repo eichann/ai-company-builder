@@ -104,8 +104,8 @@ void test('the site\'s second window: only for a press, only while the operator 
   assert.equal(asks('https://op.test/pick'), 'allow')
   assert.equal(asks('https://op.test/pick'), 'deny', 'one window for one press')
   await w.window.browse.leave()
-  w.press()
-  assert.equal(asks('https://op.test/pick'), 'deny')
+  // The person's own from here (browser-open-window.test.ts): no press of the operator's is asked, and nothing of the gate's.
+  assert.equal(asks('https://op.test/pick'), 'allow')
   w.window.close()
 })
 
