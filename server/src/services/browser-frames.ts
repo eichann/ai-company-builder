@@ -308,21 +308,29 @@ const pressRefusal = (writes: readonly BrowserSkillWrite[], press: unknown) => {
 }
 /** The write as one the member presses themselves, its card showing every field it carries. */
 const pressedWhole = (w: BrowserSkillWrite): BrowserSkillWrite => ({ method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields, confirm: 'person', showAll: true })
-const framePromiseColumn = (w: BrowserSkillWrite): string | null =>
+/** A frame's write as a run holds it. `anyFile`: a file may go in any field of it, with the person's press (`attach` at the start). */
+type RunWrite = BrowserSkillWrite & { anyFile?: true }
+/**
+ * A write of a run that carries files with no company Skill (design 「ブラウザの添付」 12-30): nobody reviewed which field takes
+ * a file, so every write of it goes only with the person's press, and any field may hold one. What the declaration said of
+ * it (`body`, `bind`…) still holds; a plain write shows every field.
+ */
+const withFiles = (w: BrowserSkillWrite): RunWrite => ({ ...w, confirm: 'person', ...(w.confirm === 'person' ? {} : { showAll: true as const }), anyFile: true })
+const framePromiseColumn = (w: RunWrite): string | null =>
   (w.body || w.bind || w.showAll ? canonicalJson({
     ...(w.showAll ? { showAll: true } : {}),
     ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}),
     ...(w.show ? { show: { ...w.show } } : {}), ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: [...w.money] } : {}),
-    ...(w.files ? { files: { ...w.files } } : {}), ...(w.receipt ? { receipt: { ...w.receipt } } : {}),
+    ...(w.files ? { files: { ...w.files } } : {}), ...(w.receipt ? { receipt: { ...w.receipt } } : {}), ...(w.anyFile ? { anyFile: true } : {}),
   }) : null)
 /** A frame row as the promise reads it (a `confirm: person` frame's `show` too: a field it cannot explain is refused). */
-const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[]; files?: Record<string, string>; receipt?: BrowserSkillReceipt } => {
-  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; showAll?: unknown; button?: string; money?: string[]; files?: Record<string, string>; receipt?: unknown }
+const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[]; files?: Record<string, string>; receipt?: BrowserSkillReceipt; anyFile?: true } => {
+  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; showAll?: unknown; button?: string; money?: string[]; files?: Record<string, string>; receipt?: unknown; anyFile?: unknown }
   return {
     path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}),
     // The site's receipt the app hands on (a row written before has none).
     ...(isBrowserSkillReceipt(p.receipt) ? { receipt: { label: p.receipt.label, number: p.receipt.number } } : {}),
-    ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(p.showAll === true ? { showAll: true as const } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}), ...(isMap(p.files) ? { files: p.files } : {}) } : {}),
+    ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(p.showAll === true ? { showAll: true as const } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}), ...(isMap(p.files) ? { files: p.files } : {}), ...(p.anyFile === true ? { anyFile: true as const } : {}) } : {}),
   }
 }
 const CONFIRM_ANSWERS: readonly BrowserFrameConfirmAnswer[] = ['done', 'not_done']
@@ -355,7 +363,9 @@ interface StartFrames {
   skill: string | null
   declarationHash: string | null
   files: string | null
-  writes: readonly BrowserSkillWrite[]
+  writes: readonly RunWrite[]
+  /** The run was started for files (`attach`): every write of it, a target added later too, takes one with the person's press. */
+  anyFile?: true
   /** The approved declaration's addresses (a Skill run; an ad-hoc plan has none), answered by the start only. */
   afterRead: readonly string[]
   neverRead: readonly string[]
@@ -546,7 +556,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           fields: p.fields as Record<string, string>, max: f.max, used: f.used,
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
-          ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.showAll ? { showAll: true as const } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}), ...(p.files ? { files: { ...p.files } } : {}) } : {}),
+          ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.showAll ? { showAll: true as const } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}), ...(p.files ? { files: { ...p.files } } : {}), ...(p.anyFile ? { anyFile: true as const } : {}) } : {}),
           ...(f.confirm === 'person' && !ownPressOnly(companyId, run, f) ? { listed: true as const } : {}),
           ...(p.receipt ? { receipt: { ...p.receipt } } : {}),
         }
@@ -668,6 +678,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     // A frame's query is part of what the card shows and the person approves (absent when none: a plan without queries
     // hashes as before).
     files: f.files, writes: f.writes.map(w => ({ method: w.method, path: w.path, ...(w.query !== null ? { query: w.query } : {}), max: w.max, fields: { ...w.fields } })),
+    ...(f.anyFile ? { anyFile: true } : {}),
   }))
 
   /** What a start's body names: a Skill (its approved frames, read now) or an ad-hoc plan (checked as a declaration). */
@@ -869,7 +880,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * run: a new start ends the older one (`superseded`; its card can no longer approve).
      */
     async start(member: Member, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFrameRunStart>> {
-      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'draft', 'conversationId', 'press', 'trial', 'forStep'])) return bad()
+      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'draft', 'conversationId', 'press', 'trial', 'forStep', 'attach'])) return bad()
       const forStep = own(body, 'forStep') ? readForStep(body.forStep) : null
       if (own(body, 'forStep') && !forStep) return bad()
       if (own(body, 'press') && body.press !== 1 && body.press !== 2) return bad()
@@ -879,10 +890,16 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (trial && body.trial !== 1) return bad()
       if (trial && own(body, 'draft')) return refuse('bad-request', W.draftNoTrial, { code: 'BROWSER_FRAME_BAD_PLAN' })
       if (trial && !own(body, 'skill')) return refuse('bad-request', W.trialPlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+      // Files with no company Skill (a one-off plan or the member's own draft): said once, at the start, by an app that can
+      // show every field of a write. Never for a Skill (its declaration names its file fields; so no test run either, which only
+      // a Skill has) or a step's work.
+      const attach = own(body, 'attach')
+      if (attach && (body.attach !== 1 || own(body, 'skill') || own(body, 'forStep'))) return bad()
+      if (attach && body.press !== 2) return refuse('conflict', W.personPressWhole, { code: 'BROWSER_SKILL_PERSON_PRESS_WHOLE' })
       if (body.conversationId !== undefined && (typeof body.conversationId !== 'string' || !CONVERSATION_RE.test(body.conversationId))) return bad()
       const framed = await framesOf(member, body)
       if (!framed.ok) return framed
-      const f = framed.value
+      const f: StartFrames = attach ? { ...framed.value, anyFile: true, writes: framed.value.writes.map(withFiles) } : framed.value
       return transactions.run((): Outcome<BrowserFrameRunStart> => {
         const passed = gate(member, f.host, deviceKey, null)
         if (!passed.ok) return passed
@@ -1020,11 +1037,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (frame.used >= frame.max) return refuse('conflict', W.usedUp, { code: 'BROWSER_FRAME_USED_UP' })
         const mismatch = browserFrameMismatch({ method: frame.method, path: frame.path, query: frame.query, max: frame.max, fields: JSON.parse(frame.fields) as Record<string, string> }, request, madeIds(r.made(run.id)))
         if (mismatch) return refuse('conflict', W.mismatch, { code: 'BROWSER_FRAME_MISMATCH', reason: mismatch })
-        // A file goes only to a field its target declares (`files`, a `confirm: person` target's): anything else is refused,
-        // nothing taken (the app refuses it first; the server decides).
+        // A file goes only to a field its target declares (`files`, a `confirm: person` target's), or to any field of a run
+        // started for files (`anyFile`: every frame of it needs the press below): anything else is refused, nothing taken
+        // (the app refuses it first; the server decides).
         if (files) {
-          const declared = promiseFrameOf(frame).files ?? {}
-          if (Object.keys(files).some(k => !Object.prototype.hasOwnProperty.call(declared, k))) return refuse('conflict', W.fileNotDeclared, { code: 'BROWSER_FRAME_FILE_NOT_DECLARED' })
+          const { files: declared = {}, anyFile } = promiseFrameOf(frame)
+          if (!anyFile && Object.keys(files).some(k => !Object.prototype.hasOwnProperty.call(declared, k))) return refuse('conflict', W.fileNotDeclared, { code: 'BROWSER_FRAME_FILE_NOT_DECLARED' })
         }
         // A write the person sends from ACB (`MayPermit`, PressLife.tla): only with their press of the run's latest
         // confirmation, within its time, for a write with the very fingerprint they saw. Nothing is taken when refused.
@@ -1384,7 +1402,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         const actsAs = (f: { fields: string }): Record<string, string> => { const m = (JSON.parse(f.fields) as Record<string, string>)._method; return m === undefined ? {} : { _method: m } }
         if (there.some(f => browserFrameMismatch({ method: f.method, path: f.path, query: f.query, max: f.max, fields: actsAs(f) }, request, made) === null)) return refuse('conflict', W.frameThere, { code: 'BROWSER_FRAME_THERE' })
         if (there.length >= BROWSER_SKILL_LIMITS.writes) return refuse('conflict', W.framesFull, { code: 'BROWSER_FRAMES_FULL' })
-        const w = pressedWhole(write)
+        // A run started for files keeps that for a target added later; nothing else about the run gives it.
+        const w = there.some(f => promiseFrameOf(f).anyFile) ? withFiles(write) : pressedWhole(write)
         r.addFrame(run.id, { idx: there.length + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: 1, promise: framePromiseColumn(w), confirm: 'person' })
         return ok(view(member.companyId, run))
       })
