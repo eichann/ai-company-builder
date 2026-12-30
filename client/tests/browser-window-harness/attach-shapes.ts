@@ -347,10 +347,12 @@ async function bareWindow() {
 
   /** A send parked at the pause as the app parks a held write, then answered there: what the page and the other host see. */
   async function parked(name: string, prepared: PreparedAttach, headers: Headers, preflight: 'sent' | 'answered-here' = 'sent') {
+    // Chromium keeps a preflight's answer for a few seconds: each case waits it out, so its own preflight is made.
+    await wait(6000)
     mode = { kind: 'park', headers, preflight }
     const out = await one(name, prepared)
     mode = { kind: 'continue' }
-    return { server: out.server, pageLog: out.pageLog }
+    return { preflightsAtPause: out.seen.filter(s => s.at === 'fetch' && s.method === 'OPTIONS').length, server: out.server, pageLog: out.pageLog }
   }
   return { one, newPicker, parked, close: () => win.destroy() }
 }

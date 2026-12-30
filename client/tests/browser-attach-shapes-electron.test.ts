@@ -136,7 +136,10 @@ test('a page that works on the content itself gets nothing to work on, or sends 
 
 test('a send parked as the app parks it never arrives, though its preflight, stopped at the same pause, does when let go', { skip }, () => {
   const methods = (name: string) => (result.parked[name]!.server as Sent[]).map(s => s.method)
-  for (const name of Object.keys(result.parked)) assert.deepEqual(methods(name), name.startsWith('putPreflightSent') ? ['OPTIONS'] : [], name)
+  for (const name of Object.keys(result.parked)) {
+    assert.equal(result.parked[name]!.preflightsAtPause, name.startsWith('putPreflight') ? 1 : 0, name)
+    assert.deepEqual(methods(name), name.startsWith('putPreflightSent') ? ['OPTIONS'] : [], name)
+  }
 })
 
 test('another host\'s page is told the answer of a parked send only when the answer allows it', { skip }, () => {
