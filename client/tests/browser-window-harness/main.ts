@@ -772,7 +772,7 @@ async function confirmScenarios(win: BrowserShellWindow, sites: Sites) {
     const savedFrom = sites.work.length
     let nextWrite = 0
     const writer = createFrameWriter({
-      companyId: 'company-1', runId: `bf_${'d'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+      companyId: 'company-1', runId: `bf_${'d'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
       frames: [{ frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 4, left: 4 }],
       api: {
         async framePermit() { return { kind: 'ok', value: { write: ++nextWrite, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
@@ -845,7 +845,7 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
     },
   }
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', api, going: () => going, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', api, going: () => going, stopped: () => false, stepsSoFar: () => 0,
     frames: [
       { frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 4, left: 4 },
       { frame: 2, method: 'POST', path: '/work/lost', query: null, fields: {}, max: 2, left: 2 },
@@ -886,7 +886,7 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
   // nothing reaches the site — neither the run's copy nor the original — and the write is not sent
   // (tests/browser-write-detach-electron.test.ts cuts it at every moment and in every way).
   const second = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'c'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'c'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 2, left: 2 }],
     api: {
       async framePermit(_c, _r, body) { calls.push({ kind: 'permit2', body, at: Date.now() }); await wait(800); return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
@@ -941,7 +941,7 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   const permits: unknown[] = []
   const cards: unknown[] = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/attach/apply', query: null, fields: {}, max: 1, left: 1, body: ['title'], show: { title: '件名' }, confirm: 'person', files: { contract: '契約書' } }],
     api: {
       async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
