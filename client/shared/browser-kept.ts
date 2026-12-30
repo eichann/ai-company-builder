@@ -65,8 +65,8 @@ export const keptOriginFacts = (origin: KeptOrigin): string[] => [
  * text, or nothing of it. What is not shown does not stop the send (owner decision 2026-12-30): it is warned of
  * (`keptWarnings`).
  */
-export type KeptPage = { mediaType: 'image/jpeg' | 'image/png'; base64: string }
-export type KeptView = { pages: Array<KeptPage | null> } | { text: string } | { unseen: true }
+export type KeptPagePicture = { mediaType: 'image/jpeg' | 'image/png'; base64: string }
+export type KeptView = { pages: Array<KeptPagePicture | null> } | { text: string } | { unseen: true }
 
 export const KEPT_VIEW_LIMITS = {
   pages: 20,
@@ -109,7 +109,7 @@ export function readKeptView(v: unknown): KeptView | null {
   const ok = o.pages.every((p: { mediaType?: unknown; base64?: unknown } | null) => p === null || (!!p && (p.mediaType === 'image/jpeg' || p.mediaType === 'image/png')
     && isText(p.base64, KEPT_VIEW_LIMITS.page) && /^[A-Za-z0-9+/]+={0,2}$/.test(p.base64)))
   // Not one page shown is `unseen`, said as such.
-  return ok && o.pages.some(p => p !== null) ? { pages: o.pages as Array<KeptPage | null> } : null
+  return ok && o.pages.some(p => p !== null) ? { pages: o.pages as Array<KeptPagePicture | null> } : null
 }
 
 /** The kept file a reference names, for this member's company now; else why not. */
