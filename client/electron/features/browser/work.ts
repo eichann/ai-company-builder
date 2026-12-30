@@ -22,6 +22,7 @@
 // Beside this file, each with one thing to own: the member's cards and every press on them (work-cards.ts), one run of the
 // operator in the window (work-operator.ts), the page's writes (frame-writes.ts), what became of them (browser-work-outcome.ts).
 import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { pressShots } from './kept-view'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import {
@@ -50,8 +51,6 @@ import type { CarriedValues } from './carried-values'
 import type { ReminderAskInput, ReminderDesk } from '../reminders/desk'
 import { createSentPages, oneValuePerLabel } from './page-values'
 import type { PreparedAttach, RunAttachments } from './attach-files'
-import type { PagesOfPdf } from '../doc-frames/pdf-pages'
-import { keptShots } from './kept-shots'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
@@ -111,8 +110,6 @@ export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
    * folder. Absent: a request naming files is refused before anything opens.
    */
   attachments?(companyId: string, companyRoot: string | null): RunAttachments
-  /** A PDF's pages as pictures, for the send's card of a file the app keeps (doc-frames/pdf-pages.ts). */
-  pagesOfPdf?: PagesOfPdf
   /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
   carried?: CarriedValues
   /** 催促 that go with a request (features/reminders/desk.ts): offered beside its press. Absent: none. */
@@ -668,7 +665,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (reminder) await reminder.page((await q.page?.words().catch(() => null)) ?? null, actions.n).catch(() => {})
         // Before the press is registered: none of its time goes by for it.
         const picture = await q.picture?.().catch(() => 'failed' as const) ?? null
-        const shots = q.kept ? await keptShots(q.kept, deps.pagesOfPdf) : []
+        const shots = pressShots(q.kept ?? [])
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }

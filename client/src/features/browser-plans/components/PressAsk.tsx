@@ -4,7 +4,7 @@ import { Facts, InfoCard, KeyValues, MoreSection, type InfoValue } from '../../.
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { readableDay } from '../../../../../shared/core/company-day'
 import type { WorkValue } from '../../../../shared/browser-carried'
-import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteView } from '../../../../shared/browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteView, type PressShot } from '../../../../shared/browser-line-writes'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
 import type { ReminderChoice, ReminderPorts } from '../../../../shared/reminder-views'
 import { carriedFrom, pressLayout } from '../model'
@@ -30,6 +30,26 @@ export function SettledButton({ onPress, goToUnseen, disabled, children }: { onP
 
 function SendButton({ disabled, onPress, onEarly, children }: { disabled: boolean; onPress: () => void; onEarly: () => void; children: ReactNode }) {
   return <Button {...useSettledPress({ onPress, onEarly })} variant="primary" disabled={disabled}>{children}</Button>
+}
+
+const NotShown = ({ children }: { children: ReactNode }) => <p className="border-b border-border bg-warning-bg px-3 py-4 text-body text-warning-text">{children}</p>
+
+/** A file only the app holds: the site's field holds a stand-in with nothing in it, so this is where it is seen. */
+function SentFile({ shot }: { shot: PressShot }) {
+  const { view } = shot
+  const pages = 'pages' in view ? view.pages : null
+  return (
+    <div data-sent-file="" className="mt-3">
+      <p className="text-small text-text-muted">{shot.name}（添付するファイルの中身{pages && pages.length > 1 ? `。全${pages.length}ページ、下へ送ると続きが見られます` : ''}）</p>
+      <div tabIndex={0} role="group" aria-label={shot.name} className="max-h-80 overflow-y-auto rounded-control border border-border">
+        {pages ? pages.map((page, i) => (page
+          ? <img key={i} src={`data:${page.mediaType};base64,${page.base64}`} alt={`${shot.name} ${i + 1}ページ目`} className="h-auto max-w-full border-b border-border" />
+          : <NotShown key={i}>{`${i + 1}ページ目は表示できませんでした`}</NotShown>))
+          : 'text' in view ? <pre className="whitespace-pre-wrap break-all text-small text-text">{view.text}</pre>
+            : <NotShown>表示できませんでした</NotShown>}
+      </div>
+    </div>
+  )
 }
 
 /** A longer value stands under its name, over the card's whole width. */
@@ -103,7 +123,7 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
   const carried = mine.filter(v => v.from && !items.some(item => carriedFrom(item, [v])))
   return (
     <InfoCard cardRef={blockRef} label={label} data={{ 'data-press-card': '', 'data-write-phase': 'running' }} state="ask" title={WW.pressHeadline(press.verb)}
-      alerts={[...(press.unplanned ? [WW.pressUnplanned] : []), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
+      alerts={[...(press.unplanned ? [WW.pressUnplanned] : []), ...(press.shots ?? []).flatMap(s => s.warnings ?? []), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
       // Another content to entrust is a new button: it too stands on screen a moment before a press counts.
       primary={<SendButton key={reminders?.card.is === 'offer' ? reminders.card.offer.hash : ''} disabled={busy} onPress={send} onEarly={() => setEarly(W.pressTooEarly)}>{press.verb}</SendButton>}
       others={<Button disabled={busy} onClick={() => onAnswer(false)}>{WW.pressCancel}</Button>}
@@ -115,13 +135,7 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
       </>}>
       {about}
       <FilledPicture picture={picture} />
-      {press.shots?.map(shot => (
-        <div key={shot.name} data-sent-file="" className="mt-3">
-          {/* Said here or nowhere: the site's field holds a stand-in with nothing in it, never the file's content. */}
-          <p className="text-small text-text-muted">{shot.screen ? `${shot.name}（添付するファイルの画像${/\.pdf$/i.test(shot.name) ? '。PDF は1ページ目だけです' : ''}）` : `${shot.name}は画像にできませんでした。中身はこのカードでは確かめられません`}</p>
-          {shot.screen && <img src={`data:${shot.screen.mediaType};base64,${shot.screen.base64}`} alt={shot.name} className="max-h-80 w-auto max-w-full rounded-control border border-border" />}
-        </div>
-      ))}
+      {press.shots?.map(shot => <SentFile key={shot.name} shot={shot} />)}
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[

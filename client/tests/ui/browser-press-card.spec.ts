@@ -57,6 +57,26 @@ test('［やめる］ says no for the registration it shows; nothing is pressed'
   expectNoPageErrors(state)
 })
 
+test('a file only the app holds is shown whole before the press: every page, a text\'s every line, and a source to be careful of on top', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', files: '1' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card.locator('[data-sent-file] img')).toHaveCount(4)
+  await expect(card).toContainText('全3ページ')
+  // What could not be shown is marked in its place and warned of on top; the one button stays.
+  await expect(card.getByText('2ページ目は表示できませんでした', { exact: true })).toHaveCount(1)
+  await expect(card.getByRole('note')).toContainText('一部.pdfの2ページ目は中身を確かめられていません')
+  await expect(card.getByRole('note')).toContainText('このファイルは中身を確かめられていません')
+  // The press counts once the button has stood in sight (`useSettledPress`).
+  await card.getByRole('button', { name: '申請する' }).scrollIntoViewIfNeeded()
+  await expect(card.getByRole('button', { name: '申請する' })).toBeEnabled()
+  await expect(card).toContainText('12/01,500')
+  await expect(card).toContainText('別のサイトが出した物があります')
+  const last = card.getByRole('img', { name: '受け取ったファイル.pdf 3ページ目' })
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport()
+  expectNoPageErrors(state)
+})
+
 const press = (page: import('@playwright/test').Page) => page.locator('[data-press-card]').getByRole('button', { name: '申請する' })
 
 test('a press right as the card comes sends nothing and says so; the same press a moment later sends once', async ({ page }) => {
