@@ -742,14 +742,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       const reading: WorkStoryServiceDeps['reading'] = (member) => {
         const { records, reader } = readView(member)
         const rows = (type: string, ids: readonly string[]) => readableRows(reader, member, records, records.byIds([...ids]).filter(r => r.type === type))
-        return {
-          rows,
-          // No scan budget: it would answer 「more」 for records the member does not read.
-          all(type, max, also) {
-            const found = readableCandidates(records, { types: [type] }, keepPrimed(reader, r => reader.record(r) && also(r.id)), max, Number.MAX_SAFE_INTEGER)
-            return { rows: rows(type, found.rows.map(r => r.id)), more: found.more }
-          },
-        }
+        // Every one of the type, then the rule: the caller cuts afterwards, so what is left out is never counted.
+        return { rows, all: type => rows(type, records.candidates({ types: [type] }, Number.MAX_SAFE_INTEGER).map(r => r.id)) }
       }
       return createWorkStories({
         ...rest, companyData: deps.companyData, clock, recordsOff: off, reading,

@@ -48,13 +48,10 @@ export interface WorkStoryServiceDeps {
   recordsOff: (member: Member) => Refusal | null
   /** The record of `type` as the member reads it now, else the answer for one that does not exist (records.ts). */
   opened: (member: Member, recordId: string, type: string) => Outcome<RecordRow>
-  /**
-   * The same rule for many records, read once (records.ts). `all`: those of `type` that `also` accepts, at most `max` —
-   * both asked before the cut, so a record left out is never counted.
-   */
+  /** The same rule for many records, read once (records.ts): those among `ids`, or of all of the type, that the member reads. */
   reading: (member: Member) => {
     rows: (type: string, ids: readonly string[]) => RecordRow[]
-    all: (type: string, max: number, also: (recordId: string) => boolean) => { rows: RecordRow[]; more: boolean }
+    all: (type: string) => RecordRow[]
   }
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'discard'>
   /** 「招待する」, with every rule of it (record-engine/share.ts). */
@@ -227,17 +224,17 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const { records, workStories: written } = deps.companyData.forCompany(member.companyId)
       const reading = deps.reading(member)
       const handed = (storyId: string) => written.versions(storyId).filter(v => v.kind === 'now' && !v.erased).at(-1)
-      const found = reading.all(WORK_STORY_TYPE, LIST_MAX, id => handed(id) !== undefined)
-      const lines = found.rows.map((row): StoryListLine => {
-        const now = handed(row.id)!
+      const lines = reading.all(WORK_STORY_TYPE).flatMap((row): StoryListLine[] => {
+        const now = handed(row.id)
+        if (!now) return []
         const made = reading.rows('task', tasksOf(member.companyId, row.id).filter(id => versionOfTask(id) === now.version))
           .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
         const task = made.find(t => assigneeOf(member.companyId, t.id) === member.userId) ?? made[0]
         const due = task ? textOf((JSON.parse(records.states([task.id])[0]?.fields ?? '{}') as Record<string, unknown>).due) : ''
-        return { id: row.id, title: row.title, speaker: speakerOf(member.companyId, row.id), version: now.version, handedAt: task?.createdAt ?? now.madeAt, due: due || null }
+        return [{ id: row.id, title: row.title, speaker: speakerOf(member.companyId, row.id), version: now.version, handedAt: task?.createdAt ?? now.madeAt, due: due || null }]
       })
       lines.sort((x, y) => y.handedAt.localeCompare(x.handedAt))
-      return ok({ stories: lines, ...(found.more ? { more: true as const } : {}) })
+      return ok({ stories: lines.slice(0, LIST_MAX), ...(lines.length > LIST_MAX ? { more: true as const } : {}) })
     },
 
     /**

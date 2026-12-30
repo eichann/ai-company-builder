@@ -640,11 +640,21 @@ describe('the list of those handed over', () => {
   })
 
   it('is cut after who reads it and whether it was handed over: what is left out is never told as 「more」', () => {
-    for (let i = 0; i < 201; i++) handOver(begin(), 'tanaka')
+    const made = (day: number) => { vi.setSystemTime(new Date(Date.UTC(2027, 0, day))) }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    made(10)
+    const newest = begin()
+    give(newest, 'tanaka', { assignee: 'mori' })
+    // Changed after it, and handed over before it: the record's latest change does not decide who is left out.
+    made(20)
+    for (let i = 0; i < 200; i++) {
+      const id = begin()
+      sqliteCompanyData(conn).forCompany('a').workStories.addVersion({ storyId: id, version: 1, kind: 'now', base: null, madeBy: 'tanaka', madeAt: TS, hash: `sha256:${'0'.repeat(64)}`, story: '{}' })
+    }
     for (let i = 0; i < 201; i++) begin('sato')
     expect(list('sato')).toEqual({ stories: [] })
     const mine = list('tanaka')
-    expect([mine.stories.length, mine.more]).toEqual([200, true])
+    expect([mine.stories.length, mine.more, mine.stories[0].id]).toEqual([200, true, newest])
   })
 
   it('is not answered while the company keeps no records', () => {
