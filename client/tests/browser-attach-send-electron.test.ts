@@ -100,6 +100,14 @@ test('stopped before the chooser came: nothing is put into the page, held or sen
   assert.deepEqual([row.approved, row.server, row.cards], [[], [], []])
 })
 
+test('in a company Skill\'s run, a place with no field name takes no file and says so', { skip }, () => {
+  for (const name of ['drop-skill', 'chooser-made-skill']) {
+    const row = rows[name]!
+    assert.deepEqual(row.attach, { ok: false, why: 'no-field' }, name)
+    assert.deepEqual([row.approved, row.server, row.cards], [[], [], []], name)
+  }
+})
+
 test('without the press the site gets nothing', { skip }, () => {
   const row = rows['not-pressed']!
   assert.equal(row.cards.length, 1)

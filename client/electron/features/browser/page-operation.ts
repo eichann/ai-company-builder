@@ -37,7 +37,7 @@ export interface PageOperationTurn {
 
 /** How one of the work's files goes into a file field, by its number. */
 export interface PageAttach {
-  put(target: BrowserAttachTarget, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  put(target: BrowserAttachTarget, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'no-field' | 'failed' }>
 }
 
 /** What is asked of the operator: the words it is given for a step, and how its answer is read. */
@@ -455,7 +455,7 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       lastPress = { since: o.writes.heldCount(), at: performance.now() }
       const put = await o.task.attach.put('ref' in answer ? answer.ref : { x: answer.x, y: answer.y }, answer.file, o.going.signal)
       acted = true
-      history.push({ do: 'attach', ...at, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
+      history.push({ do: 'attach', ...at, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' || put.why === 'no-field' ? { outcome: 'refused' as const, why: put.why } : { outcome: 'failed' as const }) })
       continue
     }
     const ready = forWindow(answer)

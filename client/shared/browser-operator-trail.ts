@@ -128,6 +128,7 @@ export const BROWSER_REFUSAL_WORDS = {
   'no-such-text': '探した言葉が画面にありませんでした',
   'use-select': '選択肢から選ぶ欄でした',
   sending: '送っている途中でした',
+  'no-field': '会社の手順の仕事では、ここには添付できません',
   label: 'ファイルの呼び名を入れようとしました',
   'no-value': 'その番号の値がありませんでした',
   'value-mixed': '値の番号が、ほかの文字と混ざっていました',

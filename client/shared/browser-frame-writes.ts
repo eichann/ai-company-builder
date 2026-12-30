@@ -1296,8 +1296,8 @@ export function workMaterial(input: {
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,
     page: pageMaterial(input.page),
-    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
-      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
+    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'no-field' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
+      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'no-field' ? WORK_ATTACH_NO_FIELD : h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
       : { number: i + 1, ...h, ...(h.saved ? { saved: WORK_SAVE_UNKNOWN[h.saved] } : {}) })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
@@ -1334,7 +1334,9 @@ export const WORK_SENDS = 'この答えにだけ、今回送る物と回数を "
  * How the operator puts one of the work's files into the page (fixed words): the person sees each file on the card and
  * presses once before anything is sent.
  */
-export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。ファイル欄がなく「ファイルを選ぶ」などのボタンしかないときは、そのボタンの ref を入れる。ファイルを置く枠しかないときは、ref の代わりに画面の画像の中の位置を "x","y" で入れる。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。'
+export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。ファイル欄がなく「ファイルを選ぶ」などのボタンしかないときは、そのボタンの ref を入れる。ファイルを置く枠しかないときは、ref の代わりに画面の画像の中の位置を "x","y" で入れる。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。会社の手順で動いている仕事では、置く枠や名前のない選ぶ窓には添付できない（そのときは結果にそう書かれる）。'
+/** What the operator is told when the run could never send a file from where it was to go. */
+export const WORK_ATTACH_NO_FIELD = 'ここには添付していない。会社の手順で動いている仕事は、名前のあるファイル欄からしかファイルを送れない。名前のあるファイル欄があればそこへ入れる。なければ、ユーザーにサイトを開いてご自分でファイルを選んでもらうように伝える。'
 
 /**
  * What the preview is told beside the same list (fixed words): the files are at hand, so its plan never says one is missing
@@ -1689,6 +1691,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNoFields: 'この送信に、見せられる欄はありません',
   /** A send the plan did not name: the line on its card, its button, and what stands for a body with nothing to show. */
   pressUnplanned: '計画になかった送信です。送り先を確かめてください。',
+  pressSameAgain: 'この仕事では、このカードと同じ内容を同じ送り先へすでに一度送っています。もう一度押すと、2回送ります。',
   pressUnplannedVerb: '送る',
   pressAddressOnly: '送り先で確かめてください',
   pressBefore: 'この作業がサイトへ直前に送った分を、下に出します。それより前に送った分は出ていません',

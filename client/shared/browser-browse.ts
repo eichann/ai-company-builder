@@ -648,7 +648,7 @@ export interface BrowserBrowseSurface {
    * field then carries what it carried before, so no write asks for a file the operator was told is not attached). `moved`: not the field the snapshot showed; `not-file`: no file field
    * with a name; `failed`: not done. Optional: a surface without it attaches nothing.
    */
-  attach?(target: BrowserAttachTarget, standIn: string, signal: AbortSignal, hold: (field: string) => () => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  attach?(target: BrowserAttachTarget, standIn: string, signal: AbortSignal, hold: (field: string) => (() => void) | null): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'no-field' | 'failed' }>
   /**
    * The address the window shows now, in any mode (the person's own sign-in too), or null when it has none: only where it
    * is (a login card waits until the window has left the sign-in page it stopped on; D-2). Never the page's content.
@@ -1065,7 +1065,7 @@ export interface BrowserBrowseHistoryEntry {
   /** `one-by-one`: a `fill` after one with a write not known to be with the site: nothing entered. */
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
-  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
+  why?: BrowserAimRefusal | 'sending' | 'no-field' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with

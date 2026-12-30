@@ -263,6 +263,25 @@ export function assembleHeldParts(input: {
   return { ok: true, body, fieldsText, files }
 }
 
+/** The key a run keeps a file under when the place it went has no field name: what no field is named, one per place. */
+export const unnamedPlaceKey = (target: unknown): string => `\u0000${JSON.stringify(target)}`
+export const isUnnamedPlace = (key: string): boolean => key.startsWith('\u0000')
+
+/**
+ * A file put where a chooser or a drop takes it: held for the run first (`hold`; null: this run may not send from such a
+ * place, so nothing goes in), then `put`, then `stands` (the page is still there). Whatever fails after that is undone —
+ * out of the page where it can be (`clear`) and out of what the run holds — so a file said not to be attached never
+ * goes with a later send.
+ */
+export async function putHeld(o: { hold(): (() => void) | null; put(): Promise<boolean>; stands(): Promise<boolean>; clear?(): Promise<unknown> }): Promise<'ok' | 'no-field' | 'failed'> {
+  const undo = o.hold()
+  if (!undo) return 'no-field'
+  if (await o.put() && await o.stands()) return 'ok'
+  await o.clear?.()
+  undo()
+  return 'failed'
+}
+
 /** A size as the card says it (「820 KB」「1.2 MB」; under 1 KB in bytes). */
 export function attachSizeText(bytes: number): string {
   if (bytes < 1024) return `${bytes} バイト`

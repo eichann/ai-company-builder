@@ -35,6 +35,7 @@ import { dialog, nativeImage, screen, type BrowserWindow, type WebContents, type
 import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
+import { putHeld, unnamedPlaceKey } from '../shared/browser-attach'
 import { dragAt, dropAt, insertText, pressAt, pressEditKey, pressKey } from './browser-window-input'
 import { osAbilities } from './os-abilities'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
@@ -1099,7 +1100,7 @@ export function createBrowserWindowShell(options: {
         // through DevTools by its place among the page's file fields; checked after: the field holds exactly it), into the
         // chooser the app's own press of another element opens, or dropped on a point.
         async attach(target, standIn, signal, hold) {
-          const no = (why: 'moved' | 'not-file' | 'failed') => ({ ok: false as const, why })
+          const no = (why: 'moved' | 'not-file' | 'no-field' | 'failed') => ({ ok: false as const, why })
           if (!browseReady() || signal.aborted) return no('failed')
           // Files go into the window's own page only.
           if (operated() !== first || pages.changed()) return no('moved')
@@ -1109,23 +1110,20 @@ export function createBrowserWindowShell(options: {
           // The checked file's real place is what goes in (a link swapped in after the check changes nothing).
           const real = root ? await isStandIn(standIn, root) : null
           if (!real) return no('failed')
-          /** The file held for a place with no field name, then put there by `put`; let go when that was not done. */
-          const unnamedPlace = async (field: string, put: () => Promise<boolean>) => {
-            // No field name: kept under where it was put (a key no declared field is), so another file put there replaces it.
-            const key = field || `\u0000${JSON.stringify(target)}`
+          /** A file put by a chooser or a drop, held first: under the field's name, or under where it was put when it has none. */
+          const elsewhere = async (field: string, put: () => Promise<boolean>, clear?: () => Promise<unknown>) => {
+            const key = field || unnamedPlaceKey(target)
             // Stopped, or another page, while the place was waited for: nothing goes in.
             if (!page.still()) return lost()
             actedOnPage = true
-            const undo = hold(key)
-            if (!(await put())) { undo(); return no('failed') }
-            await settle(signal, false)
-            return browseReady() ? { ok: true as const, field: key } : no('failed')
+            const done = await putHeld({ hold: () => hold(key), put, clear, stands: async () => { await settle(signal, false); return browseReady() } })
+            return done === 'ok' ? { ok: true as const, field: key } : no(done)
           }
           if (typeof target !== 'number') {
             const aimed = await aimNow({ do: 'click', x: target.x, y: target.y })
             if (!page.still()) return lost()
             if (!aimed.ok) return no('not-file')
-            return unnamedPlace('', () => dropAt(page, { x: target.x, y: target.y }, real))
+            return elsewhere('', () => dropAt(page, { x: target.x, y: target.y }, real))
           }
           const ref = target
           const at = readBrowserFileField(await page.ask(browseFileFieldScript(ref)))
@@ -1146,7 +1144,8 @@ export function createBrowserWindowShell(options: {
             const about = await pageDebugger.commandAnswer('DOM.describeNode', { backendNodeId: node }) as { node?: { attributes?: unknown } } | null
             const attributes = Array.isArray(about?.node?.attributes) ? about.node.attributes as string[] : []
             const name = attributes.findIndex((a, i) => i % 2 === 0 && a === 'name')
-            return unnamedPlace(name === -1 ? '' : attributes[name + 1] ?? '', () => pageDebugger.command('DOM.setFileInputFiles', { files: [real], backendNodeId: node }))
+            const set = (files: string[]) => pageDebugger.command('DOM.setFileInputFiles', { files, backendNodeId: node })
+            return elsewhere(name === -1 ? '' : attributes[name + 1] ?? '', () => set([real]), () => set([]))
           }
           if (!at.ok) return at
           const doc = await pageDebugger.commandAnswer('DOM.getDocument', { depth: 0 }) as { root?: { nodeId?: unknown } } | null
@@ -1160,6 +1159,7 @@ export function createBrowserWindowShell(options: {
           actedOnPage = true
           const sentBefore = fileWrites
           const undo = hold(at.field)
+          if (!undo) return no('no-field')
           if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [real], nodeId }))) { undo(); return no('failed') }
           const size = (await fs.promises.stat(real).catch(() => null))?.size
           const stayed = size !== undefined && (await inWorld(browseFileHeldScript(ref, path.basename(real), size), page.contents)) === true

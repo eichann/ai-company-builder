@@ -66,9 +66,9 @@ function startServer() {
 const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} }, standInRoot: () => path.join(dir, 'stand-ins') })
 
 /** One page, one file, one press (or `deny`). */
-async function run(name: string, deny: boolean, i: number) {
+async function run(name: string, deny: boolean, i: number, skill = false) {
   const shape = shapes(name)
-  const files = createRunAttachments({ companyRoot: path.join(dir, 'company'), tempRoot: path.join(dir, 'stand-ins'), readers: async () => [], unreviewed: true })
+  const files = createRunAttachments({ companyRoot: path.join(dir, 'company'), tempRoot: path.join(dir, 'stand-ins'), readers: async () => [], unreviewed: !skill })
   const made = await files.prepareSend(COMPANY_FILE)
   if (!made.ok) throw new Error(`the file was not prepared: ${made.why}`)
   const from = hits.length
@@ -148,6 +148,11 @@ app.whenReady().then(async () => {
     scene = name
     rows[name] = await run(name, false, i++)
     result.rows = rows
+  }
+  // A company Skill's run: a place with no field name could never send, so nothing goes in.
+  for (const name of ['drop', 'chooser-made']) {
+    scene = `${name} in a Skill's run`
+    rows[`${name}-skill`] = await run(name, false, i++, true)
   }
   scene = 'not pressed'
   rows['not-pressed'] = await run('on-select', true, i++)
