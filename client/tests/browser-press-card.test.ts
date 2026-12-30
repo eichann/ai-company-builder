@@ -190,9 +190,9 @@ test("the renderer keeps the pictures of the files with the press; one out of sh
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null }
   const read = (shots: unknown) => readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: { ...press, shots } })), readBrowserCard)?.press
   const screen = { mediaType: 'image/jpeg', base64: 'AQID' }
-  const good = [{ name: '領収書.pdf', view: { pages: [screen, screen] }, caution: '別のサイトの物です' }, { name: '明細.csv', view: { text: 'a,b' } }]
+  const good = [{ name: '領収書.pdf', view: { pages: [screen, screen] }, warnings: ['別のサイトの物です'] }, { name: '明細.csv', view: { text: 'a,b' } }, { name: 'x.pdf', view: { unseen: true }, warnings: ['確かめられていません'] }, { name: 'y.pdf', view: { pages: [screen, null] }, warnings: ['2ページ目'] }]
   assert.deepEqual(read(good), { ...press, shots: good })
-  for (const bad of ['x', Array.from({ length: 11 }, () => good[1]), [null], [{ ...good[1], name: 1 }], [{ ...good[1], name: 'あ'.repeat(201) }], [{ name: 'b.jpg' }], [{ name: 'b.jpg', view: { pages: [] } }], [good[0], { name: 'b.jpg', view: { pages: [{ mediaType: 'text/html', base64: 'AQID' }] } }], [{ ...good[1], caution: 1 }]]) {
+  for (const bad of ['x', Array.from({ length: 11 }, () => good[1]), [null], [{ ...good[1], name: 1 }], [{ ...good[1], name: 'あ'.repeat(201) }], [{ name: 'b.jpg' }], [{ name: 'b.jpg', view: { pages: [] } }], [good[0], { name: 'b.jpg', view: { pages: [{ mediaType: 'text/html', base64: 'AQID' }] } }], [{ ...good[1], warnings: [1] }], [{ name: 'b.pdf', view: { unseen: true } }], [{ name: 'b.pdf', view: { pages: [screen, null] }, warnings: [] }], [{ name: 'b.pdf', view: { pages: [null] }, warnings: ['x'] }]]) {
     assert.equal(read(bad), undefined, JSON.stringify(bad).slice(0, 80))
   }
 })

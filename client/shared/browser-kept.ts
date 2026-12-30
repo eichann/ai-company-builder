@@ -60,14 +60,13 @@ export const keptOriginFacts = (origin: KeptOrigin): string[] => [
   ...(origin.madeBy ? [`「${origin.madeBy.label}」のプログラムが作成`] : []),
 ]
 
-/** Said on the send's card when a source is not the site that was being operated. */
-export const keptCaution = (name: string, origin: KeptOrigin): string | null => (origin.elsewhere.length === 0 ? null
-  : `${name}には、操作していたサイトではなく${origin.elsewhere.map(shownHost).join('と')}が出した物があります。心当たりがなければ、送らないでください`)
-
-/** What the person is shown of a kept file before it is sent: every page, or the whole text. There is no 「not shown」 form. */
-export type KeptView =
-  | { pages: Array<{ mediaType: 'image/jpeg' | 'image/png'; base64: string }> }
-  | { text: string }
+/**
+ * What the person is shown of a kept file before it is sent: its pages (null: one that could not be shown), the whole
+ * text, or nothing of it. What is not shown does not stop the send (owner decision 2026-12-30): it is warned of
+ * (`keptWarnings`).
+ */
+export type KeptPage = { mediaType: 'image/jpeg' | 'image/png'; base64: string }
+export type KeptView = { pages: Array<KeptPage | null> } | { text: string } | { unseen: true }
 
 export const KEPT_VIEW_LIMITS = {
   pages: 20,
@@ -78,17 +77,39 @@ export const KEPT_VIEW_LIMITS = {
   text: 200_000,
 } as const
 
-export const keptViewSize = (view: KeptView): number => ('text' in view ? view.text.length : view.pages.reduce((n, p) => n + p.base64.length, 0))
+export const keptViewSize = (view: KeptView): number => ('text' in view ? view.text.length : 'pages' in view ? view.pages.reduce((n, p) => n + (p?.base64.length ?? 0), 0) : 0)
+
+/** What of a file the person is not shown: all of it, or its pages by number. Null: it is shown whole. */
+export function keptUnshown(view: KeptView): 'all' | number[] | null {
+  if ('unseen' in view) return 'all'
+  const pages = 'pages' in view ? view.pages.flatMap((p, i) => (p === null ? [i + 1] : [])) : []
+  return pages.length > 0 ? pages : null
+}
+
+/**
+ * Everything out of the ordinary about one file the send carries, as its card says it. A card with any of these is not
+ * an ordinary one: whatever asks 「is anything unusual?」 reads this list. `about`: its size.
+ */
+export function keptWarnings(name: string, about: string, view: KeptView, origin: KeptOrigin): string[] {
+  const unshown = keptUnshown(view)
+  return [
+    ...(unshown === 'all' ? [`このファイルは中身を確かめられていません（${[name, about, ...keptOriginFacts(origin)].join('・')}）`] : []),
+    ...(Array.isArray(unshown) ? [`${name}の${unshown.join('・')}ページ目は中身を確かめられていません`] : []),
+    ...(origin.elsewhere.length > 0 ? [`${name}には、操作していたサイトではなく${origin.elsewhere.map(shownHost).join('と')}が出した物があります。心当たりがなければ、送らないでください`] : []),
+  ]
+}
 
 /** A view out of shape is null: the card that carries it is dropped whole. */
 export function readKeptView(v: unknown): KeptView | null {
-  const o = v as { pages?: unknown; text?: unknown } | null
+  const o = v as { pages?: unknown; text?: unknown; unseen?: unknown } | null
   if (!o) return null
+  if (o.unseen === true) return { unseen: true }
   if (typeof o.text === 'string') return o.text.length <= KEPT_VIEW_LIMITS.text ? { text: o.text } : null
   if (!Array.isArray(o.pages) || o.pages.length === 0 || o.pages.length > KEPT_VIEW_LIMITS.pages) return null
-  const ok = o.pages.every((p: { mediaType?: unknown; base64?: unknown } | null) => !!p && (p.mediaType === 'image/jpeg' || p.mediaType === 'image/png')
-    && isText(p.base64, KEPT_VIEW_LIMITS.page) && /^[A-Za-z0-9+/]+={0,2}$/.test(p.base64))
-  return ok ? { pages: o.pages as Extract<KeptView, { pages: unknown }>['pages'] } : null
+  const ok = o.pages.every((p: { mediaType?: unknown; base64?: unknown } | null) => p === null || (!!p && (p.mediaType === 'image/jpeg' || p.mediaType === 'image/png')
+    && isText(p.base64, KEPT_VIEW_LIMITS.page) && /^[A-Za-z0-9+/]+={0,2}$/.test(p.base64)))
+  // Not one page shown is `unseen`, said as such.
+  return ok && o.pages.some(p => p !== null) ? { pages: o.pages as Array<KeptPage | null> } : null
 }
 
 /** The kept file a reference names, for this member's company now; else why not. */

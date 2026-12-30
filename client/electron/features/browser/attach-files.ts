@@ -17,7 +17,7 @@ import { keptView, type KeptViewers } from './kept-view'
 import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
-export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed' | 'not-viewable'
+export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
   | PickedRefusal
 
 /**
@@ -147,9 +147,9 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     let name = given
     for (let n = 2; keptNames.has(name); n++) name = given.replace(/(\.[A-Za-z0-9]+)?$/, `${n}$1`)
     const type = attachContentType(name)
-    // Seen whole on the card, or not sent: settled here, before anything opens.
-    const view = await keptView(type, own.bytes, deps.viewers ?? {})
-    if (!view || shown + keptViewSize(view) > KEPT_VIEW_LIMITS.run) return 'not-viewable'
+    // What the card will show of it, more than one card may carry counting as not shown.
+    const drawn = await keptView(type, own.bytes, deps.viewers ?? {})
+    const view = shown + keptViewSize(drawn) > KEPT_VIEW_LIMITS.run ? { unseen: true as const } : drawn
     shown += keptViewSize(view)
     keptNames.add(name)
     // It is in no folder of the company's: where it came from is said instead.

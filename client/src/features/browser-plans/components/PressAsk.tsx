@@ -32,16 +32,21 @@ function SendButton({ disabled, onPress, onEarly, children }: { disabled: boolea
   return <Button {...useSettledPress({ onPress, onEarly })} variant="primary" disabled={disabled}>{children}</Button>
 }
 
-/** A file only the app holds, whole: the site's field holds a stand-in with nothing in it, so this is where it is seen. */
+const NotShown = ({ children }: { children: ReactNode }) => <p className="border-b border-border bg-warning-bg px-3 py-4 text-body text-warning-text">{children}</p>
+
+/** A file only the app holds: the site's field holds a stand-in with nothing in it, so this is where it is seen. */
 function SentFile({ shot }: { shot: PressShot }) {
-  const pages = 'pages' in shot.view ? shot.view.pages : null
+  const { view } = shot
+  const pages = 'pages' in view ? view.pages : null
   return (
     <div data-sent-file="" className="mt-3">
       <p className="text-small text-text-muted">{shot.name}（添付するファイルの中身{pages && pages.length > 1 ? `。全${pages.length}ページ、下へ送ると続きが見られます` : ''}）</p>
       <div tabIndex={0} role="group" aria-label={shot.name} className="max-h-80 overflow-y-auto rounded-control border border-border">
-        {pages
-          ? pages.map((page, i) => <img key={i} src={`data:${page.mediaType};base64,${page.base64}`} alt={`${shot.name} ${i + 1}ページ目`} className="h-auto max-w-full border-b border-border" />)
-          : <pre className="whitespace-pre-wrap break-all text-small text-text">{'text' in shot.view ? shot.view.text : ''}</pre>}
+        {pages ? pages.map((page, i) => (page
+          ? <img key={i} src={`data:${page.mediaType};base64,${page.base64}`} alt={`${shot.name} ${i + 1}ページ目`} className="h-auto max-w-full border-b border-border" />
+          : <NotShown key={i}>{`${i + 1}ページ目は表示できませんでした`}</NotShown>))
+          : 'text' in view ? <pre className="whitespace-pre-wrap break-all text-small text-text">{view.text}</pre>
+            : <NotShown>表示できませんでした</NotShown>}
       </div>
     </div>
   )
@@ -118,7 +123,7 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
   const carried = mine.filter(v => v.from && !items.some(item => carriedFrom(item, [v])))
   return (
     <InfoCard cardRef={blockRef} label={label} data={{ 'data-press-card': '', 'data-write-phase': 'running' }} state="ask" title={WW.pressHeadline(press.verb)}
-      alerts={[...(press.unplanned ? [WW.pressUnplanned] : []), ...(press.shots ?? []).flatMap(s => (s.caution ? [s.caution] : [])), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
+      alerts={[...(press.unplanned ? [WW.pressUnplanned] : []), ...(press.shots ?? []).flatMap(s => s.warnings ?? []), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
       // Another content to entrust is a new button: it too stands on screen a moment before a press counts.
       primary={<SendButton key={reminders?.card.is === 'offer' ? reminders.card.offer.hash : ''} disabled={busy} onPress={send} onEarly={() => setEarly(W.pressTooEarly)}>{press.verb}</SendButton>}
       others={<Button disabled={busy} onClick={() => onAnswer(false)}>{WW.pressCancel}</Button>}

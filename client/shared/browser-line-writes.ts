@@ -18,7 +18,7 @@
  * - **The AI's words** (`BROWSER_WRITE_WORDS`): fixed sentences; never a site's value, a plan's value or a result's detail.
  */
 import type { RecordLine } from './browser-for-record'
-import { readKeptView, type KeptView } from './browser-kept'
+import { keptUnshown, readKeptView, type KeptView } from './browser-kept'
 import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_PROMISE_LIMITS } from '../../shared/core/browser-run-promise'
 import type { BrowserMap } from '../../shared/core/browser-map'
@@ -362,8 +362,8 @@ export interface BrowserWriteResultView {
 }
 
 /** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
-/** A file the send carries that only the app holds, whole (kept-view.ts); `caution`: a source is not the operated site. */
-export interface PressShot { name: string; view: KeptView; caution?: string }
+/** A file the send carries that only the app holds (kept-view.ts); `warnings`: what is unusual about it (`keptWarnings`). */
+export interface PressShot { name: string; view: KeptView; warnings?: string[] }
 
 export interface PressRow {
   label: string; value: string; byAi: boolean; money?: true; sent?: string
@@ -560,10 +560,13 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   if (p.shots !== undefined && !(Array.isArray(p.shots) && p.shots.length <= 10)) return null
   const shots: PressShot[] = []
   for (const raw of (p.shots as unknown[] | undefined) ?? []) {
-    const shot = raw as { name?: unknown; view?: unknown; caution?: unknown } | null
+    const shot = raw as { name?: unknown; view?: unknown; warnings?: unknown } | null
     const view = readKeptView(shot?.view)
-    if (!shot || !isStrMax(shot.name, 200) || !view || (shot.caution !== undefined && !isStrMax(shot.caution, 20_000))) return null
-    shots.push({ name: shot.name, view, ...(shot.caution !== undefined ? { caution: shot.caution as string } : {}) })
+    const warnings = shot?.warnings
+    if (!shot || !isStrMax(shot.name, 200) || !view || (warnings !== undefined && !(Array.isArray(warnings) && warnings.length <= 5 && warnings.every(w => isStrMax(w, 20_000))))) return null
+    // Something not shown with no word of it: never drawn as an ordinary card.
+    if (keptUnshown(view) && !(warnings as string[] | undefined)?.length) return null
+    shots.push({ name: shot.name, view, ...(warnings ? { warnings: warnings as string[] } : {}) })
   }
   return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(shots.length > 0 ? { shots } : {}) }
 }

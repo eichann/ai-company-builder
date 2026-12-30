@@ -44,7 +44,7 @@ export interface AttachedFile {
    * `folder` is then ''). Absent: a file of the company folder.
    */
   from?: string
-  /** A file the app keeps: where it came from, and what the send's card shows of it (never absent for one). */
+  /** A file the app keeps: where it came from, and what the send's card shows of it (never absent for one; `unseen` says nothing of it can be). */
   kept?: { origin: KeptOrigin; view: KeptView }
   /**
    * A copy of a file the person's own put made in the service, from a receipt too old to say whether it came from a private

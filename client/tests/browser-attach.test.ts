@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto'
 import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 import { createRunAttachments, isStandIn, type PickedCopy } from '../electron/features/browser/attach-files'
-import { keptCaution, type KeptOrigin } from '../shared/browser-kept'
+import { keptWarnings, type KeptOrigin, type KeptView } from '../shared/browser-kept'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const B = 'WebKitFormBoundaryX1'
@@ -513,38 +513,68 @@ test('the card\'s row of a kept file says every site it came from and the plugin
   const origin = { hosts: ['a.test', 'b.test'], elsewhere: ['b.test'], madeBy: { plugin: 'p', label: '経費', version: '1.0.0' } }
   const row = attachCardItem('領収書', { name: 'まとめ.pdf', bytes: new Uint8Array(9), folder: '', modified: '', kept: { origin, view: { text: '' } } })
   assert.equal(row.value, 'まとめ.pdf\n9 バイト・「a.test」と「b.test」から受け取った物・「経費」のプログラムが作成')
-  assert.match(keptCaution('まとめ.pdf', origin)!, /「b\.test」が出した物があります。心当たりがなければ、送らないでください/)
-  assert.doesNotMatch(keptCaution('まとめ.pdf', origin)!, /a\.test/)
-  assert.equal(keptCaution('まとめ.pdf', { hosts: ['a.test'], elsewhere: [] }), null)
+  const [warning, ...rest] = keptWarnings('まとめ.pdf', '9 バイト', { text: '' }, origin)
+  assert.deepEqual(rest, [])
+  assert.match(warning, /「b\.test」が出した物があります。心当たりがなければ、送らないでください/)
+  assert.doesNotMatch(warning, /a\.test/)
+  assert.deepEqual(keptWarnings('まとめ.pdf', '9 バイト', { text: '' }, { hosts: ['a.test'], elsewhere: [] }), [])
 })
 
-test('a kept file is shown whole: every page of a PDF, a picture, a text file\'s whole text; else nothing', async () => {
-  const page = (b: string) => ({ src: `data:image/jpeg;base64,${b}`, width: 1, height: 1 })
-  assert.deepEqual(await keptView('application/pdf', new Uint8Array([1]), { pagesOfPdf: async () => [page('AAAA'), page('BBBB')] }),
-    { pages: [{ mediaType: 'image/jpeg', base64: 'AAAA' }, { mediaType: 'image/jpeg', base64: 'BBBB' }] })
-  assert.deepEqual(await keptView('image/jpeg', new Uint8Array(JPG), { imageDecodes: () => true }), { pages: [{ mediaType: 'image/jpeg', base64: '/9j/AQ==' }] })
-  assert.ok(await keptView('image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { imageDecodes: () => true }))
+const page = (b: string) => ({ src: `data:image/jpeg;base64,${b}`, width: 1, height: 1 })
+const jpeg = (b: string) => ({ mediaType: 'image/jpeg' as const, base64: b })
+const yes = { imageDecodes: () => true }
+
+test('a kept file is shown: every page of a PDF, a picture, a text file\'s whole text with what hides in it written out', async () => {
+  assert.deepEqual(await keptView('application/pdf', new Uint8Array([1]), { pagesOfPdf: async () => [page('AAAA'), page('BBBB')] }), { pages: [jpeg('AAAA'), jpeg('BBBB')] })
+  assert.deepEqual(await keptView('image/jpeg', new Uint8Array(JPG), yes), { pages: [jpeg('/9j/AQ==')] })
+  assert.ok('pages' in await keptView('image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), yes))
   assert.deepEqual(await keptView('text/csv', new Uint8Array([0x93, 0xfa, 0x95, 0x74]), {}), { text: '日付' })
-  const yes = { imageDecodes: () => true }
+  assert.deepEqual(await keptView('text/csv', new Uint8Array(Buffer.from('a\u202eb\u200b\tc\r\n\u0007\u3164')), {}), { text: 'a⟨U+202E⟩b⟨U+200B⟩\tc\r\n⟨U+0007⟩⟨U+3164⟩' })
+})
+
+test('what could not be drawn is never shown as if it were: a page by itself, else the whole file', async () => {
+  // A page the drawing is not sure of, and one that is no picture.
+  assert.deepEqual(await keptView('application/pdf', new Uint8Array([1]), { pagesOfPdf: async () => [page('AAAA'), { ...page('BBBB'), unsure: true as const }, { src: 'data:text/html;base64,AAAA', width: 1, height: 1 }] }),
+    { pages: [jpeg('AAAA'), null, null] })
   for (const [type, bytes, viewers] of [
-    ['application/pdf', [1], { pagesOfPdf: async () => null }], ['application/pdf', [1], {}],
-    ['application/pdf', [1], { pagesOfPdf: async () => [page('AAAA'), { src: 'data:text/html;base64,AAAA', width: 1, height: 1 }] }],
-    // A page the drawing is not sure it drew.
-    ['application/pdf', [1], { pagesOfPdf: async () => [page('AAAA'), { ...page('AAAA'), unsure: true as const }] }],
+    ['application/pdf', [1], { pagesOfPdf: async () => null }], ['application/pdf', [1], { pagesOfPdf: async () => { throw new Error('x') } }], ['application/pdf', [1], {}],
+    ['application/pdf', [1], { pagesOfPdf: async () => [{ ...page('AAAA'), unsure: true as const }] }],
     ['image/jpeg', [1, 2, 3], yes], ['image/jpeg', JPG, { imageDecodes: () => false }], ['image/jpeg', JPG, {}],
     ['text/csv', [0x61, 0x00], {}], ['text/plain', Array<number>(200_001).fill(97), {}], ['application/zip', [1], yes],
-  ] as const) assert.equal(await keptView(type, new Uint8Array(bytes), viewers), null, type)
+  ] as const) assert.deepEqual(await keptView(type, new Uint8Array(bytes), viewers), { unseen: true }, type)
 })
 
-test('a kept file the card cannot show is not sent', async () => {
+test('a kept file that cannot be shown is still sent, and the card is warned of it', async () => {
   const files: Record<string, ReturnType<typeof keptFile>> = { pdf: keptFile('20261230-101010-op.test-0123abcd.pdf', '%PDF-'), bad: keptFile(STORED, [1, 2]) }
   const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-unseen-'), readers: async () => [], kept: async ref => files[ref.split(':')[1]], viewers: { pagesOfPdf: async () => null, imageDecodes: () => false } })
-  for (const key of ['pdf', 'bad']) assert.deepEqual(await run.prepareSend(`acb-kept:${key}`), { ok: false, why: 'not-viewable' })
+  for (const key of ['pdf', 'bad']) {
+    const got = await run.prepareSend(`acb-kept:${key}`)
+    assert.ok(got.ok, key)
+    const [shot] = pressShots([got.prepared.file])
+    assert.deepEqual(shot.view, { unseen: true })
+    assert.match(shot.warnings![0], /^このファイルは中身を確かめられていません（受け取ったファイル\.(pdf|jpg)・\d バイト・「op\.test」から受け取った物）$/)
+  }
   await run.dispose()
 })
 
-test('the send\'s card is handed each kept file with what it shows, and the caution of another site', () => {
-  const file = (name: string, elsewhere: string[]) => ({ name, type: 'text/csv', bytes: new Uint8Array(1), sha256: '', folder: '', modified: '', kept: { origin: { hosts: ['b.test'], elsewhere }, view: { text: name } } })
-  const shots = pressShots([file('a.csv', []), file('b.csv', ['b.test'])])
-  assert.deepEqual(shots.map(s => [s.name, s.view, /「b\.test」/.test(s.caution ?? '')]), [['a.csv', { text: 'a.csv' }, false], ['b.csv', { text: 'b.csv' }, true]])
+test('a file past what one card carries counts as not shown', async () => {
+  const big = [0xff, 0xd8, 0xff, ...Array<number>(9 * 1024 * 1024).fill(1)]
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-budget-'), readers: async () => [], kept: async () => keptFile(STORED, big), viewers: { imageDecodes: () => true } })
+  const views: boolean[] = []
+  for (const ref of ['a', 'b', 'c']) {
+    const got = await run.prepareSend(`acb-kept:${ref}`)
+    assert.ok(got.ok)
+    views.push('unseen' in got.prepared.file.kept!.view)
+  }
+  assert.deepEqual(views, [false, true, true])
+  await run.dispose()
+})
+
+test('the send\'s card is handed each kept file with what it shows, and everything unusual about it', () => {
+  const file = (name: string, elsewhere: string[], view: KeptView) => ({ name, type: 'application/pdf', bytes: new Uint8Array(1), sha256: '', folder: '', modified: '', kept: { origin: { hosts: ['b.test'], elsewhere }, view } })
+  const [plain, odd] = pressShots([file('a.pdf', [], { pages: [jpeg('AAAA')] }), file('b.pdf', ['b.test'], { pages: [jpeg('AAAA'), null, null] })])
+  assert.deepEqual(plain, { name: 'a.pdf', view: { pages: [jpeg('AAAA')] } })
+  assert.equal(odd.warnings!.length, 2)
+  assert.equal(odd.warnings![0], 'b.pdfの2・3ページ目は中身を確かめられていません')
+  assert.match(odd.warnings![1], /「b\.test」/)
 })
