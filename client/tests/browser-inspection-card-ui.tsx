@@ -255,8 +255,8 @@ const stoppedWork = (): BrowserWriteView => {
   }
 }
 const READINGS: Record<string, Omit<TableReading, 'emptyCells' | 'rows' | 'days'>> = {
-  triangles: { values: [20, 47000], kinds: ['count', 'sum'], scaled: [], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000], scaled: [] }] },
-  brackets: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000], scaled: [] }] },
+  triangles: { values: [20, 47000], kinds: ['count', 'sum'], scaled: [], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000], unit: null, scaled: [] }] },
+  brackets: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000], unit: '円', scaled: [] }] },
   plain: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外し、▲の付いた金額は引きました。', others: [] },
 }
 const countedView = (r: Omit<TableReading, 'emptyCells' | 'rows' | 'days'>): BrowserInspectionView => {

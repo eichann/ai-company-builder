@@ -552,7 +552,7 @@ export type BrowserBrowseStop = typeof BROWSER_BROWSE_STOPS[number]
 
 export type BrowserBrowseAnswer =
   | BrowserBrowseAction
-  /** A picture of the row that element stands in is kept (browser-row-picture.ts), with what was read off it. Only a run that receives files. */
+  /** A picture of the row that element or those words stand in is kept (browser-row-picture.ts), with any day or amount read off it. Only a run that receives files. */
   | ({ do: 'keep_row'; date: string | null; amount: number | null } & RowAt)
   /** Done: the summary for the member's card, and which of the asked headings (1-based) could not be read. */
   | { do: 'done'; result: string; unread: number[] }
@@ -884,7 +884,8 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       const date = v.date ?? null, amount = v.amount ?? null
       if (date !== null && !(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))) return { problem: 'row' }
       if (amount !== null && !(typeof amount === 'number' && Number.isFinite(amount))) return { problem: 'row' }
-      return date === null && amount === null ? { problem: 'row' } : { answer: { do: 'keep_row', ...at, date, amount } }
+      // Named by an element alone, something has to be read off it; words of its own are in it by the naming.
+      return e && date === null && amount === null ? { problem: 'row' } : { answer: { do: 'keep_row', ...at, date, amount } }
     }
     case 'type': {
       if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text)) return { problem: 'text' }

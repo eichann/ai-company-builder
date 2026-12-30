@@ -105,9 +105,9 @@ const STOP_CHECK_MS = 500
 /** What the card says of what was kept: files and rows' pictures apart, and an amount the app cannot be sure of. */
 /** The card of a run with a file of another host's says whose it is, among what is never folded away. */
 const fromElsewhere = (card: BrowserCard, page: string, sources: readonly string[]): BrowserCard => ({ ...card, notes: [...card.notes, ...sources.map(from => fileSourceNote(from, page))] })
-const keptOnCard = (kept: ReadonlyArray<{ row?: { sure: boolean } }>) => {
+const keptOnCard = (kept: ReadonlyArray<{ row?: { dateSure: boolean; amountSure: boolean } }>) => {
   const rows = kept.filter(k => k.row)
-  return { ...(kept.length > rows.length ? { kept: kept.length - rows.length } : {}), ...(rows.length > 0 ? { keptRows: rows.length } : {}), ...(rows.some(k => !k.row!.sure) ? { rowAmountUnsure: true } : {}) }
+  return { ...(kept.length > rows.length ? { kept: kept.length - rows.length } : {}), ...(rows.length > 0 ? { keptRows: rows.length } : {}), ...(rows.some(k => !k.row!.dateSure || !k.row!.amountSure) ? { rowAmountUnsure: true } : {}) }
 }
 
 /** The cards kept in memory (per signed-in member), at most this many: the oldest go first. */

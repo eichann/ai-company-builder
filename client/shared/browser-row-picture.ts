@@ -1,12 +1,13 @@
 /**
- * A picture of one row of a page (a card statement's line, say), for a later step of the member's: the row the operator
- * points at by its number, and nothing beside it. Here is what needs no window: where the row stands and what it says
+ * A picture of one row of a page (a statement's line, an application and its state), for a later step of the member's: the
+ * row the operator points at by its number or its words, and nothing beside it. Here is what needs no window: where the row stands and what it says
  * (`browserRowScript`, in the isolated world), and whether what the operator read off it is in the row's own words
  * (`rowSays`). What holds a secret is covered by the rules of the card's picture of filled fields (browser-filled-picture.ts).
  *
  * A secret the page writes out as plain words, or draws, is on it as it is on the person's own screen.
  */
 import { FIELD_HEADING_OF } from './browser-browse-script'
+import { saysScale } from './browser-point'
 import { secretCovers, SECRET_PLACES_WALK, type PageBox } from './browser-filled-picture'
 
 export const ROW_PICTURE_LIMITS = Object.freeze({ height: 400, text: 2_000, perRun: 10 })
@@ -64,39 +65,51 @@ export function readRowPlace(answer: unknown): RowPlace | null {
   return covers && { view: [v.view[0]!, v.view[1]!], box: v.box as unknown as PageBox, text: v.text, covers }
 }
 
-/** What the operator read off a row: a day (YYYY-MM-DD), an amount of yen, or both. */
+/** What the operator read off a row: a day (YYYY-MM-DD), an amount, both, or neither (the row is then named by its words). */
 export interface RowClaim { date: string | null; amount: number | null }
+/** Whether what was read off can be nothing else in the row, each by itself; true for what was not read off. */
+export interface RowSure { dateSure: boolean; amountSure: boolean }
 
 const DAY = /(?<!\d)(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[/月]\s*(\d{1,2})日?(?!\d)|(?<!\d)(\d{4})[-.](\d{1,2})[-.](\d{1,2})(?!\d)/g
 
-// A number standing as a word of its own, its sign and its yen with it: never part of a card number, a code or a name.
-const AMOUNT = /^([-−▲△]?)¥?([-−]?)(\d+(?:\.\d+)?)円?$/
+// Another money than yen.
+const OTHER_MONEY = 'ドル|ユーロ|ポンド|ウォン|元'
+// A number standing as a word of its own, its sign and its money with it: never part of a card number, a code or a name.
+const AMOUNT = new RegExp(`^([-−▲△]?)((?:[A-Z]{0,2}\\p{Sc})?)([-−]?)(\\d+(?:\\.\\d+)?)(円|${OTHER_MONEY})?$`, 'u')
 
-function amountsIn(plain: string): number[] {
-  const words = plain.replace(DAY, ' ').replace(/\d{4}(?: \d{4}){2,}/g, ' ').replace(/([-−▲△¥])\s+(?=[¥\d])/g, '$1').split(/[\s|、。:]+/)
-  return words.flatMap(word => { const m = AMOUNT.exec(word); return m ? [(m[1] || m[2] ? -1 : 1) * Number(m[3])] : [] })
+/** The numbers of the row, and whether the row itself says that one is yen, at no scale. */
+function amountsIn(plain: string): Array<{ value: number; yen: boolean }> {
+  const words = plain.replace(DAY, ' ').replace(/\d{4}(?: \d{4}){2,}/g, ' ').replace(/([-−▲△¥])\s+(?=[¥\d])/g, '$1').replace(/(?<=\d) (?=円)/g, '').split(/[\s|、。:]+/)
+  return words.flatMap((word, i) => {
+    const m = AMOUNT.exec(word)
+    const yen = m !== null && (m[2] === '¥' || m[5] === '円') && !/^[十百千万億兆]/.test(words[i + 1] ?? '')
+    return m ? [{ value: (m[1] || m[3] ? -1 : 1) * Number(m[4]), yen }] : []
+  })
 }
 
 // Another money than yen, or a payment in parts: which number was paid, in what, is not for the app to say.
-const NOT_PLAIN_YEN = /USD|EUR|GBP|CNY|KRW|[$€£₩]|ドル|ユーロ|ポンド|ウォン|元|分割|回払|回目/i
+const NOT_PLAIN_YEN = new RegExp(`USD|EUR|GBP|CNY|KRW|[$€£₩]|${OTHER_MONEY}|分割|回払|回目`, 'i')
 
 /**
- * Both, where given, stand in the row's own words: null if not. `sure`: they can be nothing else there — a day written
- * with its year and no other day beside it, plain yen, no payment in parts, no other number (a balance). Else what they
- * are is the AI's reading.
+ * What was read off stands in the row's own words: null if not. A day is for certain when written with its year and no
+ * other day beside it. An amount, only when the row says it is yen, no scale is written, it is no payment in parts and there
+ * is no other number (a balance). Else what they are is the AI's reading.
  */
-export function rowSays(text: string, claim: RowClaim): { sure: boolean } | null {
-  if (claim.date === null && claim.amount === null) return null
+export function rowSays(text: string, claim: RowClaim): RowSure | null {
   const plain = text.normalize('NFKC').replace(/(?<=\d),(?=\d{3})/g, '')
-  const days = [...plain.matchAll(DAY)].map(m => ({ year: m[1] ?? m[4], month: Number(m[2] ?? m[5]), day: Number(m[3] ?? m[6]) }))
-  let dated = true
+  let dateSure = true, amountSure = true
   if (claim.date !== null) {
+    const days = [...plain.matchAll(DAY)].map(m => ({ year: m[1] ?? m[4], month: Number(m[2] ?? m[5]), day: Number(m[3] ?? m[6]) }))
     const [year, month, day] = claim.date.split('-').map(Number)
     const found = days.filter(d => d.month === month && d.day === day && (d.year === undefined || Number(d.year) === year))
     if (found.length === 0) return null
-    dated = days.length === 1 && found[0]!.year !== undefined
+    dateSure = days.length === 1 && found[0]!.year !== undefined
   }
-  const amounts = claim.amount === null ? null : amountsIn(plain)
-  if (amounts && !amounts.includes(claim.amount!)) return null
-  return { sure: dated && !NOT_PLAIN_YEN.test(plain) && (amounts === null || amounts.length === 1) }
+  if (claim.amount !== null) {
+    const amounts = amountsIn(plain)
+    const found = amounts.find(a => a.value === claim.amount)
+    if (!found) return null
+    amountSure = amounts.length === 1 && found.yen && !NOT_PLAIN_YEN.test(plain) && !saysScale(plain)
+  }
+  return { dateSure, amountSure }
 }

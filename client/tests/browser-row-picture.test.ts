@@ -7,9 +7,9 @@ import { parseBrowseAnswer, readBrowserPageSnapshot } from '../shared/browser-br
 
 test('the day and the amount read off a row are in the row, each as a word of its own, sign and all', () => {
   const row = '2026/12/03\tみほん商店\t1,200円'
-  assert.deepEqual(rowSays(row, { date: '2026-12-03', amount: 1200 }), { sure: true })
+  assert.deepEqual(rowSays(row, { date: '2026-12-03', amount: 1200 }), { dateSure: true, amountSure: true })
   for (const text of ['12月3日 1,200', '12/3 ¥1200', '12/3 ￥ 1,200']) assert.ok(rowSays(text, { date: '2026-12-03', amount: 1200 }), text)
-  for (const claim of [{ date: '2026-12-04', amount: null }, { date: '2025-12-03', amount: null }, { date: null, amount: 200 }, { date: null, amount: 12 }, { date: null, amount: 2026 }, { date: '2026-12-03', amount: 1300 }, { date: null, amount: -1200 }, { date: null, amount: null }]) assert.equal(rowSays(row, claim), null, JSON.stringify(claim))
+  for (const claim of [{ date: '2026-12-04', amount: null }, { date: '2025-12-03', amount: null }, { date: null, amount: 200 }, { date: null, amount: 12 }, { date: null, amount: 2026 }, { date: '2026-12-03', amount: 1300 }, { date: null, amount: -1200 }]) assert.equal(rowSays(row, claim), null, JSON.stringify(claim))
   for (const back of ['返金 -1,200', '返金 ▲1,200円', '返金 −¥1,200', '返金 - 1,200']) {
     assert.ok(rowSays(back, { date: null, amount: -1200 }), back)
     assert.equal(rowSays(back, { date: null, amount: 1200 }), null, back)
@@ -19,8 +19,7 @@ test('the day and the amount read off a row are in the row, each as a word of it
 })
 
 test('with another number beside it (a balance), which is the amount is not for the app to say', () => {
-  assert.deepEqual(rowSays('12/3 みほん商店 1,200 残高 98,000', { date: null, amount: 98000 }), { sure: false })
-  assert.deepEqual(rowSays('12/3 みほん商店 1,200 残高 98,000', { date: null, amount: 1200 }), { sure: false })
+  for (const amount of [98000, 1200]) assert.equal(rowSays('12/3 みほん商店 1,200円 残高 98,000円', { date: null, amount })?.amountSure, false)
 })
 
 /** The script on a page with no layout: every element stands where the test says, and what is on top is what it says. */
@@ -64,8 +63,23 @@ test('the answer names the row by one of the two, and says what was read off it'
   for (const bad of [{ amount: 1 }, { ref: 1, words: 'a', amount: 1 }, { ref: 9, amount: 1 }, { ref: 1 }, { ref: 1, date: '12/3' }, { words: ' ', amount: 1 }]) assert.ok('problem' in read(bad), JSON.stringify(bad))
 })
 
-test('a day without its year, another money, or a payment in parts is never for certain', () => {
-  const sure = (text: string) => rowSays(text, { date: '2026-12-03', amount: 1200 })
-  assert.deepEqual(sure('2026/12/3 みほん商店 1,200円'), { sure: true })
-  for (const text of ['12/3 みほん商店 1,200円', '2026/12/3 みほん商店 USD 1200', '2026/12/3 みほん商店 1200 ドル', '2026/12/3 みほん商店 分割 1/3 1,200円', '2026/12/3 みほん商店 3回払 1,200円', '2026/12/3 利用 2026/12/27 支払 1,200円']) assert.deepEqual(sure(text), { sure: false }, text)
+test('a day without its year is not for certain, nor an amount of another money or paid in parts; each by itself', () => {
+  const said = (text: string) => rowSays(text, { date: '2026-12-03', amount: 1200 })
+  assert.deepEqual(said('2026/12/3 みほん商店 1,200円'), { dateSure: true, amountSure: true })
+  for (const text of ['12/3 みほん商店 1,200円', '2026/12/3 利用 2026/12/27 支払 1,200円']) assert.deepEqual(said(text), { dateSure: false, amountSure: true }, text)
+  for (const text of ['2026/12/3 みほん商店 USD 1200', '2026/12/3 みほん商店 1200 ドル', '2026/12/3 みほん商店 1200ドル', '2026/12/3 みほん商店 $1,200', '2026/12/3 みほん商店 分割払い 1,200円', '2026/12/3 みほん商店 3回払 1,200円']) assert.deepEqual(said(text), { dateSure: true, amountSure: false }, text)
+})
+
+test('an amount is for certain only where the row itself says yen, and no scale', () => {
+  const sure = (text: string, amount = 3) => rowSays(text, { date: null, amount })?.amountSure
+  for (const text of ['¥3', '3円', '3 円', '￥ 3']) assert.equal(sure(text), true, text)
+  for (const text of ['3', '受付 3 件', '個数 3', '請求額 3 万円', '¥3 万', '単位：千円 3円']) assert.equal(sure(text), false, text)
+})
+
+test('a row with no day and no amount is named by its words alone; by an element, something has to be read off it', () => {
+  assert.deepEqual(rowSays('R-0001 受付済み', { date: null, amount: null }), { dateSure: true, amountSure: true })
+  const snapshot = readBrowserPageSnapshot(JSON.stringify({ address: 'https://op.test/', title: 't', text: 'x', truncated: false, elements: [{ ref: 1, role: 'link', name: '明細' }] }), 'op.test')!
+  const read = (more: object) => parseBrowseAnswer(JSON.stringify({ do: 'keep_row', ...more }), { snapshot, items: 0 })
+  assert.ok('answer' in read({ words: 'R-0001' }))
+  assert.ok('problem' in read({ ref: 1 }))
 })
