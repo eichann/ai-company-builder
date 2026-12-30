@@ -64,12 +64,6 @@ export const saysAnyScale = (cell: string): boolean => saysScale(cell) || /単�
 const YEN = '[十百千万億]*円'
 const ALONE = new RegExp(`^\\(?単位 ?:? ?(${YEN})\\)?$`)
 const OF_COLUMN = new RegExp(`[(〔]\\s*(?:単位 ?:? ?)?(${YEN})\\s*[)〕]$`)
-const PLACES: Record<string, number> = { 十: 1, 百: 2, 千: 3, 万: 4, 億: 8 }
-/** The power of ten one of a yen unit is (円 0, 千円 3, 百万円 6); null: no unit of yen. */
-export const yenPower = (unit: string): number | null => {
-  const is = new RegExp(`^(${YEN})$`).exec(said(unit))
-  return is && [...is[1].slice(0, -1)].reduce((n, c) => n + PLACES[c], 0)
-}
 /** 「単位：千円」 as the whole of a cell: what the table is said to be written in. */
 export const unitAlone = (cell: string): string | null => ALONE.exec(said(cell))?.[1] ?? null
 /** 「売上（千円）」, or 「（千円）」 under or over the name; null when the rest of it says a scale too. */

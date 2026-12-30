@@ -61,7 +61,7 @@ export const LAST_FILE_ONLY = '最後に受け取ったファイルだけの数�
 export function fileWordsForAi(last: BrowserFileWord): string {
   switch (last) {
     case 'file-read-and-counted-by-the-app': return ''
-    case 'file-read-by-an-ai-and-added-up-by-the-app': return 'この数は、どの行を数え、どの行を引くかを係の AI が決め、アプリが足したものです。どう扱ったかと、別の読み方がある時のその数は、ユーザーのカードに出ています。数を伝える時は、カードで扱い方を確かめるように添えてください。'
+    case 'file-read-by-an-ai-and-added-up-by-the-app': return 'この数は、どの行を数え、どの行を引くかを係の AI が決め、アプリが足したものです。どう扱ったかと、別の読み方がある時のその数は、ユーザーのカードに出ています。見出しに（AI の読み）とある数は、掛けた倍率も AI の読みで、アプリは確かめていません。数を伝える時は、カードで扱い方を確かめるように添えてください。'
     case 'file-read-but-it-has-other-dates-too': return '数はファイル全体の件数・合計です。頼まれた期間だけには絞れていません。そのとおりにユーザーへ伝えてください。'
     case 'file-read-but-the-condition-is-not-checked': return '数はファイル全体の件数・合計です。頼まれた条件に絞れているかは確かめられていません。そのとおりにユーザーへ伝えてください。'
     case 'file-is-not-what-was-asked': return 'サイトが出したファイルは、頼まれた物の表ではなさそうでした。数は出していません。どのファイルがよいか、ユーザーに確かめてください。'
@@ -131,12 +131,14 @@ export function countedFile(items: readonly string[], c: TableCount & { ok: true
   }
 }
 
-const scaledWords = (scaled: TableReading['scaled']): string[] => scaled.map(s => `${s.lines.slice(0, 5).join('・')}${s.lines.length > 5 ? ` ほか（全${s.lines.length}行）` : ''}行目は、×${shown(s.by)}して足しました`)
+const scaledWords = (scaled: TableReading['scaled']): string[] => scaled.map(s => `${s.lines.slice(0, 5).join('・')}${s.lines.length > 5 ? ` ほか（全${s.lines.length}行）` : ''}行目は、AI の読みで×${shown(s.by)}にしました`)
+/** A sum with a factor in it is the AI's reading, number and unit: its heading says so wherever the number goes. */
+export const readHeading = (label: string, r: Pick<TableReading, 'scaled'>, kind: TableReading['kinds'][number] | undefined): string => (kind === 'sum' && r.scaled.length > 0 ? `${label}（AI の読み）` : label)
 
 export function readFile(items: readonly string[], r: TableReading, from: string | null = null): CountedFile {
   const text = (v: number, i: number, unit: string | null = r.unit) => `${shown(v)}${r.kinds[i] === 'sum' ? unit ?? '' : ''}`
   return {
-    values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
+    values: r.values.map((v, i) => ({ label: readHeading(items[i], r, r.kinds[i]), text: v === null ? UNSURE : text(v, i) })),
     how: [...fromLine(from), ...daysOf(r.days), ...scaledWords(r.scaled), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
     // The numbers first: where the line is cut (`readLine`), the AI's words go and the number stays.
     others: r.others.map(o => {
@@ -144,7 +146,7 @@ export function readFile(items: readonly string[], r: TableReading, from: string
       const scaled = scaledWords(o.scaled).map(w => `（${w}）`).join('')
       return o.by === 'ai' ? `別の読み方では ${numbers}${scaled}：${o.how}` : `${o.how} ${numbers}${scaled}`
     }),
-    by: '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
+    by: r.scaled.length > 0 ? '数と単位は AI の読みです（行の扱いと倍率は AI が決め、アプリは確かめていません）' : '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
   }
 }
 /** A carried value's line holds this much (browser-carried.ts `readCarriedFrom`): a longer one, and the card of the send is dropped. */

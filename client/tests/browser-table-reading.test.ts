@@ -69,7 +69,7 @@ test('what an empty cell, a decimal unit and a small number come to is told as i
   const { got } = await read('x,金額,単位\na,1.0011,千円\nb,,\nc,,\nd,0.0004,\n', [one({ times: [{ by: 1000, lines: [2] }] })])
   assert.deepEqual(got!.values, [4, 1001.1004])
   const card = readFile(['件数', '合計'], got!)
-  assert.equal(card.values[1].text, '1,001.1004円')
+  assert.equal(card.values[1].text, '1,001.1004')
   assert.match(card.how.join(), /空の行が2行/)
   assert.equal(await values('x,金額\na,100\n', one({ times: [{ by: 1e-9, lines: [2] }] })), null)
 })
@@ -100,7 +100,7 @@ test('a factor is a change of unit alone, and which rows it was is said in the a
   for (const by of [2, 1.5, 1234, 0.5]) assert.equal(await values('x,金額\na,100\n', one({ times: [{ by, lines: [2] }] })), null, String(by))
   const { got } = await read('x,金額,単位\na,100,\nb,2,千円\n', [one({ times: [{ by: 1000, lines: [3] }] })])
   assert.ok(got)
-  assert.match(readFile(['件数', '合計'], got).how.join(' '), /3行目は、×1,000して足しました/)
+  assert.match(readFile(['件数', '合計'], got).how.join(' '), /3行目は、AI の読みで×1,000にしました/)
 })
 
 test('the unit the table writes is the sum\'s; one that cannot be told on, or another of the AI\'s: no sum', async () => {
@@ -138,7 +138,7 @@ test('the AI\'s long words are what is cut: every other reading\'s number stays 
 test('a factor the table writes nothing of gives no number; a note is no row', async () => {
   assert.equal(await values('x,金額\na,100\nb,2\n', one({ times: [{ by: 1000, lines: [3] }] })), null)
   const beside = await read('単位：千円,\nx,金額\na,2\n', JSON.stringify({ items: ['count', 'sum'], unit: null, readings: [one({ skip: [1, 2], times: [{ by: 1000, lines: [3] }] })] }))
-  assert.deepEqual([beside.got!.values, beside.got!.unit], [[1, 2000], '円'])
+  assert.deepEqual(beside.got!.values, [1, 2000])
   assert.deepEqual(await values('x,金額\na,100\n※返品は含みません,\n', one()), [[1, 100]])
 })
 
@@ -148,32 +148,25 @@ test('words that only begin like a note are a row, counted; a heading in 円 alo
   assert.equal(await values('x,金額（円）\na,100\n', one({ times: [{ by: 1000, lines: [2] }] })), null)
 })
 
-test('a scale written over another column grounds no factor on the added one', async () => {
-  const csv = '名前,金額（円）,予算（千円）\na,12,4\n'
-  for (const by of [100000, 1000]) assert.equal(await values(csv, one({ times: [{ by, lines: [2] }] })), null, String(by))
+test('with a factor in it, the number and its unit are told as the AI\'s reading, with the factor, never as the app\'s', async () => {
+  const card = async (csv: string, more: object = {}) => readFile(['件数', '合計'], (await read(csv, [one(more)])).got!)
+  const times = await card('名前,金額（円）,予算（千円）\na,12,4\n', { times: [{ by: 100000, lines: [2] }] })
+  assert.deepEqual(times.values.map(v => v.label), ['件数', '合計（AI の読み）'])
+  assert.match(readLine(times), /AI の読み/); assert.match(readLine(times), /×100,000/)
+  assert.doesNotMatch(readLine(times), /アプリが数えて足しました/)
+  const plain = await card('x,金額\na,12\n')
+  assert.deepEqual(plain.values.map(v => v.label), ['件数', '合計'])
+  assert.doesNotMatch(readLine(plain), /AI の読み/)
 })
 
-test('the factor is the one that brings each row to one unit, from what is written of that column and row', async () => {
-  const sum = async (csv: string, more: object = {}, unit: string | null = null) => { const { got } = await read(csv, [one(more)], { unit }); return got && [got.values[1], got.unit] }
-  const times = (by: number, ...lines: number[]) => ({ times: [{ by, lines }] })
-  assert.deepEqual(await sum('x,金額（千円）\na,12\n', times(1000, 2)), [12000, '円'])
-  assert.equal(await sum('x,金額（千円）\na,12\n', times(1e6, 2)), null)
-  // Rows in two units added as they stand, or only some of the column converted: no number.
-  assert.equal(await sum('x,金額,単位\na,100,\nb,2,千円\n'), null)
-  assert.equal(await sum('x,金額（千円）,\na,1,\nb,2,\n', times(1000, 2)), null)
-  // A row that says another unit than its column.
-  assert.equal(await sum('x,金額（円）,単位\na,2,千円\n'), null)
-  assert.deepEqual(await sum('x,金額（千円）\na,(30)\n', { brackets: { as: 'part', written: true } }), [0, '千円'])
-  // A row's plain 円 is its own unit, over the table's 千円.
-  const mixed = '単位：千円,,\nx,金額,単位\na,500,円\nb,2,千円\n'
-  assert.deepEqual(await sum(mixed, { skip: [1, 2], ...times(1000, 4) }, '円'), [2500, '円'])
-  assert.equal(await sum(mixed, { skip: [1, 2], ...times(1000, 3, 4) }, '円'), null)
-  // Nothing written: no factor, however even.
-  assert.equal(await sum('x,金額\na,100\nb,2\n', times(0.001, 2, 3)), null)
-})
-
-test('each other reading has the unit of its own column, never the first one\'s', async () => {
+test('another reading of another column never borrows the first one\'s unit', async () => {
   const { got } = await read('名前,金額（円）,予算（千円）\na,12,4\n', [one(), one({ column: 3, how: '予算の列' })])
-  assert.deepEqual([got!.values[1], got!.unit], [12, '円'])
   assert.match(readFile(['件数', '合計'], got!).others.join(), /合計 4千円/)
+})
+
+test('a unit written in a row is not taken for the sum\'s: rows in two moneys, or a unit of another column, get none', async () => {
+  for (const [csv, sum] of [['x,金額,単位\na,100,円\nb,5,USD\n', 105], ['x,数量,単位\na,2,千円\nb,3,千円\n', 5]] as const) {
+    const { got } = await read(csv, [one()])
+    assert.deepEqual([got!.values[1], got!.unit], [sum, null], csv)
+  }
 })

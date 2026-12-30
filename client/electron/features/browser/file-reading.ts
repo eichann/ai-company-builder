@@ -11,7 +11,7 @@
 import { RECEIVE_LIMITS, type BrowserFileDoor } from '../../../shared/browser-receive'
 import { countTable, type TableCount } from '../../../shared/browser-table-count'
 import { readTable, type TableReading } from '../../../shared/browser-table-reading'
-import { countedFile, fileHeading, fileWordOf, LAST_FILE_ONLY, proofLine, readFile, readLine, sumHeading, type BrowserFileWord, type CountedFile } from '../../../shared/browser-file-words'
+import { countedFile, fileHeading, fileWordOf, LAST_FILE_ONLY, proofLine, readFile, readHeading, readLine, sumHeading, type BrowserFileWord, type CountedFile } from '../../../shared/browser-file-words'
 import type { Pointed } from '../../../shared/browser-point'
 import type { FileNews } from './page-operation'
 import type { Kept } from './keep-received'
@@ -160,7 +160,8 @@ export function createFileReading(o: {
       if (reading) {
         const [counted, { values, kinds, unit }] = [lastOnly(readFile(o.items, reading, countFrom)), reading]
         const heads = o.items.map((label, i) => (kinds[i] === 'sum' ? sumHeading(label, unit) : label))
-        return { last: wordOf(c), read: { ...whose, several, labels: heads.map((h, i) => h ?? o.items[i]), counted, values: values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
+        const marked = heads.map((h, i) => readHeading(h ?? o.items[i], reading!, kinds[i]))
+        return { last: wordOf(c), read: { ...whose, several, labels: marked, counted, values: values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
       }
       // The app's own count knows no other scales than those in fixed words (browser-table-cells.ts).
       const heads = o.items.map((label, i) => (c.ok && c.kinds[i] === 'sum' ? sumHeading(label, c.unit?.text ?? null) : label))
