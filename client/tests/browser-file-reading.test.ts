@@ -68,9 +68,10 @@ async function run(more: { press: Press; stopped?: boolean; answers?: string[]; 
   } as unknown as BrowserBrowseSurface
   const finished: unknown[] = [], logged: unknown[] = []
   const log = (...what: unknown[]) => { logged.push(what) }
+  const carried = createCarriedValues({ first: 1 })
   const wiring = wireBrowserBrowse({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false,
-    window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried: createCarriedValues({ first: 1 }), log: { info: log, warn: log },
+    window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried, log: { info: log, warn: log },
     ...(more.receive === false ? {} : { receive: () => store }),
     ...(more.keeps ? { kept: () => more.keeps! } : {}),
     ...(more.part ? { part: async () => ({ part: { site: HOST, task: '申込みの一覧', steps: null, gives: [{ label: '件数', own: {} as never, asked: { field: 'f', value: 'v' }, shown: (v: string) => v }], reader: () => ({ item: () => ({}) as never, read: () => null }) } }) } : {}),
@@ -90,7 +91,8 @@ async function run(more: { press: Press; stopped?: boolean; answers?: string[]; 
     }) as never,
   })
   const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: more.items ?? ['件数', '合計'], signal: cut.signal, ...(more.part ? { part: { skill: 's', record: 'r' } } : {}), ...(more.look ? { look: { path: '/', page() {}, async then() {} } } : {}) })
-  return { got, cut, materials, tables, rows, finished, logged, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
+  const readFrom = () => carried.find({ userId: 'u-1', companyId: 'company-1', conversationId: 'talk' }, 1)?.from
+  return { got, cut, readFrom, materials, tables, rows, finished, logged, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
 }
 const words = async (r: Awaited<ReturnType<typeof run>>) => (await r.got).words
 
@@ -403,7 +405,7 @@ test('a file another host handed out is named as that host\'s, to the card, the 
   assert.match(said, /1500/)
   assert.match(said, /操作したサイト「op\.test」ではなく「files\.example\.com」が出したもの/)
   const card = await cardOf(r)
-  assert.match(card, /「files\.example\.com」が出したものです（「op\.test」の画面でボタンを押して/)
+  assert.match(card, /「files\.example\.com」が出したものがあります（「op\.test」の画面でボタンを押して/)
   assert.match(card, /「files\.example\.com」が出したファイルを数えました/)
   assert.match(card, /「files\.example\.com」が出した CSV の/)
   assert.doesNotMatch(card, /サイトが出した CSV/)
@@ -428,7 +430,7 @@ test('a PDF another host handed out is kept under that host, and said to be its'
   assert.match(said, /「files\.example\.com」が出した物/)
   const read = await keeps.read('company-1', ref, 1_000)
   assert.equal(typeof read === 'object' && read.host, 'files.example.com')
-  assert.match(await cardOf(r), /「files\.example\.com」が出したものです/)
+  assert.match(await cardOf(r), /「files\.example\.com」が出したものがあります/)
 })
 
 test('a move that brings no file is as it was before: told as stopped, nothing about files, the page\'s numbers kept', async () => {
@@ -458,4 +460,16 @@ test('the host is of the file it came with: a later press whose file fails is no
   const told = JSON.stringify(r.materials[2])
   assert.equal(told.match(/fileFrom/g)?.length, 1, told)
   assert.match(told, /excel-not-readable/)
+})
+
+test('a number is recorded as read from the host of the file it was counted in, whatever other files the run holds', async () => {
+  const pdf = goesElsewhere('%PDF-1.7 x')
+  for (const [name, first, host] of [['the site\'s table', hands(CSV), HOST], ['another host\'s table', goesElsewhere(CSV), 'files.example.com']] as const) {
+    const keeps = createKeptFiles({ root: path.join(fs.realpathSync(makeTempDir('acb-kept-')), 'kept'), enclosed, mine: true, userId: () => 'u-1' })
+    const other: Press = door => door.elsewhere(1, async () => ({ host: 'papers.example.net', name: 'r.pdf', total: 0, pipe(piece, end) { setImmediate(() => { piece(Buffer.from('%PDF-1.7 x')); end(true) }) } }))
+    const r = await run({ press: (door, n) => (n === 1 ? first : name === 'the site\'s table' ? pdf : other)(door, n), keeps, answers: [click, click, done] })
+    await r.got
+    const from = r.readFrom()
+    assert.equal(from && 'site' in from ? from.site : null, host, name)
+  }
 })

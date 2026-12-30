@@ -347,7 +347,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const needsLogin = end.kind === 'stopped' && end.why === 'need-login'
       if (needsLogin && oneRead) { reason = 'refused'; return refused(afterLoginRemoved(OTHER_SITE_WORDS.notOpened(host), found)) }
       const login = needsLogin && offerLogin((got.kind === 'answer' ? got.signInAt : null) ?? null)
-      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, file?.read ? sources.join('・') || host : host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
+      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, file?.read?.from ?? host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
       const missing = !part && !file?.read && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
       // A Skill's answer the app could not make sure of is unread, whatever the operator said of it.

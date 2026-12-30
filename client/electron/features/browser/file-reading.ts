@@ -30,7 +30,7 @@ export interface FileReading extends FileNews {
   kept(): ReadonlyArray<Kept & { from?: string; row?: RowClaim & { sure: boolean } }>
   /** The other hosts whose files stand (counted or kept): the operated site did not hand them out. */
   sources(): readonly string[]
-  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true } | null } | null
+  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true; /** The other host whose file the numbers were counted in (never that of a file beside it). */ from?: string } | null } | null
 }
 
 /** The count did not answer what was asked, and a reading of the rows may: not of another table, nor of a file with no rows to read. */
@@ -150,6 +150,7 @@ export function createFileReading(o: {
     result() {
       const several = received > 1
       const lastOnly = (counted: CountedFile) => (several ? { ...counted, how: [LAST_FILE_ONLY, ...counted.how] } : counted)
+      const whose = countFrom ? { from: countFrom } : {}
       const c = count
       const unsure: Pointed = { value: { kind: 'unsure' }, line: null }
       // Once a file was received, whatever came after it: never the page's numbers in its place.
@@ -159,14 +160,14 @@ export function createFileReading(o: {
       if (reading) {
         const [counted, { values, kinds, unit }] = [lastOnly(readFile(o.items, reading, countFrom)), reading]
         const heads = o.items.map((label, i) => (kinds[i] === 'sum' ? sumHeading(label, unit) : label))
-        return { last: wordOf(c), read: { several, labels: heads.map((h, i) => h ?? o.items[i]), counted, values: values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
+        return { last: wordOf(c), read: { ...whose, several, labels: heads.map((h, i) => h ?? o.items[i]), counted, values: values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
       }
       // The app's own count knows no other scales than those in fixed words (browser-table-cells.ts).
       const heads = o.items.map((label, i) => (c.ok && c.kinds[i] === 'sum' ? sumHeading(label, c.unit?.text ?? null) : label))
       return {
         last: wordOf(c),
         read: {
-          several, counted: c.ok ? lastOnly(countedFile(o.items, c, countFrom)) : null,
+          ...whose, several, counted: c.ok ? lastOnly(countedFile(o.items, c, countFrom)) : null,
           labels: heads.map((h, i) => fileHeading(h ?? o.items[i], c)),
           values: !c.ok ? o.items.map(() => unsure) : c.values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: proofLine(c.proof, c.kinds[i] === 'sum' ? 'sum' : 'count', countFrom) })),
         },

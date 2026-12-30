@@ -41,9 +41,9 @@ const shownHost = (host: string): string => `「${host.length > 100 ? `…${host
 /** Under a number of a file another host handed out. */
 const fromLine = (from: string | null) => (from ? [`${shownHost(from)}が出したファイルを数えました`] : [])
 /** On the card: whose a file is that the operated site (`page`) did not hand out. */
-export const fileSourceNote = (from: string, page: string): string => `受け取ったファイルは、${shownHost(from)}が出したものです（${shownHost(page)}の画面でボタンを押して、アプリが受け取りました）。心当たりのないアドレスなら、使わないでください`
+export const fileSourceNote = (from: string, page: string): string => `受け取ったファイルには、${shownHost(from)}が出したものがあります（${shownHost(page)}の画面でボタンを押して、アプリが受け取りました）。心当たりのないアドレスなら、使わないでください`
 /** The same to the consultation AI. */
-export const fileSourceForAi = (from: string, page: string): string => `受け取ったファイルは、操作したサイト${shownHost(page)}ではなく${shownHost(from)}が出したものです（${shownHost(page)}はボタンを押した画面です）。${shownHost(page)}のファイルや数字として伝えず、出どころを添えてユーザーに伝え、心当たりがあるか確かめてもらってください。`
+export const fileSourceForAi = (from: string, page: string): string => `受け取ったファイルには、操作したサイト${shownHost(page)}ではなく${shownHost(from)}が出したものがあります（${shownHost(page)}はボタンを押した画面です）。そのファイルと、そこから数えた数字は、${shownHost(page)}のものとして伝えず、出どころを添えてユーザーに伝え、心当たりがあるか確かめてもらってください。`
 
 /** Where the app counted, by line and column numbers alone. */
 export function proofLine(p: TableProof, value: 'count' | 'sum', from: string | null = null): string {
