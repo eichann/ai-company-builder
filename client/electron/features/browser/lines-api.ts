@@ -102,7 +102,7 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
 export interface BrowserFramesApi {
   /** How the work of a run marked for a business step's record ended (`on_result`; for-record.ts). */
   stepResult(companyId: string, body: { conversationId: string; runId: string; result: BrowserResult }): Promise<BrowserLinesAnswer>
-  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1 | 2; trial?: 1; forStep?: { record: string; list?: { id: string; row: number } } } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 | 2 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string; press?: 1 }): Promise<BrowserLinesAnswer>
+  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1 | 2; trial?: 1; forStep?: { record: string; list?: { id: string; row: number } } } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 | 2; attach?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string; press?: 1 | 2; attach?: 1 }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
   framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }
     /** A write carrying files: the sha256 of each, by field (the server checks the frame declares each field). */

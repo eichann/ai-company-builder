@@ -1307,10 +1307,10 @@ const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl
 // A PDF's pages as pictures: for a mail's card, and a browser send's.
 const pdfPages = createPdfPagesShell()
 // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
-const browserAttachments = (companyId: string, companyRoot: string | null) => {
+const browserAttachments = (companyId: string, companyRoot: string | null, run?: { unreviewed: boolean }) => {
   fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
   return createRunAttachments({
-    companyRoot, tempRoot: browserStandInRoot(),
+    companyRoot, tempRoot: browserStandInRoot(), unreviewed: run?.unreviewed === true,
     // A file the member picked in a connected service: the server copies it with their own permission.
     picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
     kept: (ref, max) => keptFiles.read(companyId, ref, max),

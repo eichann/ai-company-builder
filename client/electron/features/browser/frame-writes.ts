@@ -45,7 +45,7 @@ import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
 import type { PressShot } from '../../../shared/browser-line-writes'
-import { assembleHeldParts, attachCardItem, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
+import { assembleHeldParts, ATTACH_FIELD_HEADING, attachCardItem, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
 import { allKeptBack, type AccountStop, type WriterHalt } from '../../../shared/browser-work-outcome'
 
 /** The server's frames routes as one write uses them (the member's session; the permit and a sure report carry this PC's key). */
@@ -75,7 +75,7 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write that the app keeps, to be shown as pictures. */ kept?: AttachedFile[]; shots?: PressShot[] }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write to be shown on the card (those the app keeps; every pictured one of an unreviewed run). */ kept?: AttachedFile[]; shots?: PressShot[] }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -236,7 +236,7 @@ export interface FrameWriterDeps {
   /**
    * The files this run put into the page, by the field each went into (attach-files.ts `approved`): a held write carrying
    * a file element is built from these copies (browser-attach.ts), and only for a `confirm: person` frame that declares the
-   * field. Absent: a write carrying a file is refused, as before.
+   * field (or any field of an `anyFile` frame). Absent: a write carrying a file is refused, as before.
    */
   attachments?: () => ReadonlyMap<string, AttachedFile>
   /**
@@ -433,7 +433,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (held.body.kind === 'parts') {
       const declared: Record<string, string> = {}
       for (const f of deps.frames) if (f.confirm === 'person' && f.files) Object.assign(declared, f.files)
-      const a = assembleHeldParts({ contentType: held.contentType, parts: held.body.parts, declared, approved: new Map(deps.attachments?.() ?? []) })
+      // A run started for files (the server's word): no field was declared, so the page's own name for it stands.
+      const anyField = deps.frames.some(f => f.anyFile)
+      const a = assembleHeldParts({ contentType: held.contentType, parts: held.body.parts, declared, anyField, approved: new Map(deps.attachments?.() ?? []) })
       // Not built: the parts themselves are read (the core refuses them as a file), or the body is unreadable.
       if (a.ok) { built = a; readable = { kind: 'text', text: a.fieldsText } } else if (a.problem === 'unreadable') readable = { kind: 'unreadable' }
     }
@@ -483,9 +485,10 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'fill-once' }, 'not-sent')
       return fail
     }
-    // A file goes only with the person's press, to a field this very frame declares (the server asks the same).
+    // A file goes only with the person's press, to a field this very frame declares or a frame that takes any (the server
+    // asks the same).
     const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
-    if (built && (frame.confirm !== 'person' || !built.files.every(f => own(frame.files, f.field)))) {
+    if (built && (frame.confirm !== 'person' || !(frame.anyFile || built.files.every(f => own(frame.files, f.field))))) {
       keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'file' }, 'refused')
       return fail
     }
@@ -629,7 +632,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const fields = pressCardItems(frame, shape, deps.known, headings)
       // Each file under the target's heading for its field: its name, size, folder and date (and who may read it, when
       // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
-      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
+      // The declaration's heading for the field, else what the page calls it (only words the card can show).
+      const fieldHeading = (name: string): string => {
+        const declared = frame.files && own(frame.files, name) ? frame.files[name] : headings?.get(name)?.heading
+        return declared && pressValueShowable(declared) ? declared : ATTACH_FIELD_HEADING
+      }
+      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem(fieldHeading(f.field), f.file, frame.anyFile) : null))
       const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       attached = fileRows.flatMap(x => (x === null ? [] : [x]))
       // Nobody approved an added target's address: its card claims no action (the method does not say what the site does
@@ -651,7 +659,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept) ? { kept: built.files.flatMap(f => (f.file.kept ? [f.file] : [])) } : {}) })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()

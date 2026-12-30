@@ -578,3 +578,71 @@ test('the send\'s card is handed each kept file with what it shows, and everythi
   assert.equal(odd.warnings![0], 'b.pdfの2・3ページ目は中身を確かめられていません')
   assert.match(odd.warnings![1], /「b\.test」/)
 })
+
+// ── A run no company Skill stands behind (design 「ブラウザの添付」 12-30) ──────────────────────────────────────────────
+
+const other: AttachedFile = { ...approvedFile, name: '見積書.pdf' }
+const any = (parts: HeldPart[], files: ReadonlyMap<string, AttachedFile>) => assembleHeldParts({ contentType: CT, parts, declared: {}, approved: files, anyField: true })
+const twoFiles = (a: string, b: string): HeldPart[] => [text(head(a, 'a.pdf')), FILE, text(`\r\n${head(b, 'b.pdf')}`), FILE, text(`\r\n--${B}--\r\n`)]
+
+test('with no field declared, a file goes into the field it was put into, and into the only empty part when the page renamed that field', () => {
+  const same = any(formParts(), approved)
+  assert.ok(same.ok && same.files[0].field === 'contract')
+  const renamed = any(formParts('attachment_main'), approved)
+  assert.ok(renamed.ok)
+  assert.deepEqual(renamed.files.map(f => [f.field, f.file.name]), [['attachment_main', approvedFile.name]])
+  assert.ok(Buffer.from(renamed.body).includes(Buffer.from(pdf)))
+  // Without it (a company's declared fields), another name is another field: refused.
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts('attachment_main'), declared, approved }), { ok: false, problem: 'file' })
+})
+
+test('a renamed field is filled only when there is nothing to choose between: one empty part and one file', () => {
+  // Two empty parts, one file put in: it would land twice, or in the wrong one.
+  assert.deepEqual(any(twoFiles('x', 'y'), approved), { ok: false, problem: 'file' })
+  // One empty part, two files put in: which one is not known.
+  assert.deepEqual(any(formParts('x'), new Map([['contract', approvedFile], ['quote', other]])), { ok: false, problem: 'file' })
+  // By their own names both go.
+  const both = any(twoFiles('contract', 'quote'), new Map([['contract', approvedFile], ['quote', other]]))
+  assert.ok(both.ok && both.files.length === 2)
+})
+
+test('bytes the page made itself are never taken for the file, with no field declared either', () => {
+  const blob: HeldPart = text(`${head('extra', 'blob', 'application/octet-stream')}PAGE-OWN-BYTES\r\n`)
+  const mixed = any([blob, ...formParts()], approved)
+  assert.ok(mixed.ok)
+  // The page's own part stays for the core, which refuses the whole write as a file.
+  assert.match(mixed.fieldsText, /PAGE-OWN-BYTES/)
+  assert.deepEqual(readHeldWrite({ method: 'POST', url: 'https://shop.example.test/u', host: 'shop.example.test', contentType: CT, body: { kind: 'text', text: mixed.fieldsText } }), { ok: false, problem: 'file' })
+})
+
+test('the run takes only files whose source it knows to be open: not a private folder\'s, not a picked one (no copy is even made)', async () => {
+  const { root, temp } = company()
+  let copied = 0
+  const run = createRunAttachments({
+    companyRoot: root, tempRoot: temp, unreviewed: true,
+    readers: async () => [{ path: '営業/限定', viewerCount: 2 }],
+    picked: async () => { copied++; return { ok: false, why: 'failed' } },
+  })
+  fs.mkdirSync(path.join(root, '営業', '限定'), { recursive: true })
+  fs.writeFileSync(path.join(root, '営業', '限定', '給与.pdf'), pdf)
+  assert.deepEqual(await run.prepareSend('営業/限定/給与.pdf'), { ok: false, why: 'limited' })
+  assert.deepEqual(await run.preparePicked('file-1'), { ok: false, why: 'unreviewed-service' })
+  assert.equal(copied, 0)
+  fs.writeFileSync(path.join(root, '営業', '案内.txt'), 'ご案内')
+  const open = await run.prepareSend('営業/案内.txt')
+  assert.ok(open.ok)
+  // What the card shows of it: the text itself.
+  assert.deepEqual(open.prepared.file.view, { text: 'ご案内' })
+  assert.deepEqual(pressShots([open.prepared.file]), [{ name: '案内.txt', view: { text: 'ご案内' } }])
+  await run.dispose()
+  // A reviewed run (a company Skill) takes the private one as before, with no picture.
+  const skill = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業/限定', viewerCount: 2 }] })
+  const limited = await skill.prepareSend('営業/限定/給与.pdf')
+  assert.ok(limited.ok && limited.prepared.file.readers === 2 && limited.prepared.file.view === undefined)
+  await skill.dispose()
+})
+
+test('the card of such a send says the site may take the file at once', () => {
+  assert.match(attachCardItem('添付ファイル', approvedFile, true).value, /サイトはすぐ取り込むことがあります/)
+  assert.doesNotMatch(attachCardItem('契約書', approvedFile).value, /すぐ取り込む/)
+})

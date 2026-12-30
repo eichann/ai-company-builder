@@ -135,7 +135,7 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
       </>}>
       {about}
       <FilledPicture picture={picture} />
-      {press.shots?.map(shot => <SentFile key={shot.name} shot={shot} />)}
+      {press.shots?.map((shot, i) => <SentFile key={i} shot={shot} />)}
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[

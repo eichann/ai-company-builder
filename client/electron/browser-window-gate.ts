@@ -68,8 +68,11 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
   readAfterOk?: BrowserReadDecider
   /** No write of that page is held any more. */
   heldOver?: (contents: Page) => void
-  /** Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote. */
-  onPageWrite?: () => void
+  /**
+   * Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote.
+   * `file`: it carries a file the page holds on disk (an element Chromium left without its bytes).
+   */
+  onPageWrite?: (file: boolean) => void
   /**
    * A write run (step ⑤b; agent-browser.md "Writes within frames, in the app"): every write the page makes is held — never
    * continued — and handed to `hooks.holdWrite` with `send`, the window's one way to send exactly that request once through
@@ -258,7 +261,7 @@ export function createPageDebugger<Page extends GatedPage>(
       return
     }
     // A write run (step ⑤b): the page's write is held, never continued; the run decides, main sends it once or not at all.
-    if (state.mode === 'ai' && !isReadMethod(request.method)) { try { gate?.onPageWrite?.() } catch { /* changes nothing */ } }
+    if (state.mode === 'ai' && !isReadMethod(request.method)) { try { gate?.onPageWrite?.(request.postDataEntries?.some(e => typeof e.bytes !== 'string') === true) } catch { /* changes nothing */ } }
     const hold = state.site && state.mode === 'ai' && gate?.hold
     if (hold && !isReadMethod(request.method)) {
       // Parked first, before anything is awaited: the page's request is pointed at an address that never connects
