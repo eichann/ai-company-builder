@@ -119,6 +119,7 @@ import {
   userSchema,
   memberGroupSchema,
   memberGroupsSchema,
+  workStoriesSchema,
   shelfListSchema,
   shelfPublishResultSchema,
   shelfRemovedSchema,
@@ -1357,6 +1358,13 @@ export const skillEditorsApi = {
 }
 
 export type { MemberGroup, MemberGroupsView } from '../../../shared/types/groups'
+
+export type { StoryListLine } from '../../../shared/types/work-stories'
+
+/** 仕事の説明: the server answers only what the signed-in person is on the list of. */
+export const workStoriesApi = {
+  list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/work-stories`, workStoriesSchema),
+}
 
 const groupsBase = (companyId: string) => `/api/companies/${enc(companyId)}/groups`
 

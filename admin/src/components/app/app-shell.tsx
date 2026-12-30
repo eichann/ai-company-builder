@@ -10,6 +10,7 @@ import {
   Briefcase,
   Buildings,
   CalendarCheck,
+  ChatText,
   CaretUpDown,
   Check,
   Desktop,
@@ -99,6 +100,9 @@ export const NAV_ITEMS: NavItem[] = [
   { segment: 'integrations', label: 'つなぎ先', icon: PlugsConnected, visible: (c) => c.isAdmin },
   // 自動の仕事 (owners and admins; jobs.md "The screens", PR 4): approving and stopping is day-to-day work.
   { segment: 'jobs', label: '自動の仕事', icon: CalendarCheck, visible: (c) => c.isAdmin },
+  // The work stories handed to the person (仕事の説明): where an FDE, an admin, looks for wasted work. Each sees their own
+  // only — the server answers the list a person is on, whatever their role.
+  { segment: 'work-stories', label: '仕事の説明', icon: ChatText, visible: (c) => c.isAdmin },
 ]
 
 /** 「詳しい設定」: owners and admins (owner decision 2026-11-02: shown to admins, tucked away). */
