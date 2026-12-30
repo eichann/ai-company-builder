@@ -95,6 +95,9 @@ const fail = (error: unknown) => {
 // 140 s; on a loaded shared Mac on 2026-11-28 the operator's window tools alone took 189 s; the completion regression adds
 // ~10 s): room for a busy runner.
 setTimeout(() => fail(new Error('the harness timed out')), 300_000)
+// Unhandled, Electron shows an error box that holds the main process, the timer above included: every test then fails as
+// "did not finish", with no word of the error.
+process.on('uncaughtException', fail)
 
 async function focusScenario(shell: ReturnType<typeof createBrowserWindowShell>, site: BrowserSiteSetting) {
   const appWindow = new BrowserWindow({ width: 300, height: 200, show: true })
@@ -769,7 +772,7 @@ async function confirmScenarios(win: BrowserShellWindow, sites: Sites) {
     const savedFrom = sites.work.length
     let nextWrite = 0
     const writer = createFrameWriter({
-      companyId: 'company-1', runId: `bf_${'d'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+      companyId: 'company-1', runId: `bf_${'d'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
       frames: [{ frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 4, left: 4 }],
       api: {
         async framePermit() { return { kind: 'ok', value: { write: ++nextWrite, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
@@ -842,7 +845,7 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
     },
   }
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', api, going: () => going, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', api, going: () => going, stopped: () => false, stepsSoFar: () => 0,
     frames: [
       { frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 4, left: 4 },
       { frame: 2, method: 'POST', path: '/work/lost', query: null, fields: {}, max: 2, left: 2 },
@@ -883,7 +886,7 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
   // nothing reaches the site — neither the run's copy nor the original — and the write is not sent
   // (tests/browser-write-detach-electron.test.ts cuts it at every moment and in every way).
   const second = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'c'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'c'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 2, left: 2 }],
     api: {
       async framePermit(_c, _r, body) { calls.push({ kind: 'permit2', body, at: Date.now() }); await wait(800); return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
@@ -938,7 +941,7 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   const permits: unknown[] = []
   const cards: unknown[] = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/attach/apply', query: null, fields: {}, max: 1, left: 1, body: ['title'], show: { title: '件名' }, confirm: 'person', files: { contract: '契約書' } }],
     api: {
       async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
@@ -968,7 +971,7 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   // The window's own send: a parts write without the run's body, and an ordinary write given one, are never sent.
   const tries: Record<string, unknown> = {}
   hooks = async held => {
-    const r = await held.send({ ready: async () => true, beforeSend: () => true }, held.body.kind === 'parts' ? undefined : new TextEncoder().encode('title=swapped'))
+    const r = await held.send({ ready: async () => true, beforeSend: () => true, stopped: () => false }, held.body.kind === 'parts' ? undefined : new TextEncoder().encode('title=swapped'))
     tries[held.url.split('/').pop() as string] = { kind: held.body.kind, sent: r.sent }
     return { kind: 'fail' }
   }
@@ -1535,7 +1538,7 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   const send = (pairs: Record<string, string>) => win.run.write({
     method: 'POST', path: '/line/episode/step/pack/template', contentType: FORM_CONTENT_TYPE,
     body: encodeForm(Object.entries({ content_id: '201', template_id: '304', _token: 'tok', _lm_user_id: 'u1', ...pairs })),
-  }, { ready: async () => true, beforeSend: () => true }).then(r => (r.sent && r.answer ? r.answer.status : 'refused'), () => 'refused')
+  }, { ready: async () => true, beforeSend: () => true, stopped: () => false }).then(r => (r.sent && r.answer ? r.answer.status : 'refused'), () => 'refused')
   out.notArmed = await send({})
   gate.arm(0)
   out.otherStep = await send({ content_id: '202' })
