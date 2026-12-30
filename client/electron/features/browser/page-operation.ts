@@ -7,7 +7,7 @@
 // (the writes are held outside; this only waits for them and says when none may follow), the cards, the server, a Skill's
 // approval, the company's settings. `client/tests/architecture-boundaries.test.ts` keeps it so.
 import {
-  BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
+  BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, fileSourced, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
   type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
@@ -134,6 +134,8 @@ export interface FileNews {
   before(next: NextStep): Promise<FileWord | null>
   /** Right after an action: what came of a file it brought already. */
   after(): Promise<FileWord | null>
+  /** The other host the file of the word just answered came from; null: the operated site's, or no file. */
+  from(): string | null
 }
 
 export interface PageOperation {
@@ -412,6 +414,7 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       const of = history.at(-1)
       if ('ref' in answer || !of) history.push({ do: answer.do as BrowserBrowseAction['do'], ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', file: news })
       else of.file = news
+      fileSourced(history.at(-1)!, o.files?.from())
       // An end on the last step stands: what the file gave is the app's to say.
       if (round < o.going.steps || !(next && 'end' in next)) continue
     }
@@ -500,7 +503,7 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       o.record.trail.saveUnknown()
     }
     const file = await o.files?.after()
-    if (file) entry.file = file
+    if (file) { entry.file = file; fileSourced(entry, o.files?.from()) }
     history.push(entry)
   }
   return { kind: 'end', reason: 'rounds', end: stopped('rounds') }

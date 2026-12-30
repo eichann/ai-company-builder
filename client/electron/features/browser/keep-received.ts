@@ -66,7 +66,8 @@ export function createKeptFiles(deps: { root: string; enclosed: EnclosedOnly; /*
     const folder = folderOf(companyId)
     if (!deps.mine || !folder) return null
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
-    const host = file.host.toLowerCase().replace(/[^a-z0-9.-]/g, '-').slice(0, 80) || 'site'
+    // The end of a long one is kept: it says whose it is.
+    const host = file.host.toLowerCase().replace(/[^a-z0-9.-]/g, '-').slice(-80) || 'site'
     const ending = /^[a-z0-9]{1,8}$/.test(file.ending) ? file.ending : 'bin'
     const name = `${stamp}-${host}-${randomBytes(4).toString('hex')}.${ending}`
     const at = path.join(folder, name)

@@ -27,8 +27,10 @@ export interface FileReading extends FileNews {
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
   /** A picture of the row that element stands in, kept if the row says what was read off it. */
   /** The PDFs and row pictures of this run now in the member's own folder. */
-  kept(): ReadonlyArray<Kept & { row?: RowClaim & { sure: boolean } }>
-  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true } | null } | null
+  kept(): ReadonlyArray<Kept & { from?: string; row?: RowClaim & { sure: boolean } }>
+  /** The other hosts whose files stand (counted or kept): the operated site did not hand them out. */
+  sources(): readonly string[]
+  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true; /** The other host whose file the numbers were counted in (never that of a file beside it). */ from?: string } | null } | null
 }
 
 /** The count did not answer what was asked, and a reading of the rows may: not of another table, nor of a file with no rows to read. */
@@ -48,7 +50,7 @@ export function createFileReading(o: {
   /** The lease only, no step of the run's; false: the run may not go on. */
   renew(): Promise<boolean>
   /** Puts a PDF where the member keeps it; null: it could not be. Absent: a PDF is not received. */
-  keep?(file: { ending: 'pdf' | 'jpg'; read(): AsyncIterable<Buffer> | Iterable<Buffer> }): Promise<Kept | null>
+  keep?(file: { ending: 'pdf' | 'jpg'; /** The other host that handed it out. */ from?: string; read(): AsyncIterable<Buffer> | Iterable<Buffer> }): Promise<Kept | null>
   /** The row that element stands in: its picture, secrets covered, and its words; null: none can be taken. Absent: no rows are pictured. */
   shoot?(at: RowAt): Promise<{ jpeg: Uint8Array; text: string } | null>
   signal: AbortSignal
@@ -62,7 +64,10 @@ export function createFileReading(o: {
   let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let received = 0
-  const kept: Array<Kept & { row?: RowClaim & { sure: boolean } }> = []
+  const kept: Array<Kept & { from?: string; row?: RowClaim & { sure: boolean } }> = []
+  /** The other host the counted file came from, and the one the last word's file did; null: the operated site's, or none. */
+  let countFrom: string | null = null
+  let cameFrom: string | null = null
   let rows = 0
   /** What became of the last one, where it is not a count: kept, or not. */
   let keeping: 'file-kept' | 'file-could-not-be-kept' | null = null
@@ -74,14 +79,17 @@ export function createFileReading(o: {
     store: o.store, companyId: o.companyId, accepts: o.keep ? ['text', 'pdf'] : ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
     async use(file, fileSignal) {
       keeping = null
+      const from = file.from ? { from: file.from } : {}
+      cameFrom = file.from ?? null
       // A PDF is nothing to count: the numbers of a table before it stand.
       if (file.kind === 'pdf') {
-        const put = await o.keep!({ ending: 'pdf', read: () => file.read() })
-        if (put) kept.push(put)
+        const put = await o.keep!({ ending: 'pdf', ...from, read: () => file.read() })
+        if (put) kept.push({ ...put, ...from })
         keeping = put ? 'file-kept' : 'file-could-not-be-kept'
         return true
       }
       count = reading = null
+      countFrom = file.from ?? null
       received++
       const left = () => o.timeLeft() - RECEIVE_LIMITS.spareMs
       const until = AbortSignal.any([fileSignal, AbortSignal.timeout(Math.max(1, left()))])
@@ -97,6 +105,7 @@ export function createFileReading(o: {
 
   async function came(patient: boolean): Promise<BrowserFileWord | null> {
     const timer = setInterval(() => { void o.renew().catch(() => false).then(goes => { if (!goes) over.abort() }) }, RENEW_MS)
+    cameFrom = null
     try {
       const said = await receiver.outcome(patient)
       if (said === null) return null
@@ -121,7 +130,9 @@ export function createFileReading(o: {
       return null
     },
     after: () => came(false),
+    from: () => cameFrom,
     kept: () => kept,
+    sources: () => [...new Set([...(count && countFrom ? [countFrom] : []), ...kept.flatMap(k => (k.from ? [k.from] : []))])],
     async row(asked) {
       const at: RowAt = 'ref' in asked ? { ref: asked.ref } : { words: asked.words }
       const claim: RowClaim = { date: asked.date, amount: asked.amount }
@@ -139,6 +150,7 @@ export function createFileReading(o: {
     result() {
       const several = received > 1
       const lastOnly = (counted: CountedFile) => (several ? { ...counted, how: [LAST_FILE_ONLY, ...counted.how] } : counted)
+      const whose = countFrom ? { from: countFrom } : {}
       const c = count
       const unsure: Pointed = { value: { kind: 'unsure' }, line: null }
       // Once a file was received, whatever came after it: never the page's numbers in its place.
@@ -146,18 +158,18 @@ export function createFileReading(o: {
       if (last === null) return null
       if (!c) return { last, read: null }
       if (reading) {
-        const [counted, { values, kinds, unit }] = [lastOnly(readFile(o.items, reading)), reading]
+        const [counted, { values, kinds, unit }] = [lastOnly(readFile(o.items, reading, countFrom)), reading]
         const heads = o.items.map((label, i) => (kinds[i] === 'sum' ? sumHeading(label, unit) : label))
-        return { last: wordOf(c), read: { several, labels: heads.map((h, i) => h ?? o.items[i]), counted, values: values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
+        return { last: wordOf(c), read: { ...whose, several, labels: heads.map((h, i) => h ?? o.items[i]), counted, values: values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
       }
       // The app's own count knows no other scales than those in fixed words (browser-table-cells.ts).
       const heads = o.items.map((label, i) => (c.ok && c.kinds[i] === 'sum' ? sumHeading(label, c.unit?.text ?? null) : label))
       return {
         last: wordOf(c),
         read: {
-          several, counted: c.ok ? lastOnly(countedFile(o.items, c)) : null,
+          ...whose, several, counted: c.ok ? lastOnly(countedFile(o.items, c, countFrom)) : null,
           labels: heads.map((h, i) => fileHeading(h ?? o.items[i], c)),
-          values: !c.ok ? o.items.map(() => unsure) : c.values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: proofLine(c.proof, c.kinds[i] === 'sum' ? 'sum' : 'count') })),
+          values: !c.ok ? o.items.map(() => unsure) : c.values.map((v, i) => (v === null || heads[i] === null ? unsure : { value: { kind: 'number', value: v }, line: proofLine(c.proof, c.kinds[i] === 'sum' ? 'sum' : 'count', countFrom) })),
         },
       }
     },

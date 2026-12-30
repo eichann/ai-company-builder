@@ -36,12 +36,21 @@ const SCALED = /^[十百千万億兆]+[円個件名人点枚台本冊部回箱]$
 /** A sum's heading wherever it goes from here, with the scale its number is in (千円): the number alone would be taken for 円. Null: a scale that is in no fixed word, and the sum stays here. */
 export const sumHeading = (label: string, unit: string | null): string | null => (unit === null || !saysAnyScale(unit) ? label : SCALED.test(unit) ? `${label}（単位：${unit}）` : null)
 
+/** A host as it is said: its end, which says whose it is, when it is long. */
+const shownHost = (host: string): string => `「${host.length > 100 ? `…${host.slice(-80)}` : host}」`
+/** Under a number of a file another host handed out. */
+const fromLine = (from: string | null) => (from ? [`${shownHost(from)}が出したファイルを数えました`] : [])
+/** On the card: whose a file is that the operated site (`page`) did not hand out. */
+export const fileSourceNote = (from: string, page: string): string => `受け取ったファイルには、${shownHost(from)}が出したものがあります（${shownHost(page)}の画面でボタンを押して、アプリが受け取りました）。心当たりのないアドレスなら、使わないでください`
+/** The same to the consultation AI. */
+export const fileSourceForAi = (from: string, page: string): string => `受け取ったファイルには、操作したサイト${shownHost(page)}ではなく${shownHost(from)}が出したものがあります（${shownHost(page)}はボタンを押した画面です）。そのファイルと、そこから数えた数字は、${shownHost(page)}のものとして伝えず、出どころを添えてユーザーに伝え、心当たりがあるか確かめてもらってください。`
+
 /** Where the app counted, by line and column numbers alone. */
-export function proofLine(p: TableProof, value: 'count' | 'sum'): string {
+export function proofLine(p: TableProof, value: 'count' | 'sum', from: string | null = null): string {
   const out = p.leftOut.length === 0 ? '' : `、除いた行は${p.leftOut.length}行（${p.leftOut.slice(0, 5).join('・')}${p.leftOut.length > 5 ? ' ほか' : ''}行目）`
   const empty = value === 'sum' && p.emptyCells > 0 ? `、空のマス${p.emptyCells}` : ''
   const period = p.days ? `、${p.days.column}列目の日付は ${p.days.from}〜${p.days.to}` : ''
-  return `サイトが出した CSV の${value === 'sum' ? `${p.column}列目、` : ''}${p.first}〜${p.last}行目をアプリが${value === 'sum' ? '合計' : '数えました'}${out}${empty}${period}`
+  return `${from ? shownHost(from) : 'サイト'}が出した CSV の${value === 'sum' ? `${p.column}列目、` : ''}${p.first}〜${p.last}行目をアプリが${value === 'sum' ? '合計' : '数えました'}${out}${empty}${period}`
 }
 
 const EXCEL = 'サイトが出したのは Excel のファイルでした。今読めるのは CSV だけです。サイトで CSV を選べるか、ユーザーに確かめてください。'
@@ -70,9 +79,9 @@ export function fileWordsForAi(last: BrowserFileWord): string {
 }
 
 /** The name each kept file goes by, for the consultation AI to attach or have put together later: it opens nothing. */
-export const keptWordsForAi = (kept: ReadonlyArray<{ ref: string; tooLargeToAttach: boolean; row?: { date: string | null; amount: number | null; sure: boolean } }>): string => (kept.length === 0 ? '' : [
+export const keptWordsForAi = (kept: ReadonlyArray<{ ref: string; tooLargeToAttach: boolean; from?: string; row?: { date: string | null; amount: number | null; sure: boolean } }>): string => (kept.length === 0 ? '' : [
   'サイトから受け取ったファイルを、このPCのアプリの中に置きました。あなたもユーザーも中身は開けません。送る作業で添付する時や、プラグインのプログラムに渡す時は、下の名前をそのまま files に指定してください。7日を過ぎると使えなくなり、このPCで守りのないAIを使うと消えます。',
-  ...kept.map(k => `- ${k.ref}${k.tooLargeToAttach ? '（10MB を超えるので添付はできません）' : ''}${k.row ? `（一覧の1行の画像。${[k.row.date ? `日付 ${k.row.date}` : '', k.row.amount !== null ? `金額 ${k.row.amount}円${k.row.sure ? '' : '（AI の読み。アプリは日付と金額を言い切れません）'}` : ''].filter(Boolean).join('・')} は行の文字にあります）` : ''}`),
+  ...kept.map(k => `- ${k.ref}${k.from ? `（${shownHost(k.from)}が出した物）` : ''}${k.tooLargeToAttach ? '（10MB を超えるので添付はできません）' : ''}${k.row ? `（一覧の1行の画像。${[k.row.date ? `日付 ${k.row.date}` : '', k.row.amount !== null ? `金額 ${k.row.amount}円${k.row.sure ? '' : '（AI の読み。アプリは日付と金額を言い切れません）'}` : ''].filter(Boolean).join('・')} は行の文字にあります）` : ''}`),
 ].join('\n'))
 
 /** The count's numbers as the member's card draws them (outside text in `how` and the AI's `others`: never the consultation AI's). */
@@ -95,11 +104,12 @@ const daysOf = (days: TableProof['days']) => (days ? [`数えた行の日付は�
 const UNSURE = '読み取れませんでした'
 const shown = (n: number) => n.toLocaleString('ja-JP', { maximumFractionDigits: 20 }).replace('-', '−')
 
-export function countedFile(items: readonly string[], c: TableCount & { ok: true }): CountedFile {
+export function countedFile(items: readonly string[], c: TableCount & { ok: true }, from: string | null = null): CountedFile {
   const unit = c.unit?.of === 'column' ? c.unit.text : ''
   return {
     values: c.values.map((v, i) => ({ label: fileHeading(items[i], c), text: v === null ? UNSURE : `${shown(v)}${c.kinds[i] === 'sum' ? unit : ''}` })),
     how: [
+      ...fromLine(from),
       ...daysOf(c.proof.days),
       ...(c.of === 'whole-file-not-the-period' ? ['頼まれた期間だけには絞れていません。ファイル全体の数です'] : c.of === 'whole-file-not-checked' ? ['頼まれた条件に絞れているかは確かめられていません。ファイル全体の数です'] : []),
       ...(c.unit?.of === 'table' ? [`ファイルに「単位：${c.unit.text}」とあります`] : []),
@@ -108,17 +118,17 @@ export function countedFile(items: readonly string[], c: TableCount & { ok: true
       ...(c.values.includes(null) && c.proof.sameNamed.length > 0 ? [`同じ名前の列があります（左から${c.proof.sameNamed.join('・')}番目）`] : []),
     ],
     others: [], by: 'アプリが数えました',
-    proof: [...new Set(c.kinds.flatMap((k, i) => (k && c.values[i] !== null ? [proofLine(c.proof, k)] : [])))],
+    proof: [...new Set(c.kinds.flatMap((k, i) => (k && c.values[i] !== null ? [proofLine(c.proof, k, from)] : [])))],
   }
 }
 
 const scaledWords = (scaled: TableReading['scaled']): string[] => scaled.map(s => `${s.lines.slice(0, 5).join('・')}${s.lines.length > 5 ? ` ほか（全${s.lines.length}行）` : ''}行目は、×${shown(s.by)}して足しました`)
 
-export function readFile(items: readonly string[], r: TableReading): CountedFile {
+export function readFile(items: readonly string[], r: TableReading, from: string | null = null): CountedFile {
   const text = (v: number, i: number) => `${shown(v)}${r.kinds[i] === 'sum' ? r.unit ?? '' : ''}`
   return {
     values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
-    how: [...daysOf(r.days), ...scaledWords(r.scaled), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
+    how: [...fromLine(from), ...daysOf(r.days), ...scaledWords(r.scaled), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
     // The numbers first: where the line is cut (`readLine`), the AI's words go and the number stays.
     others: r.others.map(o => {
       const numbers = o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')

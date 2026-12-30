@@ -55,6 +55,19 @@ export interface ArrivingFile {
   once(event: 'done', fn: (event: unknown, state: 'completed' | 'cancelled' | 'interrupted') => void): unknown
 }
 
+/** What another host answered the app, once it is seen to be a file (detour-file.ts). */
+export interface ElsewhereAnswer {
+  /** The host that answered, after every address it was sent on to: the file is that one's, not the operated site's. */
+  host: string
+  name: string
+  /** As it says; 0: not said. */
+  total: number
+  /** Its content from here on, piece by piece; `end(false)`: cut off. */
+  pipe(piece: (piece: Uint8Array) => void, end: (whole: boolean) => void): void
+}
+/** One GET to another host with nothing of the person's (the shell makes it); null: no file came. Ends when `signal` does. */
+export type ElsewhereFetch = (signal: AbortSignal) => Promise<ElsewhereAnswer | null>
+
 /** Where a download started, as the window's guards know it. */
 export interface DownloadFrom {
   window: number
@@ -83,6 +96,11 @@ export interface BrowserFileDoor {
   answered(id: number): void
   /** Real input came to a window of the site, the AI's own as well (Electron's `input-event` type). */
   input(window: number, type: string): void
+  /**
+   * The AI's page in that window was about to go to another host, or to open it in a new window, and was refused. True: that
+   * press's file is being asked for there (`fetch`); false: nothing is asked.
+   */
+  elsewhere(window: number, fetch: ElsewhereFetch): boolean
   /** A download starts: true when it is taken (its place on disk is set); anything else stays refused. */
   take(item: ArrivingFile, from: DownloadFrom): boolean
   /** The window is no longer the run's: nothing is taken any more, and one on its way goes. */

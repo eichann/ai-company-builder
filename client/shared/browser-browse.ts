@@ -1070,6 +1070,8 @@ export interface BrowserBrowseHistoryEntry {
   appStopped?: BrowserStoppedWord[]
   /** What became of a file the site handed out: the app's own words, nothing of the file. */
   file?: BrowserFileWord
+  /** The host that file came from, when it was not the site's own. */
+  fileFrom?: OutsideValue
   typed?: BrowserTypedResult
   value?: OutsideValue
   scrolled?: BrowserScrolled['result']
@@ -1110,6 +1112,15 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
     if (r.typed.value !== undefined) entry.value = o(r.typed.value)
   }
   return entry
+}
+
+/** A file another host handed out: the entry says whose it is, and the move to there is not told as stopped, or the file as missing. */
+export function fileSourced(entry: BrowserBrowseHistoryEntry, host: string | null | undefined): void {
+  if (!host) return
+  entry.fileFrom = outsideValue(host)
+  const left = (entry.appStopped ?? []).filter(w => w !== 'move-to-other-site-stopped' && w !== 'new-window-not-opened')
+  if (left.length > 0) entry.appStopped = left
+  else delete entry.appStopped
 }
 
 /** A cut select's own word to the operator: how many options are not listed, and that they can be named (no prompt line says it). */
