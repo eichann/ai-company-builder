@@ -199,7 +199,8 @@ function unitFor(table: ReadonlyArray<readonly string[]>, r: Reading, into: Read
     return power === null ? null : power - Math.round(Math.log10(x.by))
   })
   if (powers.some(p => p === null || p !== powers[0])) return null
-  const power = powers[0]!
+  // No row went into it (all of them inner amounts): the sum is 0 in the unit written.
+  const power = powers[0] ?? yenPower(declared!)!
   const unit = [declared, ...rows.flatMap(x => x.own), ai].find(u => u !== null && yenPower(u) === power) ?? YEN_OF_POWER[power] ?? null
   return unit === null || (ai !== null && !same(unit, ai)) ? null : { unit, written: true, unsure: declared === null && written.unsure }
 }

@@ -163,6 +163,7 @@ test('the factor is the one that brings each row to one unit, from what is writt
   assert.equal(await sum('x,金額（千円）,\na,1,\nb,2,\n', times(1000, 2)), null)
   // A row that says another unit than its column.
   assert.equal(await sum('x,金額（円）,単位\na,2,千円\n'), null)
+  assert.deepEqual(await sum('x,金額（千円）\na,(30)\n', { brackets: { as: 'part', written: true } }), [0, '千円'])
   // Nothing written: no factor, however even.
   assert.equal(await sum('x,金額\na,100\nb,2\n', times(0.001, 2, 3)), null)
 })
