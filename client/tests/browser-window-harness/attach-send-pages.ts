@@ -42,6 +42,7 @@ export function shapes(name: string): Shape {
     // Listened to from the script: inside an `onchange` attribute, `form` would be the input's own property.
     chooser: () => onPick("document.querySelector('input[type=file]').click()", `${PICK}<input type="file" name="doc" style="display:none">`),
     'chooser-made': () => onPick(`const input = document.createElement('input'); input.type = 'file'; input.onchange = () => post('${u}', form(['doc', input.files[0]])); input.click()`),
+    'chooser-stopped': () => onPick(`setTimeout(() => { const input = document.createElement('input'); input.type = 'file'; input.onchange = () => post('${u}', form(['doc', input.files[0]])); input.click() }, 800)`),
     drop: () => onDrop(`post('${u}', form(['doc', file]))`),
     'button-without-chooser': () => onPick(''),
     // A zone that keeps the last file dropped, sent afterwards: the second put there is the one that goes.
@@ -67,7 +68,7 @@ export function shapes(name: string): Shape {
   return { ...shape, script: `${HELPERS}\n${shape.script}` }
 }
 
-export const SHAPES = ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'two-empty', 'chooser', 'chooser-made', 'drop', 'drop-again', 'button-without-chooser']
+export const SHAPES = ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'two-empty', 'chooser', 'chooser-made', 'drop', 'drop-again', 'button-without-chooser', 'chooser-stopped']
 
 export const page = (name: string): string => {
   const s = shapes(name)

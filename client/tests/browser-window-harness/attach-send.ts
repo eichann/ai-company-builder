@@ -100,7 +100,8 @@ async function run(name: string, deny: boolean, i: number) {
     await win.whenLoaded?.(new AbortController().signal)
     await win.webContents.loadURL(`https://${PAGE_HOST}/s/${name}`)
     await browse.enter(() => false, { holdWrite: held => writer.hold(held), neverRead: () => false, detached: () => {} })
-    const signal = new AbortController().signal
+    const stop = new AbortController()
+    const signal = stop.signal
     const seen = await browse.snapshot()
     let target: number | { x: number; y: number }
     if (shape.to === 'drop') {
@@ -115,6 +116,8 @@ async function run(name: string, deny: boolean, i: number) {
       if (!earlier.ok) throw new Error(`the file was not prepared: ${earlier.why}`)
       await browse.attach!(target, earlier.prepared.standIn, signal, f => files.keep(earlier.prepared, f))
     }
+    // The run is stopped while the chooser is still to come.
+    if (name === 'chooser-stopped') setTimeout(() => stop.abort(), 300)
     out.attach = await browse.attach!(target, made.prepared.standIn, signal, f => files.keep(made.prepared, f))
     if (shape.send === 'go') void win.webContents.executeJavaScript('go()', true).catch(() => {})
     for (const until = Date.now() + 15_000; Date.now() < until && writer.records().length === 0;) await wait(200)

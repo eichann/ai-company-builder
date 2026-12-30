@@ -94,6 +94,12 @@ test('a button that opens no chooser: nothing is attached, held or sent', { skip
   assert.deepEqual([row.approved, row.server, row.cards], [[], [], []])
 })
 
+test('stopped before the chooser came: nothing is put into the page, held or sent', { skip }, () => {
+  const row = rows['chooser-stopped']!
+  assert.equal(row.attach?.ok, false, JSON.stringify(row.attach))
+  assert.deepEqual([row.approved, row.server, row.cards], [[], [], []])
+})
+
 test('without the press the site gets nothing', { skip }, () => {
   const row = rows['not-pressed']!
   assert.equal(row.cards.length, 1)

@@ -1113,6 +1113,8 @@ export function createBrowserWindowShell(options: {
           const unnamedPlace = async (field: string, put: () => Promise<boolean>) => {
             // No field name: kept under where it was put (a key no declared field is), so another file put there replaces it.
             const key = field || `\u0000${JSON.stringify(target)}`
+            // Stopped, or another page, while the place was waited for: nothing goes in.
+            if (!page.still()) return lost()
             actedOnPage = true
             const undo = hold(key)
             if (!(await put())) { undo(); return no('failed') }
