@@ -392,6 +392,8 @@ app.whenReady().then(async () => {
     sameHost: await bare.parked('raw-put', own.prepared, []),
     otherHostNoHeaders: await bare.parked('other-host-put', own.prepared, []),
     otherHostWithOrigin: await bare.parked('other-host-put', own.prepared, [origin]),
+    otherHostWithStar: await bare.parked('other-host-put', own.prepared, [{ name: 'access-control-allow-origin', value: '*' }]),
+    otherHostWithNull: await bare.parked('other-host-put', own.prepared, [{ name: 'access-control-allow-origin', value: 'null' }]),
   }
   scene = 'bare new picker'
   result.newPicker = await bare.newPicker()
