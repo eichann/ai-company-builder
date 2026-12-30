@@ -41,7 +41,7 @@ export type BrowserActionResult = { ok: true } | { ok: false; message: string }
  * `opened` (opened now through the same path as 「開いてログインする」), `none` (the site is not the member's to open now).
  * `loginRemoved`: the app removed the login kept on this PC for safety, which a run that meets the login then says.
  */
-export type BrowserRunWindow = { kind: 'open' | 'opened'; loginRemoved?: true; /** The window of one read of a page another site asked for: it goes with the run, so no login goes on in it. `address`: the one asked, for main alone (kept out of what the operator is shown). */ oneRead?: { address: string } } | { kind: 'none'; notForMember?: true }
+export type BrowserRunWindow = { kind: 'open' | 'opened'; loginRemoved?: true; /** The window of one read of a page another site asked for: it goes with the run, so no login goes on in it. */ oneRead?: true } | { kind: 'none'; notForMember?: true }
 
 /** The words of a run that met the site's login, with why the login is gone when the app removed it. */
 export function afterLoginRemoved(words: string, found: BrowserRunWindow | undefined): string {
@@ -102,7 +102,7 @@ export type BrowserWindowMode = 'human' | 'ai'
 
 export interface BrowserWindowState {
   /** The window's site; null once the window is closed (its session then refuses everything). */
-  site: (BrowserSiteSetting & Pick<BrowserWindowSite, 'otherSites'>) | null
+  site: BrowserSiteSetting | null
   mode: BrowserWindowMode
   /** False: a window opened to show work without sending it, which stays with its site (`personBrowses`). Absent: true. */
   readonly sockets?: boolean
@@ -582,11 +582,6 @@ export interface BrowserWindowSite extends BrowserSiteSetting {
    * set — the hosts its admin marked 「プログラムも読み込む」 —, absent when the bundled declaration lends the parts.
    */
   scriptHosts?: string[]
-  /**
-   * The company's other listed domains. A page of one is read in that site's own window, with the member's login and its
-   * rules (other-site.ts), or not at all: the app never asks for it as a file from outside (detour-file.ts).
-   */
-  otherSites?: string[]
 }
 
 /**
@@ -633,8 +628,7 @@ export function browserWindowSiteFrom(
     const pathPrefixes = p.pathPrefixes.filter(browserSignInPathOk)
     if (pathPrefixes.length > 0) signIns.push({ host: p.host, pathPrefixes })
   }
-  const otherSites = operated.filter(h => h !== site.host)
-  return { site: { ...base, assetHosts, loginHelpers, ...(scriptHosts ? { scriptHosts } : {}), ...(signIns.length > 0 ? { signIns } : {}), ...(otherSites.length > 0 ? { otherSites } : {}) }, from }
+  return { site: { ...base, assetHosts, loginHelpers, ...(scriptHosts ? { scriptHosts } : {}), ...(signIns.length > 0 ? { signIns } : {}) }, from }
 }
 
 /**

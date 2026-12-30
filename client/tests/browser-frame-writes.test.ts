@@ -279,11 +279,12 @@ function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promis
     async frameReport(_c, _r, body) { calls.push(`report ${body.write} ${body.result}${body.created !== undefined ? ` created=${body.created}` : ''}`); return over.report ? over.report() : { kind: 'ok', value: {} } },
   }
   let going = true
+  let stopped = false
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stopped: () => false, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stopped: () => stopped, stepsSoFar: () => 0,
     ...(over.thisTime ? { thisTime: over.thisTime } : {}), ...(over.readAgain ? { readAgain: over.readAgain } : {}),
   })
-  return { writer, calls, stop: () => { going = false } }
+  return { writer, calls, stop: () => { going = false }, press: () => { stopped = true } }
 }
 
 const ok201 = () => ({ status: 201, body: '{"id":4242}', headers: [['content-type', 'application/json'], ['Set-Cookie', 'rotated=1'], ['set-cookie', 'other=2']] as Array<[string, string]> })
@@ -4733,4 +4734,16 @@ test('the number a site answered to a list\'s row is that row\'s alone: not kept
   })
   await t.run
   assert.deepEqual([t.seen[0].done.length, kept], [1, 0])
+})
+
+test('the held write on its way is given the stop, apart from the run no longer going', async () => {
+  const { writer, press } = writerWorld([frame({ max: 1, left: 1 })])
+  const one = held({ requests: [], answer: ok201 }, 'POST', '/coupons', FORM, 'name=a')
+  let given: BrowserWriteSteps | undefined
+  const send = one.send.bind(one)
+  one.send = async (steps, ...rest) => { given = steps; return send(steps, ...rest) }
+  await writer.hold(one)
+  assert.equal(given!.stopped(), false)
+  press()
+  assert.equal(given!.stopped(), true)
 })

@@ -297,7 +297,7 @@ export interface SiteGuards {
    * answers to from now on. `beside`: whether the site's own second window may open for this asking (null: refused).
    */
   /** `shown`: whether the shell puts windows on the screen (a window opened for the person follows). */
-  window(options: Omit<Electron.BrowserWindowConstructorOptions, 'webPreferences' | 'webContents'>, signIn: SignInHooks, beside: (details: Electron.HandlerDetails) => SecondWindow | null, shown: boolean): BrowserWindow
+  window(options: Omit<Electron.BrowserWindowConstructorOptions, 'webPreferences' | 'webContents'>, signIn: SignInHooks, beside: (details: Electron.HandlerDetails) => SecondWindow | 'kept' | null, shown: boolean): BrowserWindow
   /**
    * That window is done with: `first`, then the session refuses everything at once. False, and nothing is done, for a window
    * that no longer has the session (another was opened after it).
@@ -591,7 +591,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
   }
 
   /** `opens`: whether the site's own window may open now, and how (absent, or null: refused). */
-  function guardContents(contents: WebContents, state: SessionState, signIn: SignInHooks, opens?: (details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse | null) {
+  function guardContents(contents: WebContents, state: SessionState, signIn: SignInHooks, opens?: (details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse | 'kept' | null) {
     // The mode at the moment of the navigation: a login helper's frame and a sign-in page only in `human` mode.
     const allowed = (url: string, mainFrame: boolean) => {
       const ok = windowNavigationAllowed(state, url, mainFrame)
@@ -604,9 +604,9 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
     contents.setWindowOpenHandler(details => {
       const opened = opens?.(details)
-      if (opened) return opened
-      // A form's send into a new window is no download.
-      if (!details.postBody) askedElsewhere(state, contents, details.url, referredBySite(state, details.referrer?.url))
+      if (opened && opened !== 'kept') return opened
+      // A form's send into a new window is no download. One kept for another site's read is that read's alone.
+      if (opened !== 'kept' && !details.postBody) askedElsewhere(state, contents, details.url, referredBySite(state, details.referrer?.url))
       refuse(state, hostForLog(details.url), 'popup')
       return { action: 'deny' }
     })
@@ -734,6 +734,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         win.on('closed', closePersons)
         guardContents(win.webContents, state, signIn, details => {
           const may = beside(details)
+          if (may === 'kept') return may
           if (may) return openBeside(ses, state, may)
           if (!personBrowses(state) || persons.size > 0 || !windowNavigationAllowed(state, details.url, true)) return null
           return openForPerson(ses, state, details.url, persons, shown)

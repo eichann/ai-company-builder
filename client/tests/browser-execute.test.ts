@@ -637,3 +637,14 @@ test('fixed content the server stored in another spelling than canonical JSON ne
   assert.deepEqual(await h.run(), { outcome: 'stopped', reason: 'fixed-mismatch' })
   assert.deepEqual(h.site.posts, [])
 })
+
+test('the write on its way is given the stop: the run\'s stop is what it asks', async () => {
+  const h = await harness()
+  let given: { stopped(): boolean } | undefined
+  const write = h.window.win.run.write.bind(h.window.win.run)
+  h.window.win.run.write = async (r, steps) => { given = steps; return write(r, steps) }
+  await h.run()
+  assert.equal(given!.stopped(), false)
+  h.live.stopped = true
+  assert.equal(given!.stopped(), true)
+})

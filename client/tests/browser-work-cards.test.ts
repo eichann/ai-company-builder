@@ -100,7 +100,7 @@ function world(o: World) {
   const sure: string[] = []
   const told: string[] = []
   /** Told each step's material. */
-  const heard: { material: (m: unknown) => void } = { material: () => {} }
+  const heard: { material: (m: unknown) => void; send: (steps: { stopped(): boolean }) => void } = { material: () => {}, send: () => {} }
   const state = { member: 'u-1' as string | null, stopped: false, closed: false }
   const now = o.now ?? Date.now
   const context = createBrowserContext({ userId: () => state.member, aiSwitch: () => true })
@@ -112,6 +112,7 @@ function world(o: World) {
       // The ask's card: a field the run promised nothing of.
       body: { kind: 'text', text: o.card === 'ask' ? '{"title":"冬","memo":"x"}' : '{"title":"冬"}' },
       async send(steps) {
+        heard.send(steps)
         if (!(await steps.ready())) return { sent: false, stage: 'ready' }
         if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
         sent.push(host)
@@ -828,4 +829,20 @@ test('the pictures of the files a send carries that only the app holds reach the
   assert.deepEqual(up?.ok && up.view.press?.shots, shots)
   await cards.memberSide.press(COMPANY, RUN, 3, false)
   assert.deepEqual(await pressed, { kind: 'denied' })
+})
+
+test('a write on its way is given the stops of a work: the person\'s and the administrator\'s', async () => {
+  for (const by of ['person', 'administrator'] as const) {
+    const w = world({})
+    const seen: boolean[] = []
+    w.heard.send = steps => {
+      seen.push(steps.stopped())
+      if (by === 'person') asked.stop()
+      else w.state.stopped = true
+      seen.push(steps.stopped())
+    }
+    const asked = request(w)
+    await endsItself(w, asked.words, by)
+    assert.deepEqual(seen, [false, true], by)
+  }
 })

@@ -11,7 +11,6 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, opened, until } from './browser-window-fake/window'
 import { createFileReceiver, createReceiveStore } from '../electron/features/browser/receive-file'
-import { browserWindowSiteFrom } from '../shared/browser-operation'
 import { BROWSER_SNAPSHOT_SCRIPT, BROWSE_CLICKED_SCRIPT, browsePointScript } from '../shared/browser-browse-script'
 import type { BrowserWorkHooks } from '../shared/browser-frame-writes'
 import type { BrowserFileDoor } from '../shared/browser-receive'
@@ -224,35 +223,37 @@ void test('giving a press up is heard while the session is still being made read
   w.window.close()
 })
 
-/** The window's site as the controller composes it for a company that also lists `files.example.com`. */
-const besideListed = () => browserWindowSiteFrom(
-  { host: 'op.test', level: 'write', assetHosts: [] }, { company: undefined, bundled: { assetHosts: [], loginHelpers: [] } }, false, ['op.test', 'files.example.com'],
-).site
-
-void test('one press, one answer: an address of a site the company lists is never asked for without a login, by a window, a move or a redirect', async () => {
-  for (const [name, then] of [['move', moves()], ['redirect', redirects()], ['new window', popsUp()], ['new window, spelled otherwise', popsUp('https://FILES.example.com/r/1')]] as const) {
+void test('a new window kept for another site\'s read is not also asked for as a file; one nobody keeps still is', async () => {
+  for (const kept of [true, false]) {
     engine.network.answers = () => file
     engine.elsewhere.length = 0
     const told: string[] = []
     const r = receiver()
-    const w = await reading(r.door, undefined, undefined, { site: besideListed(), onElsewhere: url => { told.push(url) } })
-    await w.press(then)
-    assert.deepEqual(engine.elsewhere.map(e => e.url), [], name)
-    assert.equal(told.length, name.startsWith('new window') ? 1 : 0, `${name}: a new window is still kept for that site's read`)
+    const w = await reading(r.door, undefined, undefined, { onElsewhere: url => { told.push(url); return kept } })
+    await w.press(popsUp())
+    assert.deepEqual(told, [AWAY])
+    if (kept) assert.deepEqual(engine.elsewhere, [], 'the other site\'s window reads it, once')
+    else assert.equal(await r.outcome(), 'file-received')
     w.window.close()
   }
 })
 
-void test('an outside host that sends the request on to a listed site is not followed there', async () => {
-  for (const to of ['https://files.example.com/r/1', 'https://Files.Example.com/r/1', 'https://files.example.com./r/1']) {
-    let n = 0
-    engine.network.answers = () => (n++ === 0 ? { status: 302, headers: { location: to }, body: '' } : file)
-    engine.elsewhere.length = 0
+void test('the same press asking twice for a new window whose address was kept asks for no file either', async () => {
+  engine.network.answers = () => file
+  const told: string[] = []
+  const w = await reading(receiver().door, undefined, undefined, { onElsewhere: url => { told.push(url); return true } })
+  await w.press(contents => { popsUp()(contents); popsUp()(contents) })
+  assert.deepEqual([told, engine.elsewhere], [[AWAY], []])
+  w.window.close()
+})
+
+void test('a move or a redirect to another host still brings its file, whatever a new window there would be kept for', async () => {
+  for (const [name, then] of [['move', moves()], ['redirect', redirects()]] as const) {
+    engine.network.answers = () => file
     const r = receiver()
-    const w = await reading(r.door, undefined, undefined, { site: besideListed() })
-    await w.press(moves('https://cdn.example.net/r/1'))
-    assert.equal(await r.outcome(), null, to)
-    assert.deepEqual(engine.elsewhere[0].hops, ['https://cdn.example.net/r/1'], to)
+    const w = await reading(r.door, undefined, undefined, { onElsewhere: () => true })
+    await w.press(then)
+    assert.equal(await r.outcome(), 'file-received', name)
     w.window.close()
   }
 })

@@ -1,18 +1,18 @@
 // A new window one of the company's sites asks for, to a page of another of them (a receipt the payment site shows on its
 // own host, say). The asking window refuses it as ever; the address is kept here, in memory, and the other site's own window
-// opens it once, under the AI's read gate, for the consultation that met it. One window is still one site.
+// opens it once, under the AI's read gate, for the consultation that met it (the app does not also ask for it as a file:
+// detour-file.ts). One window is still one site.
 //
 // The address is the asking page's choice: a window that may write or is the person's is never given it, the consultation's
-// AI is told the other site's name alone, what the operator AI is shown has it taken out (`hidingAddress`), and the window
-// opened for it is closed with its read.
+// AI is told the other site's name alone, the address is not handed to it or recorded as written (the run log keeps a page's
+// path shape, as for any page), and the window opened for it is closed with its read. The operator AI that reads the page
+// there is shown the page's address with it.
 // Once it cannot be opened (too old, already used, forgotten), that consultation's next read of the site is refused once
 // with the reason, so the site's start page is not taken for the page that was asked for.
 import { BROWSER_BROWSE_WORDS as W, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import { navigationAllowed, type BrowserRunWindow } from '../../../shared/browser-operation'
 import type { BrowserSiteSetting } from '../../../../shared/core/browser-operation'
-import { neutralizeOutsideText } from '../../../../shared/core/outside-text'
 import type { BrowserBrowseOutcome } from './browse'
-import type { PreviewOperator } from './preview'
 
 export const OTHER_SITE_LIMITS = Object.freeze({ keptMs: 5 * 60_000, address: 2_000 })
 
@@ -41,47 +41,6 @@ const decoded = (url: string): string => url.replace(/(?:%[0-9A-Fa-f]{2})+/g, ru
 export function otherSiteOf(sites: readonly BrowserSiteSetting[], from: string, url: string): string | null {
   if (url.length > OTHER_SITE_LIMITS.address || ENDS_LOGIN.test(decoded(url))) return null
   return sites.find(site => site.host !== from && navigationAllowed(site, url, true))?.host ?? null
-}
-
-const HIDDEN = '（伏せています）'
-/** The shortest run of an address taken out of the page's words: shorter ones are ordinary words and numbers. */
-const HIDDEN_MIN = 4
-
-/** What of an address would give it away, written out or in part, longest first. */
-function partsOf(address: string): string[] {
-  let u: URL
-  try { u = new URL(address) } catch { return [] }
-  const parts = [
-    u.href, `${u.pathname}${u.search}${u.hash}`, `${u.pathname}${u.search}`, u.pathname, u.search.slice(1), u.hash.slice(1),
-    ...u.search.slice(1).split('&').map(pair => pair.slice(pair.indexOf('=') + 1)), ...u.searchParams.values(),
-    // A segment that reads as a key rather than as a word.
-    ...u.pathname.split('/').filter(s => s.length >= 8 || /\d.*\d/.test(s)),
-  ]
-  return [...new Set(parts.flatMap(p => [p, decoded(p)]).flatMap(p => [p, neutralizeOutsideText(p)]))].filter(p => p.length >= HIDDEN_MIN)
-}
-
-/**
- * The operator of a one-read window: every word it is given has the asked address, and every address the window has shown,
- * taken out, and the page's own address is not said. The app goes on with the real page: only the AI's copy is changed.
- * The screen's picture is as the page draws it (no address bar).
- */
-export function hidingAddress(operator: PreviewOperator, addresses: () => ReadonlyArray<string | null | undefined>): PreviewOperator {
-  const seen = new Set<string>()
-  const hide = (value: unknown, parts: readonly string[]): unknown => {
-    if (typeof value === 'string') return parts.reduce((text, part) => text.split(part).join(HIDDEN), value)
-    if (Array.isArray(value)) return value.map(v => hide(v, parts))
-    if (!value || typeof value !== 'object') return value
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'address' ? HIDDEN : hide(v, parts)]))
-  }
-  return {
-    model: operator.model,
-    resolve: (cliPath, parentEnv) => operator.resolve(cliPath, parentEnv),
-    step(job) {
-      for (const address of addresses()) if (address) seen.add(address)
-      const parts = [...new Set([...seen].flatMap(partsOf))].sort((a, b) => b.length - a.length)
-      return operator.step({ ...job, material: hide(job.material, parts) })
-    },
-  }
 }
 
 interface Ask { userId: string; companyId: string; from: string; to: string; at: number }

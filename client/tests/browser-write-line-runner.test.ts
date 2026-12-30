@@ -508,3 +508,14 @@ test('the stopped card (§16-3): a write in doubt is never under 「していな
   assert.deepEqual(partial.notDone, [sentences[1]])
   assert.equal(partial.byHand.length, 1)
 })
+
+test('the write on its way is given the stop: the run\'s stop is what it asks', async () => {
+  const w = world()
+  let given: { stopped(): boolean } | undefined
+  const write = w.win.run.write.bind(w.win.run)
+  w.win.run.write = async (r, steps) => { given = steps; return write(r, steps) }
+  await w.runner.run(await w.input())
+  assert.equal(given!.stopped(), false)
+  w.stop()
+  assert.equal(given!.stopped(), true)
+})
