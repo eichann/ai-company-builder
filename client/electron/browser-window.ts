@@ -119,6 +119,17 @@ function placeBeside(acb: BrowserWindow | null | undefined): Rect | null {
   return siteWindowPlace(app, [own, ...screen.getAllDisplays().filter(d => d.id !== own.id)].map(d => d.workArea), screen.getCursorScreenPoint())
 }
 
+/** Why the operator did not get the page (`browse.enter`): fixed words for the log, never anything of the page's. */
+type NotEntered = 'window-closed' | 'recording' | 'sign-in' | 'gate-off' | 'page-gone' | 'worker-not-removed'
+  | 'load-timeout' | 'load-failed' | 'no-new-page' | 'not-reopened' | 'gate-lost'
+/** The last load the app made: what went wrong, Chromium's error name alone, and whether the page's document was ready. */
+interface LoadSeen { why: 'load-timeout' | 'load-failed' | 'no-new-page'; error: string; dom: 'ready' | 'not' | '-' }
+/** Chromium's name of a failed load (`ERR_ABORTED`…), else `-`: never the error's message, which carries the address. */
+const loadErrorName = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^ERR_[A-Z0-9_]+$/.test(code) ? code : '-'
+}
+
 /** The plan's part of a screenshot, covered and lined on its own pixels before it is made smaller and a JPEG (browser-filled-picture.ts): in memory only. */
 function developFilled(png: string, plan: FilledPicturePlan) {
   let image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
@@ -505,6 +516,7 @@ export function createBrowserWindowShell(options: {
         function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
         signal.addEventListener('abort', done, { once: true })
       })
+      let loadSeen: LoadSeen = { why: 'load-failed', error: '-', dom: '-' }
       /**
        * A navigation main starts, bounded: it ends at the signal or after `settleMs`, the load then stopped (a page that never
        * finishes loading cannot keep a stopped run waiting). False when it did not load.
@@ -516,18 +528,24 @@ export function createBrowserWindowShell(options: {
         const timer = setTimeout(onStop, BROWSER_BROWSE_LIMITS.settleMs)
         // The app moves the window now: where the person was going before is no longer a move in progress (`signingIn`).
         signIn.mainTarget = null
+        const seen: LoadSeen = loadSeen = { why: 'load-failed', error: '-', dom: 'not' }
+        const ready = () => { seen.dom = 'ready' }
+        contents.on('dom-ready', ready)
         try {
           // A window closed meanwhile throws on the load itself (not only in its promise): that is a load that did not end.
           const loading = (() => { try { return start() } catch (error) { return Promise.reject(error) } })()
           const ended = await Promise.race([
-            loading.then(() => true, () => false),
+            loading.then(() => true, error => { seen.error = loadErrorName(error); return false }),
             new Promise<false>(resolve => { if (cut.signal.aborted) resolve(false); else cut.signal.addEventListener('abort', () => resolve(false), { once: true }) }),
           ])
+          // Read before `stop`, which ends the load with an error of its own.
+          if (!ended && cut.signal.aborted) seen.why = 'load-timeout'
           if (!ended && !contents.isDestroyed()) contents.stop()
           return ended
         } finally {
           clearTimeout(timer)
           signal.removeEventListener('abort', onStop)
+          if (!contents.isDestroyed()) contents.removeListener('dom-ready', ready)
         }
       }
       /** Runs `load` and tells whether the main frame changed documents on the way (to the empty page or to one of the site's: `empty`). */
@@ -552,7 +570,12 @@ export function createBrowserWindowShell(options: {
       })
       /** Loads `url`: true once the load ended and a new document is there. */
       const loadDocument = async (url: string, signal: AbortSignal): Promise<boolean> => !contents.isDestroyed() && !signal.aborted
-        && changesDocument(url === EMPTY_PAGE, async changed => (await navigate(() => contents.loadURL(url), signal)) && changed())
+        && changesDocument(url === EMPTY_PAGE, async changed => {
+          if (!(await navigate(() => contents.loadURL(url), signal))) return false
+          if (changed()) return true
+          loadSeen.why = 'no-new-page'
+          return false
+        })
       /** 「戻る」 as it was with `kept` entries before the page's: the empty page and the entries this page replaces go. */
       const tidyBack = (url: string, kept: number) => {
         // Tidying only: an entry that stays changes nothing about the new page (going back to it opens an empty page).
@@ -585,10 +608,10 @@ export function createBrowserWindowShell(options: {
        * worker (`withoutWorker`). `kept`: not opened afresh, the page not seen to be
        * emptied. `emptied`: the page was seen to go, and its address did not open, asked twice — all within `settleMs`.
        */
-      const openAfresh = async (url: string): Promise<'fresh' | 'kept' | 'emptied'> => {
+      const openAfresh = async (url: string, workerStayed?: () => void): Promise<'fresh' | 'kept' | 'emptied'> => {
         const signal = AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)
         signIn.refusedTarget = null
-        if (!(await withoutWorker(signal))) return 'kept'
+        if (!(await withoutWorker(signal))) { workerStayed?.(); return 'kept' }
         if (!url.includes('#')) return (await loadDocument(url, signal)) ? 'fresh' : 'kept'
         return openFromEmpty(url, signal)
       }
@@ -694,12 +717,12 @@ export function createBrowserWindowShell(options: {
       // After the guards' own listener: what it refused is prevented by now.
       contents.on('will-frame-navigate', event => { frames?.of.navigated(event) })
       /** `openAfresh`, then the empty frames that load was left with are taken out (`browser-refused-frames.ts`). */
-      const openForOperator = async (url: string, stopped: () => boolean): Promise<'fresh' | 'kept' | 'emptied'> => {
+      const openForOperator = async (url: string, stopped: () => boolean, workerStayed: () => void): Promise<'fresh' | 'kept' | 'emptied'> => {
         endFrames()
         // A page that saw an element go is loaded afresh before the member gets it back, as one the operator acted on.
         const of = createRefusedFrames({ command: pageDebugger.commandAnswer, heard: pageDebugger.heard, removing: () => { actedOnPage = true }, log: line => log.warn(line), stopped })
         frames = { of, unhear: pageDebugger.told('Page.frameRequestedNavigation', params => of.asked(String(params.frameId), String(params.url))) }
-        const opened = await openAfresh(url)
+        const opened = await openAfresh(url, workerStayed)
         if (opened === 'fresh' && browseReady()) await of.afterLoad()
         return opened
       }
@@ -750,63 +773,79 @@ export function createBrowserWindowShell(options: {
       /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
       const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
         ({ ...does, act: (...a) => { sentSinceActed = false; return pages.during(() => watch.before(a[0], () => pages.aimed(a[1]), () => does.act(...a)), a[0]) }, attach: (...a) => { sentSinceActed = false; return pages.during(() => does.attach(...a)) } })
+      /** `browse.enter`'s work. It can refuse only with a word: the log line below then says which step it was. */
+      const enterPage = async (...[stopped, work, files]: Parameters<BrowserBrowseSurface['enter']>): Promise<true | NotEntered> => {
+        finished = false
+        if (closed()) return 'window-closed'
+        if (pageDebugger.record.active()) return 'recording'
+        if (!(await offSignIn())) return closed() ? 'window-closed' : 'sign-in'
+        confirmed = work?.confirmed ?? null
+        pressMayOk = null
+        okUnsent = null
+        stoppedNow.clear()
+        otherDataTold = false
+        state.onRefused = tellStopped
+        const gate: BrowserAiGate = {
+          decide: () => false, stopped, dismissDialogs: true,
+          onDialog: (kind, message, on) => answerDialog(kind, message, on, stopped),
+          readAfterOk,
+          onPageWrite: file => { pageWrites++; if (file) fileWrites++ },
+          onFileChooser: node => { const take = chooser; chooser = null; take?.(node); return take !== null },
+          // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
+          ...(work ? {
+            // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
+            heldOver: pages.heldOver,
+            hold: { hooks: work, page: pages.heldPage, send: workWindowSend(work, sendHeld) },
+            decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
+          } : {}),
+        }
+        pages.begin(gate, work?.accountMarker ? [browserAccountMarkerScript(work.accountMarker)] : [])
+        await setMode('ai', gate)
+        browsing = !closed() && state.mode === 'ai' && state.aiGateReady
+        if (browsing && signingIn()) { browsing = false; await setMode('human'); return 'sign-in' }
+        if (!browsing || !state.site) return closed() ? 'window-closed' : 'gate-off'
+        // The page is loaded afresh under the gate before the operator sees it (independent review): what the page held
+        // open from the member's time — a WebSocket, a stream, a timer — is gone, so no press of the operator's can write
+        // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
+        // A page another site asked for (other-site.ts) is taken here alone, with the gate on; a run that may write never has it.
+        const asked = work ? null : spec.startAt?.()
+        // The page it was opened for is gone (too old, replaced): no other page is read in its place.
+        if (spec.startAt && !work && !asked) { browsing = false; return 'page-gone' }
+        const url = spec.look ? `https://${state.site.host}${spec.look.path}` : asked ?? shownOrStart(state.site, contents.getURL())
+        const kept = contents.navigationHistory.getActiveIndex()
+        loadSeen = { why: 'load-failed', error: '-', dom: '-' }
+        let workerKept = true
+        const opened = await openForOperator(url, stopped, () => { workerKept = false })
+        // A window of one run is never given to the person with a page another site chose: `leave` closes it.
+        if (opened === 'emptied' && spec.startAt) { browsing = false; return 'not-reopened' }
+        if (opened === 'emptied') {
+          const failed = loadSeen
+          // The AI does not start; the person gets the address back as they would open it (a login can go on there). The
+          // earlier page is gone and nothing was done in this one, so `human` mode comes first: the site may ask them to sign in.
+          // Again from an empty page (the second try may have got halfway).
+          if (!closed() && contents.getURL() !== EMPTY_PAGE) await loadDocument(EMPTY_PAGE, AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs))
+          browsing = false
+          await setMode('human')
+          if (closed() || !(await openForPerson(url, kept))) closeInstead()
+          loadSeen = failed
+          return 'not-reopened'
+        }
+        browsing = opened === 'fresh' && browseReady()
+        if (browsing && confirmed) workBegan = url
+        // A run that may write has another use for the site's answers, and receives none.
+        if (browsing && files && !work) receiveFiles(state, files)
+        if (browsing) return true
+        if (opened === 'fresh') return closed() ? 'window-closed' : 'gate-lost'
+        return workerKept ? loadSeen.why : 'worker-not-removed'
+      }
       const browse: BrowserBrowseSurface = readyFor({
-        async enter(stopped, work, files) {
-          finished = false
-          if (closed() || pageDebugger.record.active()) return false
-          if (!(await offSignIn())) return false
-          confirmed = work?.confirmed ?? null
-          pressMayOk = null
-          okUnsent = null
-          stoppedNow.clear()
-          otherDataTold = false
-          state.onRefused = tellStopped
-          const gate: BrowserAiGate = {
-            decide: () => false, stopped, dismissDialogs: true,
-            onDialog: (kind, message, on) => answerDialog(kind, message, on, stopped),
-            readAfterOk,
-            onPageWrite: file => { pageWrites++; if (file) fileWrites++ },
-            onFileChooser: node => { const take = chooser; chooser = null; take?.(node); return take !== null },
-            // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
-            ...(work ? {
-              // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
-              heldOver: pages.heldOver,
-              hold: { hooks: work, page: pages.heldPage, send: workWindowSend(work, sendHeld) },
-              decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
-            } : {}),
-          }
-          pages.begin(gate, work?.accountMarker ? [browserAccountMarkerScript(work.accountMarker)] : [])
-          await setMode('ai', gate)
-          browsing = !closed() && state.mode === 'ai' && state.aiGateReady
-          if (browsing && signingIn()) { browsing = false; await setMode('human'); return false }
-          if (!browsing || !state.site) return false
-          // The page is loaded afresh under the gate before the operator sees it (independent review): what the page held
-          // open from the member's time — a WebSocket, a stream, a timer — is gone, so no press of the operator's can write
-          // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
-          // A page another site asked for (other-site.ts) is taken here alone, with the gate on; a run that may write never has it.
-          const asked = work ? null : spec.startAt?.()
-          // The page it was opened for is gone (too old, replaced): no other page is read in its place.
-          if (spec.startAt && !work && !asked) return (browsing = false)
-          const url = spec.look ? `https://${state.site.host}${spec.look.path}` : asked ?? shownOrStart(state.site, contents.getURL())
-          const kept = contents.navigationHistory.getActiveIndex()
-          const opened = await openForOperator(url, stopped)
-          // A window of one run is never given to the person with a page another site chose: `leave` closes it.
-          if (opened === 'emptied' && spec.startAt) return (browsing = false)
-          if (opened === 'emptied') {
-            // The AI does not start; the person gets the address back as they would open it (a login can go on there). The
-            // earlier page is gone and nothing was done in this one, so `human` mode comes first: the site may ask them to sign in.
-            // Again from an empty page (the second try may have got halfway).
-            if (!closed() && contents.getURL() !== EMPTY_PAGE) await loadDocument(EMPTY_PAGE, AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs))
-            browsing = false
-            await setMode('human')
-            if (closed() || !(await openForPerson(url, kept))) closeInstead()
-            return false
-          }
-          browsing = opened === 'fresh' && browseReady()
-          if (browsing && confirmed) workBegan = url
-          // A run that may write has another use for the site's answers, and receives none.
-          if (browsing && files && !work) receiveFiles(state, files)
-          return browsing
+        async enter(...asked) {
+          const from = performance.now()
+          loadSeen = { why: 'load-failed', error: '-', dom: '-' }
+          const entered = await enterPage(...asked)
+          if (entered === true) return true
+          log.warn(`[browser] the operator did not get the page step=${entered} error=${loadSeen.error} dom=${loadSeen.dom} ms=${Math.round(performance.now() - from)}`)
+          return false
         },
         async leave() {
           endFrames()
