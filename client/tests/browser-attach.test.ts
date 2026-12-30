@@ -17,9 +17,10 @@ import { keptView, pressShots } from '../electron/features/browser/kept-view'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
+import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, putHeld, unnamedPlaceKey, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 import { createRunAttachments, isStandIn, type PickedCopy } from '../electron/features/browser/attach-files'
 import { keptWarnings, type KeptOrigin, type KeptView } from '../shared/browser-kept'
@@ -647,9 +648,45 @@ test('the card of such a send says the site may take the file at once', () => {
   assert.doesNotMatch(attachCardItem('契約書', approvedFile).value, /すぐ取り込む/)
 })
 
+test('a file put where there is no field name, though put twice, fills the one empty part', () => {
+  const put = new Map([['\u00001', approvedFile], ['\u00002', approvedFile]])
+  assert.ok(any(formParts('upload'), put).ok)
+  // A company Skill's declared field stays the only one filled.
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts('upload'), declared, approved: put }), { ok: false, problem: 'file' })
+})
+
 test('the app tells each run\'s files whether a company Skill stands behind it: the value is the run\'s, never a fixed one', () => {
   const main = fs.readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8')
   assert.match(main, /const browserAttachments = \(companyId: string, companyRoot: string \| null, run: \{ unreviewed: boolean \}\) =>/)
   assert.match(main, /unreviewed: run\.unreviewed,/)
   assert.match(main, /attachments: browserAttachments,/)
+})
+
+test('a company Skill\'s run takes no file into a place with no field name; a run with no Skill does', async () => {
+  for (const unreviewed of [false, true]) {
+    const files = createRunAttachments({ companyRoot: null, tempRoot: os.tmpdir(), readers: async () => [], unreviewed })
+    const prepared = { file: approvedFile, standIn: 'x' }
+    assert.equal(files.keep(prepared, unnamedPlaceKey({ x: 1, y: 2 })) === null, !unreviewed)
+    assert.notEqual(files.keep(prepared, 'doc'), null)
+    assert.equal(files.approved().size, unreviewed ? 2 : 1)
+    await files.dispose()
+  }
+})
+
+test('a file put by a chooser or a drop is taken back from the page and the run whenever it is not said to be attached', async () => {
+  for (const [held, put, stands, expected, log] of [
+    [false, true, true, 'no-field', []],
+    [true, false, true, 'failed', ['put', 'clear', 'undo']],
+    [true, true, false, 'failed', ['put', 'stands', 'clear', 'undo']],
+    [true, true, true, 'ok', ['put', 'stands']],
+  ] as const) {
+    const did: string[] = []
+    const done = await putHeld({
+      hold: () => (held ? () => did.push('undo') : null),
+      put: async () => { did.push('put'); return put },
+      stands: async () => { did.push('stands'); return stands },
+      clear: async () => { did.push('clear') },
+    })
+    assert.deepEqual([done, did], [expected, log])
+  }
 })

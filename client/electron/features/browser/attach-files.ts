@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
-import { attachContentType, BROWSER_ATTACH_LIMITS, unreviewedRunRefusal, type AttachedFile } from '../../../shared/browser-attach'
+import { attachContentType, BROWSER_ATTACH_LIMITS, isUnnamedPlace, unreviewedRunRefusal, type AttachedFile } from '../../../shared/browser-attach'
 import { readCompanyFile } from '../../company-file'
 import { isKeptRef, keptSendName, keptViewSize, KEPT_VIEW_LIMITS, type KeptReader } from '../../../shared/browser-kept'
 import { keptView, type KeptViewers } from './kept-view'
@@ -114,7 +114,7 @@ export interface RunAttachments {
    * The window puts `prepared`'s stand-in into the field `field`: that field now carries this file (an earlier one is let
    * go). Answers how to undo it (the field carries what it did before) when the file did not stay in.
    */
-  keep(prepared: PreparedAttach, field: string): () => void
+  keep(prepared: PreparedAttach, field: string): (() => void) | null
   /** The file each field carries now. */
   approved(): ReadonlyMap<string, AttachedFile>
   /** Removes every stand-in (the run ended). The copies go with this object. */
@@ -263,6 +263,8 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
       return turn
     },
     keep(p, field) {
+      // A company Skill's run sends a file only from a field its declaration names: a place with no name could never send.
+      if (!deps.unreviewed && isUnnamedPlace(field)) return null
       const before = fields.get(field)
       fields.set(field, p.file)
       return () => {

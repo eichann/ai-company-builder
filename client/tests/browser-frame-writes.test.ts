@@ -4527,13 +4527,20 @@ test('a file the window did not keep in its field is let go again, so no write i
   assert.deepEqual(files.kept, ['contract=契約書.pdf', 'undo contract'])
 })
 
-test('an attach is read only in the work, only with files, only into a file field, only a file the run has', () => {
+test('an attach is read only in the work, only with files, to an element or a point of the page, only a file the run has', () => {
   const page = snapshot('', false, true)
   const ctx = { snapshot: page, items: 0, phase: 'work' as const, adhoc: false, domain: HOST, files: 2 }
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":2}', ctx).answer, { do: 'attach', ref: 5, file: 2 })
   assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, phase: 'preview' }))
   assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, files: 0 }))
-  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx), { problem: 'ref' }, 'a text field is not a file field')
+  // Where the page takes a file is the operator's to judge: a button that opens a chooser, or a place to drop it on.
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx).answer, { do: 'attach', ref: 3, file: 1 })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":99,"file":1}', ctx), { problem: 'ref' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","file":1}', ctx), { problem: 'ref' })
+  const seen = { ...ctx, snapshot: { ...page, screen: [100, 100] as [number, number], viewport: [200, 200] as [number, number] } }
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","x":10,"y":20,"file":1}', seen).answer, { do: 'attach', x: 21, y: 41, file: 1 })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","x":100,"y":20,"file":1}', seen), { problem: 'point' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"x":1,"y":1,"file":1}', seen), { problem: 'point' })
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":3}', ctx), { problem: 'keys' })
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":1,"path":"/etc/passwd"}', ctx), { problem: 'keys' })
   // A file field is never pressed (no file chooser of this computer opens).

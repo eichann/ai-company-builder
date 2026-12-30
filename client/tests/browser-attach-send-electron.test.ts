@@ -20,6 +20,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 interface Row {
   error?: string
   attach?: { ok: boolean; why?: string }
+  approved?: string[]
   records?: Array<[string, string | null]>
   cards: Array<Array<{ label: string; value: string }>>
   permits: unknown[]
@@ -69,7 +70,7 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
-for (const name of ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field']) {
+for (const name of ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'chooser', 'chooser-made', 'drop', 'drop-again']) {
   test(`${name}: the site gets the real file once, after a press of a card that names it`, { skip }, () => {
     const row = rows[name]!
     assert.equal(row.error, undefined, row.error)
@@ -85,6 +86,26 @@ test('two empty parts: which one is meant is not known, so nothing is asked and 
   const row = rows['two-empty']!
   assert.deepEqual([row.server, row.cards, row.permits], [[], [], []])
   assert.equal(row.records?.[0]?.[0], 'refused')
+})
+
+test('a button that opens no chooser: nothing is attached, held or sent', { skip }, () => {
+  const row = rows['button-without-chooser']!
+  assert.deepEqual(row.attach, { ok: false, why: 'not-file' })
+  assert.deepEqual([row.approved, row.server, row.cards], [[], [], []])
+})
+
+test('stopped before the chooser came: nothing is put into the page, held or sent', { skip }, () => {
+  const row = rows['chooser-stopped']!
+  assert.equal(row.attach?.ok, false, JSON.stringify(row.attach))
+  assert.deepEqual([row.approved, row.server, row.cards], [[], [], []])
+})
+
+test('in a company Skill\'s run, a place with no field name takes no file and says so', { skip }, () => {
+  for (const name of ['drop-skill', 'chooser-made-skill']) {
+    const row = rows[name]!
+    assert.deepEqual(row.attach, { ok: false, why: 'no-field' }, name)
+    assert.deepEqual([row.approved, row.server, row.cards], [[], [], []], name)
+  }
 })
 
 test('without the press the site gets nothing', { skip }, () => {

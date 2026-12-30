@@ -39,6 +39,7 @@ setTimeout(() => { writeResult({ ...result, error: `the harness timed out at ${s
 // The person's file: fictional, and every byte of it recognisable.
 const MARK = 'REAL-CONTENT-OF-THE-FILE\n'
 const COMPANY_FILE = 'docs/見本.txt'
+const EARLIER_FILE = 'docs/前の案.txt'
 
 /** What reached the server: how often the file's real bytes are in it, never the bytes themselves. */
 const hits: Array<{ path: string; real: boolean }> = []
@@ -65,9 +66,9 @@ function startServer() {
 const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} }, standInRoot: () => path.join(dir, 'stand-ins') })
 
 /** One page, one file, one press (or `deny`). */
-async function run(name: string, deny: boolean, i: number) {
+async function run(name: string, deny: boolean, i: number, skill = false) {
   const shape = shapes(name)
-  const files = createRunAttachments({ companyRoot: path.join(dir, 'company'), tempRoot: path.join(dir, 'stand-ins'), readers: async () => [], unreviewed: true })
+  const files = createRunAttachments({ companyRoot: path.join(dir, 'company'), tempRoot: path.join(dir, 'stand-ins'), readers: async () => [], unreviewed: !skill })
   const made = await files.prepareSend(COMPANY_FILE)
   if (!made.ok) throw new Error(`the file was not prepared: ${made.why}`)
   const from = hits.length
@@ -99,10 +100,25 @@ async function run(name: string, deny: boolean, i: number) {
     await win.whenLoaded?.(new AbortController().signal)
     await win.webContents.loadURL(`https://${PAGE_HOST}/s/${name}`)
     await browse.enter(() => false, { holdWrite: held => writer.hold(held), neverRead: () => false, detached: () => {} })
-    const signal = new AbortController().signal
-    const field = (await browse.snapshot())?.elements.find(e => e.role === 'file')
-    if (!field) throw new Error('no file field listed')
-    out.attach = await browse.attach!(field.ref, made.prepared.standIn, signal, f => files.keep(made.prepared, f))
+    const stop = new AbortController()
+    const signal = stop.signal
+    const seen = await browse.snapshot()
+    let target: number | { x: number; y: number }
+    if (shape.to === 'drop') {
+      target = await win.webContents.executeJavaScript(`(() => { const r = document.getElementById('drop').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`) as { x: number; y: number }
+    } else {
+      const element = seen?.elements.find(e => e.role === (shape.to === 'button' ? 'button' : 'file'))
+      if (!element) throw new Error('nothing listed to put the file to')
+      target = element.ref
+    }
+    if (name === 'drop-again') {
+      const earlier = await files.prepareSend(EARLIER_FILE)
+      if (!earlier.ok) throw new Error(`the file was not prepared: ${earlier.why}`)
+      await browse.attach!(target, earlier.prepared.standIn, signal, f => files.keep(earlier.prepared, f))
+    }
+    // The run is stopped while the chooser is still to come.
+    if (name === 'chooser-stopped') setTimeout(() => stop.abort(), 300)
+    out.attach = await browse.attach!(target, made.prepared.standIn, signal, f => files.keep(made.prepared, f))
     if (shape.send === 'go') void win.webContents.executeJavaScript('go()', true).catch(() => {})
     for (const until = Date.now() + 15_000; Date.now() < until && writer.records().length === 0;) await wait(200)
     await wait(1500)
@@ -123,6 +139,7 @@ app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   fs.mkdirSync(path.join(dir, 'company', 'docs'), { recursive: true })
   fs.writeFileSync(path.join(dir, 'company', COMPANY_FILE), MARK.repeat(2800))
+  fs.writeFileSync(path.join(dir, 'company', EARLIER_FILE), 'an earlier draft\n')
   fs.mkdirSync(path.join(dir, 'stand-ins'), { recursive: true })
   startServer()
   const rows: Record<string, unknown> = {}
@@ -131,6 +148,11 @@ app.whenReady().then(async () => {
     scene = name
     rows[name] = await run(name, false, i++)
     result.rows = rows
+  }
+  // A company Skill's run: a place with no field name could never send, so nothing goes in.
+  for (const name of ['drop', 'chooser-made']) {
+    scene = `${name} in a Skill's run`
+    rows[`${name}-skill`] = await run(name, false, i++, true)
   }
   scene = 'not pressed'
   rows['not-pressed'] = await run('on-select', true, i++)

@@ -196,8 +196,9 @@ function withoutEmptyFileFields(text: string, boundary: string): string {
  * field (the field the window put it into). Every file element must come right after the head of a declared field that
  * has an approved file, each field at most once, and nothing but text may sit between them; otherwise the write is refused.
  * `anyField` (a run started for files, no company Skill: nobody declared a field): every field takes one. The page may
- * send it under another name than the field it went into; it is then filled only when the body has one file element and the
- * run put one file into the page, so there is nothing to choose between.
+ * send it under another name than the field it went into, and a file put through a chooser or dropped may have no field name
+ * at all; it is then filled only when the body has one file element and the run put one file into the page, so there is
+ * nothing to choose between.
  * A file the page read into memory and sent as bytes is not filled here: its part stays in `fieldsText` and the core
  * refuses it as before (`file`).
  */
@@ -213,7 +214,9 @@ export function assembleHeldParts(input: {
   if (!boundary) return { ok: false, problem: 'unreadable' }
   const declared = input.declared ?? {}
   const own = (k: string) => Object.prototype.hasOwnProperty.call(declared, k)
-  const only = input.anyField && input.approved.size === 1 && input.parts.filter(p => p.kind === 'file').length === 1 ? [...input.approved.values()][0] : undefined
+  // One file, though it may have gone in more than once (tried again, or into two places).
+  const put = new Set(input.approved.values())
+  const only = input.anyField && put.size === 1 && input.parts.filter(p => p.kind === 'file').length === 1 ? [...put][0] : undefined
   const texts = input.parts.map(p => (p.kind === 'bytes' ? latin1(p.bytes) : null))
   const send: Uint8Array[] = []
   const fields: string[] = []
@@ -258,6 +261,25 @@ export function assembleHeldParts(input: {
   const fieldsText = fromUtf8(withoutEmptyFileFields(fields.join(''), boundary))
   if (fieldsText === null) return { ok: false, problem: 'unreadable' }
   return { ok: true, body, fieldsText, files }
+}
+
+/** The key a run keeps a file under when the place it went has no field name: what no field is named, one per place. */
+export const unnamedPlaceKey = (target: unknown): string => `\u0000${JSON.stringify(target)}`
+export const isUnnamedPlace = (key: string): boolean => key.startsWith('\u0000')
+
+/**
+ * A file put where a chooser or a drop takes it: held for the run first (`hold`; null: this run may not send from such a
+ * place, so nothing goes in), then `put`, then `stands` (the page is still there). Whatever fails after that is undone —
+ * out of the page where it can be (`clear`) and out of what the run holds — so a file said not to be attached never
+ * goes with a later send.
+ */
+export async function putHeld(o: { hold(): (() => void) | null; put(): Promise<boolean>; stands(): Promise<boolean>; clear?(): Promise<unknown> }): Promise<'ok' | 'no-field' | 'failed'> {
+  const undo = o.hold()
+  if (!undo) return 'no-field'
+  if (await o.put() && await o.stands()) return 'ok'
+  await o.clear?.()
+  undo()
+  return 'failed'
 }
 
 /** A size as the card says it (「820 KB」「1.2 MB」; under 1 KB in bytes). */

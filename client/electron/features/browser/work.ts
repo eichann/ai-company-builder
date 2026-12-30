@@ -1004,10 +1004,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): WorkAttach {
     return {
       labels: list.map((p, i) => attachOperatorLabel(i + 1, p.file)),
-      async put(ref, n, signal) {
+      async put(target, n, signal) {
         const p = list[n - 1]
         if (!p || !win.attach) return { ok: false, why: 'failed' }
-        const r = await win.attach(ref, p.standIn, signal, field => files.keep(p, field))
+        const r = await win.attach(target, p.standIn, signal, field => files.keep(p, field))
         return r.ok ? { ok: true } : r
       },
     }

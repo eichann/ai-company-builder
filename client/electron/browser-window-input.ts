@@ -166,3 +166,13 @@ export async function pressEditKey(page: InputPage, name: BrowserEditKey, mac: b
 
 /** Words into what has the focus, over the gate's connection (`not-put`: not the page aimed at any more, nothing was sent; false: sent, and not known to be in). */
 export const insertText = async (page: InputPage, text: string): Promise<boolean | typeof NOT_PUT> => (!page.still() ? NOT_PUT : page.debugger.command('Input.insertText', { text }))
+
+/**
+ * A file dropped at a point, as one dragged in from the computer is. `standIn` is the one path ever carried into a page from
+ * here: a stand-in of the app's (zeros, `attach` checks it is one), never a file of the person's.
+ */
+export async function dropAt(page: InputPage, at: Point, standIn: string): Promise<boolean> {
+  const data = { items: [], files: [standIn], dragOperationsMask: 1 }
+  for (const type of ['dragEnter', 'dragOver', 'drop']) if (!page.still() || !(await page.debugger.command('Input.dispatchDragEvent', { type, ...at, data }))) return false
+  return true
+}

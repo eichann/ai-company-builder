@@ -79,6 +79,8 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
   waitTextSeconds: 30,
   waitTextEveryMs: 500,
   settleMs: 10_000,
+  /** After the app's press for a file, how long the page's chooser is waited for. */
+  chooserMs: 3_000,
   /** An address the operator may name. */
   path: 500,
   /** Read tasks per consultation turn (each answer carries a few bits the chat AI chose the questions for: bounded). */
@@ -241,10 +243,16 @@ export type BrowserBrowseAction =
 
 /**
  * A write run only (design 「ブラウザの添付」 12-23): the run's file number `file` (1-based, the files the person sends that
- * the run read at its start) into the file field `ref`. The window gets only the stand-in (`BrowserBrowseSurface.attach`);
+ * the run read at its start) into the page where `ref` or the point says (`BrowserAttachTarget`). The window gets only the
+ * stand-in (`BrowserBrowseSurface.attach`);
  * a read run never parses it.
  */
-export type BrowserAttachAction = { do: 'attach'; ref: number; file: number }
+export type BrowserAttachAction = { do: 'attach'; file: number } & ({ ref: number } | { x: number; y: number })
+/**
+ * Where a file goes: an element (a file field takes it as it is; anything else is pressed, and the file goes to the chooser
+ * the page then opens), or a point of the page it is dropped on. Which of them a page needs is the operator's to judge.
+ */
+export type BrowserAttachTarget = number | { x: number; y: number }
 
 /**
  * Why a press by position or a typing without a ref is refused: a point off the viewport (`outside`); a frame there
@@ -640,7 +648,7 @@ export interface BrowserBrowseSurface {
    * field then carries what it carried before, so no write asks for a file the operator was told is not attached). `moved`: not the field the snapshot showed; `not-file`: no file field
    * with a name; `failed`: not done. Optional: a surface without it attaches nothing.
    */
-  attach?(ref: number, standIn: string, signal: AbortSignal, hold: (field: string) => () => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  attach?(target: BrowserAttachTarget, standIn: string, signal: AbortSignal, hold: (field: string) => (() => void) | null): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'no-field' | 'failed' }>
   /**
    * The address the window shows now, in any mode (the person's own sign-in too), or null when it has none: only where it
    * is (a login card waits until the window has left the sign-in page it stopped on; D-2). Never the page's content.
@@ -950,7 +958,7 @@ const searchText = (v: unknown): v is string => typeof v === 'string' && v.trim(
  * viewport (CSS pixels: the image's width maps onto the viewport's, which takes in its downscale and the screen's pixel
  * ratio); null when the page carries no image size (none was sent) or the point is not inside it.
  */
-function screenPoint(x: unknown, y: unknown, page: BrowserPageSnapshot | null): [number, number] | null {
+export function screenPoint(x: unknown, y: unknown, page: BrowserPageSnapshot | null): [number, number] | null {
   if (!page?.screen || !page.viewport || !Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return null
   const [w, h] = page.screen
   const [vw, vh] = page.viewport
@@ -1057,7 +1065,7 @@ export interface BrowserBrowseHistoryEntry {
   /** `one-by-one`: a `fill` after one with a write not known to be with the site: nothing entered. */
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
-  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
+  why?: BrowserAimRefusal | 'sending' | 'no-field' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with

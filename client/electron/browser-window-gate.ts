@@ -59,6 +59,11 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
    */
   dismissDialogs?: boolean
   /**
+   * A file chooser the page opened (never a dialog of this computer): true when the app takes it to put a stand-in there
+   * (`BrowserBrowseSurface.attach`, right after its own press). Anything else is refused.
+   */
+  onFileChooser?: (backendNodeId: number) => boolean
+  /**
    * Told of each dialog before it is answered (its kind and text as the page wrote them), so the operator hears of it ("What
    * a press did"), and the page (`on`) whose dialog it is. True: OK — taken for a `confirm` only; anything else dismisses it.
    * An OK permits no write: the page's writes are held as ever.
@@ -239,7 +244,8 @@ export function createPageDebugger<Page extends GatedPage>(
     }
     // The operator's window tools: a file chooser never opens a dialog of this computer (intercepted, refused).
     if (method === 'Page.fileChooserOpened') {
-      if (owner.holder() === 'ai' && gate?.dismissDialogs) refuse(state, hostForLog(contents.getURL()), 'file-chooser')
+      const taken = owner.holder() === 'ai' && typeof params.backendNodeId === 'number' && gate?.onFileChooser?.(params.backendNodeId) === true
+      if (!taken && owner.holder() === 'ai' && gate?.dismissDialogs) refuse(state, hostForLog(contents.getURL()), 'file-chooser')
       return
     }
     if (method !== 'Fetch.requestPaused') { onRecording(method, params); return }

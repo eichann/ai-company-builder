@@ -36,7 +36,7 @@ import { workTriedWords, type WorkTried } from './browser-work-tried'
 import { BROWSER_STOP_ANSWER_WORDS, stopOptions } from './browser-stop-answer'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer, screenPoint,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseAnswer, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
@@ -980,14 +980,19 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
     return withNotes({ do: 'stop', why: v.why as BrowserBrowseStop, unread, question: stopQuestion(v.question), ...(options.length > 0 ? { options } : {}) })
   }
   // A file the person sends (design 「ブラウザの添付」 12-23): only in the work, only one of the run's files (its number),
-  // only into a file field of this page. The window gets the stand-in, never the file (attach-files.ts).
+  // to an element or a point of this page. The window gets the stand-in, never the file (attach-files.ts).
   if (v.do === 'attach') {
     if (ctx.phase !== 'work' || !ctx.files) return { problem: 'shape' }
-    if (!answerHasOnly(v, ['do', 'ref', 'file'])) return { problem: 'keys' }
-    const e = Number.isSafeInteger(v.ref) ? ctx.snapshot?.elements.find(x => x.ref === v.ref) : undefined
-    if (!e || e.role !== 'file') return { problem: 'ref' }
+    if (!answerHasOnly(v, ['do', 'ref', 'x', 'y', 'file'])) return { problem: 'keys' }
     if (!Number.isSafeInteger(v.file) || (v.file as number) < 1 || (v.file as number) > ctx.files) return { problem: 'keys' }
-    return withNotes({ do: 'attach', ref: e.ref, file: v.file as number })
+    const byPoint = v.x !== undefined || v.y !== undefined
+    if (byPoint === (v.ref !== undefined)) return { problem: byPoint ? 'point' : 'ref' }
+    if (byPoint) {
+      const at = screenPoint(v.x, v.y, ctx.snapshot)
+      return at ? withNotes({ do: 'attach', x: at[0], y: at[1], file: v.file as number }) : { problem: 'point' }
+    }
+    const e = Number.isSafeInteger(v.ref) ? ctx.snapshot?.elements.find(x => x.ref === v.ref) : undefined
+    return e ? withNotes({ do: 'attach', ref: e.ref, file: v.file as number }) : { problem: 'ref' }
   }
   // An action: exactly the window tools' rules (the same element refs, roles, paths).
   const parsed = parseBrowseAnswer(text, { snapshot: ctx.snapshot, items: ctx.items, hands: ctx.hands })
@@ -1291,8 +1296,8 @@ export function workMaterial(input: {
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,
     page: pageMaterial(input.page),
-    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
-      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
+    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'no-field' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
+      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'no-field' ? WORK_ATTACH_NO_FIELD : h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
       : { number: i + 1, ...h, ...(h.saved ? { saved: WORK_SAVE_UNKNOWN[h.saved] } : {}) })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
@@ -1329,7 +1334,9 @@ export const WORK_SENDS = 'この答えにだけ、今回送る物と回数を "
  * How the operator puts one of the work's files into the page (fixed words): the person sees each file on the card and
  * presses once before anything is sent.
  */
-export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。'
+export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。ファイル欄がなく「ファイルを選ぶ」などのボタンしかないときは、そのボタンの ref を入れる。ファイルを置く枠しかないときは、ref の代わりに画面の画像の中の位置を "x","y" で入れる。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。会社の手順で動いている仕事では、置く枠や名前のない選ぶ窓には添付できない（そのときは結果にそう書かれる）。'
+/** What the operator is told when the run could never send a file from where it was to go. */
+export const WORK_ATTACH_NO_FIELD = 'ここには添付していない。会社の手順で動いている仕事は、名前のあるファイル欄からしかファイルを送れない。名前のあるファイル欄があればそこへ入れる。なければ、ユーザーにサイトを開いてご自分でファイルを選んでもらうように伝える。'
 
 /**
  * What the preview is told beside the same list (fixed words): the files are at hand, so its plan never says one is missing
