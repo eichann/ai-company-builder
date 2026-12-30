@@ -79,6 +79,11 @@ export interface BrowserFrameView {
    */
   files?: Record<string, string>
   /**
+   * A `confirm: person` frame of a run started for files (`attach: 1`, no company Skill): a file may go in any field of its
+   * writes, with the press. Absent: only the fields of `files` (an older server too).
+   */
+  anyFile?: true
+  /**
    * The number the site answers for what this write made, as the approved declaration shapes it (`receipt`): the app hands
    * only a value of that shape, under the label, to the consultation AI and the card. Absent: none (an older server too).
    */
