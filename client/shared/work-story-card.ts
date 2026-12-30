@@ -129,11 +129,11 @@ export const STORY_WORDS = {
   handOver: (who: string) => `${who}に渡す`,
   propose: (who: string) => `${who}に提案する`,
   agree: 'これでお願いする',
-  keepOwn: '自分（手元に残す）',
+  keepOwn: '渡さない（今の仕事にする）',
   self: '自分',
   keep: '今の仕事として残す',
-  /** True whoever is on the list already (a group on it grows): the press adds nobody. */
-  keeping: '見る人は足しません。残した版は消せません。ほかの人には、後から渡せます。',
+  /** Said every time: the card does not know who is on the list, and whoever is reads the version at once, untold. */
+  keeping: 'この説明をいま見られる人には、この版も見えます。見る人は足しません。取り消せません。ほかの人には、後から渡せます。',
   kept: '今の仕事の説明として残しました。',
   handedOwn: (who: string) => `${who}に渡しました。見る担当はあなたで、やることに入っています。`,
   goes: '渡るのは、この図と説明の文です。書いてあることは、そのまま相手に見えます。',

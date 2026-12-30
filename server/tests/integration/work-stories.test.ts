@@ -374,6 +374,18 @@ describe('［今の仕事として残す］ and oneself as the one who looks', (
     expect(conn.prepare('SELECT action FROM record_ledger WHERE record_id = ? ORDER BY version DESC').get(id)).toEqual({ action: 'keep' })
   })
 
+  it('with someone on the list already: they read the new version at once, and nothing tells them', () => {
+    const id = begin()
+    ok(keep(id))
+    ok(invite(id, 'tanaka', [user('sato')]))
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 2, base: 1 }))
+    expect(code(stories().version(m('sato'), id, 2))).toBe('STORY_VERSION_NOT_FOUND')
+    const before = who()
+    expect(ok(keep(id))).toEqual({ version: 2, task: null })
+    expect(ok(stories().version(m('sato'), id, 2)).story).toEqual(ORDER_NEXT)
+    expect(who()).toEqual(before)
+  })
+
   it('pressed again is the same press; anything else from that screen is refused', () => {
     const id = begin()
     const press = keepPress(id)
