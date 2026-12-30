@@ -14,11 +14,10 @@ import { RECEIVE_LIMITS as L, type ArrivingFile, type ElsewhereAnswer } from '..
 
 const SITE = 'https://op.test'
 const CSV = 'item,left\r\n0012,48\r\n'
-const NONE = 'moved-to-another-site-and-no-file-came-from-it'
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 const answer = (body: string | Uint8Array = CSV, total = 0): ElsewhereAnswer => ({
-  name: 'r.csv', total, pipe(piece, end) { setImmediate(() => { piece(Buffer.from(body)); end(true) }) },
+  host: 'files.example.com', name: 'r.csv', total, pipe(piece, end) { setImmediate(() => { piece(Buffer.from(body)); end(true) }) },
 })
 
 /** The shell's request, answered by the test's hand; aborted, it gives nothing, as the real one does. */
@@ -48,7 +47,7 @@ class Item extends EventEmitter implements ArrivingFile {
 const running: Array<{ door: { end(): void } }> = []
 test.afterEach(() => { for (const run of running.splice(0)) run.door.end() })
 
-function world(more: { free?: number; enclosed?: boolean } = {}) {
+function world(more: { free?: number; enclosed?: boolean; use?: () => Promise<void> } = {}) {
   const root = path.join(makeTempDir('acb-detour-'), 'received')
   const store = createReceiveStore({ enclosed: { mayHold: () => more.enclosed !== false, beforeUnenclosed: () => {} }, root, mine: true, free: () => more.free ?? 10 ** 12 })
   const cut = new AbortController()
@@ -56,7 +55,7 @@ function world(more: { free?: number; enclosed?: boolean } = {}) {
   const state = { at: 100_000, current: true }
   const receiver = createFileReceiver({
     companyId: 'c1', store, accepts: ['text'], signal: cut.signal, now: () => state.at, current: () => state.current, timeLeft: () => 300_000, log: { info: () => {} },
-    async use(file) { let all = ''; for await (const piece of file.read()) all += piece.toString('utf8'); got.push(all); return true },
+    async use(file) { await more.use?.(); let all = ''; for await (const piece of file.read()) all += piece.toString('utf8'); got.push(all); return true },
   })
   const w = Object.assign(state, receiver, {
     got, cut,
@@ -132,7 +131,7 @@ void test('given up after the time a press has, and when the run may not go on',
     await wait(250)
     assert.equal(a.asked[0].aborted, true)
     w.current = true
-    assert.equal(await w.outcome(), NONE)
+    assert.equal(await w.outcome(), null)
   }
 })
 
@@ -159,6 +158,58 @@ void test('the site\'s own download for the same press comes first: what was ask
   item.whole()
   assert.equal(await w.outcome(), 'file-received')
   assert.deepEqual(w.got, [CSV])
+})
+
+void test('the site\'s own download also wins when the other one answered first, until that is read', async () => {
+  for (const whole of [false, true]) {
+    const a = asking()
+    const w = world()
+    w.press()
+    w.door.elsewhere(1, a.fetch)
+    a.give(answer('other,file\r\n'))
+    await wait(whole ? 20 : 0)
+    const item = new Item()
+    assert.equal(w.take(item), true)
+    item.whole()
+    assert.equal(await w.outcome(), 'file-received')
+    assert.deepEqual([w.got, w.left()], [[CSV], []])
+  }
+  // Already waited for by the run: the same.
+  const a = asking()
+  const w = world()
+  w.press()
+  w.door.elsewhere(1, a.fetch)
+  a.give({ host: 'files.example.com', name: 'slow.csv', total: 0, pipe() {} })
+  await wait(20)
+  const said = w.outcome()
+  const item = new Item()
+  assert.equal(w.take(item), true)
+  item.whole()
+  assert.deepEqual([await said, w.got], ['file-received', [CSV]])
+})
+
+void test('a download of the site\'s that is refused leaves the one asked elsewhere to go on', async () => {
+  for (const answeredFirst of [false, true]) {
+    const a = asking()
+    const w = world()
+    w.press()
+    w.door.elsewhere(1, a.fetch)
+    if (answeredFirst) { a.give(answer()); await wait(20) }
+    const item = new Item()
+    assert.equal(w.door.take(item, { window: 1, origin: SITE, onSite: () => false }), false)
+    if (!answeredFirst) a.give(answer())
+    await wait(20)
+    assert.equal(await w.outcome(), 'file-received', String(answeredFirst))
+    assert.deepEqual(w.got, [CSV])
+  }
+  const a = asking()
+  const w = world()
+  w.press()
+  w.door.elsewhere(1, a.fetch)
+  w.door.take(new Item(), { window: 1, origin: SITE, onSite: () => false })
+  a.give(null)
+  await wait(20)
+  assert.equal(await w.outcome(), 'from-another-place', 'with nothing elsewhere, the refusal is what is said')
 })
 
 void test('held to what every file is held to: size, three in a run, room on the disk, an enclosed computer', async () => {
@@ -198,4 +249,32 @@ void test('which answer is a file', () => {
   for (const [status, headers] of [[200, {}], [200, { 'content-type': 'text/csv' }], [200, { 'content-type': 'text/html' }], [200, { 'content-disposition': 'inline; filename="attachment.csv"' }], [206, { 'content-disposition': 'attachment' }], [404, { 'content-type': 'application/pdf' }]] as const) {
     assert.equal(is(status, headers), null, JSON.stringify([status, headers]))
   }
+})
+
+void test('an answer that comes although the site\'s own download took its place is nobody\'s, also once that one is done', async () => {
+  let give: (a: ElsewhereAnswer) => void = () => {}
+  const w = world()
+  w.press()
+  w.door.elsewhere(1, () => new Promise(resolve => { give = resolve }))
+  const item = new Item()
+  assert.equal(w.take(item), true)
+  item.whole()
+  assert.equal(await w.outcome(), 'file-received')
+  give(answer('other,file\r\n'))
+  await wait(30)
+  assert.deepEqual([await w.outcome(), w.got, w.left()], [null, [CSV], []])
+})
+
+void test('once the other one\'s file is being read, it stays: the site\'s later download is refused and spoils nothing', async () => {
+  let reading = false
+  let finish: () => void = () => {}
+  const w = world({ use: async () => { reading = true; await new Promise<void>(resolve => { finish = resolve }) } })
+  w.press()
+  w.door.elsewhere(1, async () => answer())
+  await wait(20)
+  const said = w.outcome()
+  for (let i = 0; i < 100 && !reading; i++) await wait(5)
+  assert.equal(w.take(new Item()), false)
+  finish()
+  assert.equal(await said, 'file-received')
 })

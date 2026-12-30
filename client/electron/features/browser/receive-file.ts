@@ -148,6 +148,8 @@ export interface ReceivedFile {
   kind: ReadableFileKind
   /** As the site calls it: outside text, for the person's card only. */
   name: string
+  /** The other host that handed it out (`elsewhere`); absent: the operated site did. */
+  from?: string
   bytes: number
   /** Its content, piece by piece (never as a whole in memory); ends with an error when the run ends. */
   read(): AsyncIterable<Buffer>
@@ -172,6 +174,8 @@ interface Press {
   spent: boolean
   /** The one time another host was asked for its file (`elsewhere`); `waiting`: it has not answered. */
   away: { stop: AbortController; waiting: boolean } | null
+  /** The site's own download for it is being received: nothing asked elsewhere is wanted. */
+  taken: boolean
 }
 interface Arrival {
   name: string
@@ -185,6 +189,13 @@ interface Arrival {
   /** Ends the reading of it. */
   cut: AbortController
   why: BrowserDownloadWord | null
+  /** The other host it was asked from; null: the site's own download. */
+  from: string | null
+  /** Handed to the reader. */
+  read: boolean
+  /** Goes at once, its place free again, and nothing is said of it: another takes its place. */
+  drop(): void
+  dropped: boolean
 }
 
 const inputBy = (type: string): 'mouse' | 'key' | 'touch' | null =>
@@ -274,7 +285,17 @@ export function createFileReceiver(deps: {
     }
     let timer: ReturnType<typeof setInterval> | undefined
     const one: Arrival = {
-      name: shownName(item.getFilename()), file, lookSafe, remove, cut, ended: endedAs, why: null,
+      name: shownName(item.getFilename()), file, lookSafe, remove, cut, ended: endedAs, why: null, from: null, read: false, dropped: false,
+      drop() {
+        one.dropped = true
+        one.why ??= 'stopped'
+        clearInterval(timer)
+        cut.abort()
+        // Both at once (only one asked elsewhere is dropped, and it closes its file as it is cancelled).
+        item.cancel()
+        void remove()
+        told(one.why)
+      },
       end(why) {
         if (one.why) return
         one.why = why
@@ -316,7 +337,7 @@ export function createFileReceiver(deps: {
     press(window, by) {
       if (ended) return
       door.over()
-      press = { at: now(), windows: new Set([window]), reads: new Set(), asked: false, open: new Set(), answeredAt: -Infinity, own: by, person: now() - personAt < L.personMs, spent: false, away: null }
+      press = { at: now(), windows: new Set([window]), reads: new Set(), asked: false, open: new Set(), answeredAt: -Infinity, own: by, person: now() - personAt < L.personMs, spent: false, away: null, taken: false }
     },
     opened(window) {
       if (press && now() - press.at <= L.answerMs) press.windows.add(window)
@@ -352,35 +373,41 @@ export function createFileReceiver(deps: {
       // Reserved before anything is waited for: one per press, and nobody's once that press is.
       const away: NonNullable<Press['away']> = { stop, waiting: true }
       p.away = away
-      word = null
       const watch = setInterval(() => { if (now() - p.at > L.startMs || !deps.current()) stop.abort() }, WATCH_MS)
       watch.unref()
       void fetch(stop.signal).catch(() => null).then(answer => {
         clearInterval(watch)
         away.waiting = false
         // The run or that press is over, or the site's own download came for it.
-        if (ended || press !== p || p.spent) { stop.abort(); return }
+        if (ended || press !== p || p.taken) { stop.abort(); return }
+        // No file there: a move to another site that was stopped, as it is without any of this. Nothing is said of a file.
+        if (!answer) return
         if (p.person) { word = 'person-used-the-window'; stop.abort(); return }
-        if (!answer) { word = 'moved-to-another-site-and-no-file-came-from-it'; return }
         p.spent = true
         const item = detourItem(answer, () => stop.abort())
-        if (!admit(item, beyondLimits(item))) stop.abort()
+        if (admit(item, beyondLimits(item))) arrival!.from = answer.host
+        else stop.abort()
       })
       return true
     },
     take(item, from) {
       if (ended || !press) return false
+      // The site's own download wins over one asked elsewhere, whichever came first, until that one is being read.
+      const other = arrival?.from ? arrival : null
       // A second one before the first is received (on its way, or not read to its end yet): neither, since nobody
       // can say which was meant. One that comes later is refused, and the first stays received.
-      if (arrival) { arrival.end('several-files-none-received'); return false }
-      if (press.spent) return false
-      press.spent = true
-      // The site's own download is the press's file: what was asked elsewhere for it is dropped.
-      press.away?.stop.abort()
+      if (arrival && !other) { arrival.end('several-files-none-received'); return false }
+      if (other ? other.read : press.spent) return false
       const why = whyNot(item, from, press)
       const start = withoutFragment(item.getURLChain()[0] ?? '')
       for (const [id, w] of waiting) if (w.url === start) waiting.delete(id)
-      return admit(item, why)
+      press.spent = true
+      // Refused: what was asked elsewhere goes on. The refusal is what is said if that gives nothing.
+      if (why) { if (!other) word = why; return false }
+      press.taken = true
+      press.away?.stop.abort()
+      if (other) { other.drop(); arrival = null }
+      return admit(item, null)
     },
     end() {
       ended = true
@@ -409,7 +436,8 @@ export function createFileReceiver(deps: {
       one.lookSafe()
       if (one.why) return one.why
       received++
-      const used = await deps.use({ kind: readable, name: one.name, bytes: fs.statSync(one.file).size, read: () => read() }, one.cut.signal)
+      one.read = true
+      const used = await deps.use({ ...(one.from ? { from: one.from } : {}), kind: readable, name: one.name, bytes: fs.statSync(one.file).size, read: () => read() }, one.cut.signal)
       return one.why ?? (used ? 'file-received' : 'kind-not-readable')
     } catch {
       return one.why ?? 'broken-off'
@@ -430,6 +458,8 @@ export function createFileReceiver(deps: {
     const one = arrival
     if (!one) { const said = word; word = null; return said }
     const said = await handOver(one)
+    // The site's own took its place while it was waited for.
+    if (one.dropped) return outcome(patient)
     if (arrival === one) arrival = null
     ;(deps.log ?? safeLog).info('[browser] a file of the site', { outcome: logCode(said) })
     return said

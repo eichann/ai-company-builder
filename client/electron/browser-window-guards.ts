@@ -107,9 +107,11 @@ function askForFile(ses: Session, url: string, signal: AbortSignal): Promise<Els
     } catch { resolve(null); return }
     let answered = false
     let hops = 0
+    /** Where the answer comes from: the last address asked. */
+    let at = url
     const none = () => { resolve(null); request.abort() }
     signal.addEventListener('abort', none, { once: true })
-    request.on('redirect', () => { if (++hops > DETOUR_REDIRECTS) none(); else request.followRedirect() })
+    request.on('redirect', (_status, _method, next) => { at = next; if (++hops > DETOUR_REDIRECTS) none(); else request.followRedirect() })
     request.on('response', response => {
       answered = true
       let cutOff = false
@@ -119,9 +121,11 @@ function askForFile(ses: Session, url: string, signal: AbortSignal): Promise<Els
       response.on('error', broken)
       response.on('aborted', broken)
       const file = answeredFile(response.statusCode, response.headers)
-      if (!file) { none(); return }
+      const host = publicHostOf(at)
+      if (!file || !host) { none(); return }
       resolve({
         ...file,
+        host,
         pipe(piece, end) {
           ends = end
           if (cutOff) { end(false); return }
@@ -387,7 +391,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
    */
   function elsewhereSession(partition: string): OwnedState['askElsewhere'] {
     let ready: Session | null = null
-    return async (url, signal) => {
+    const askThrough = async (url: string, signal: AbortSignal): Promise<ElsewhereAnswer | null> => {
       try {
         // The window's own state: there from the moment anything can ask.
         const state = states.get(partition)!
@@ -411,20 +415,24 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         return null
       }
     }
+    // Heard from the start: making the session ready may take its time, and nobody waits for it once the press is over.
+    return (url, signal) => new Promise(resolve => {
+      if (signal.aborted) { resolve(null); return }
+      signal.addEventListener('abort', () => resolve(null), { once: true })
+      void askThrough(url, signal).then(resolve)
+    })
   }
 
   /**
    * A move or a new window of a page the AI operates, refused just now: while that window's gate holds it, the run's receiver
-   * may have the app ask for a file at the address instead. True: it did. The refusal itself stands either way.
+   * may have the app ask for a file at the address instead. The refusal itself stands, and is told, either way.
    */
-  function askedElsewhere(state: SessionState, contents: WebContents, url: string, ofSite: () => boolean): boolean {
+  function askedElsewhere(state: SessionState, contents: WebContents, url: string, ofSite: () => boolean): void {
     try {
       const { files } = state
-      if (!files || state.mode !== 'ai' || !state.aiGateReady || contents.id !== state.contentsId || !detourAllowed(state, url) || !ofSite()) return false
-      return files.elsewhere(contents.id, signal => state.askElsewhere(url, signal))
-    } catch {
-      return false
-    }
+      if (!files || state.mode !== 'ai' || !state.aiGateReady || contents.id !== state.contentsId || !detourAllowed(state, url) || !ofSite()) return
+      files.elsewhere(contents.id, signal => state.askElsewhere(url, signal))
+    } catch { /* nothing is asked */ }
   }
   /** The move was begun by a main frame showing the operated site: not by another site's frame in it, and not by nobody. */
   const byTheSite = (state: SessionState, initiator: WebFrameMain | null | undefined) => () =>
@@ -597,17 +605,17 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     contents.setWindowOpenHandler(details => {
       const opened = opens?.(details)
       if (opened) return opened
-      // Asked elsewhere: the operator is not told it was stopped, but what came of the file.
-      const asked = askedElsewhere(state, contents, details.url, referredBySite(state, details.referrer?.url))
-      refuse(state, hostForLog(details.url), asked ? 'popup-file-elsewhere' : 'popup')
+      // A form's send into a new window is no download.
+      if (!details.postBody) askedElsewhere(state, contents, details.url, referredBySite(state, details.referrer?.url))
+      refuse(state, hostForLog(details.url), 'popup')
       return { action: 'deny' }
     })
     // Every frame's navigation, the main frame's included (it also covers what `will-navigate` sees).
     contents.on('will-frame-navigate', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
-      const asked = event.isMainFrame && askedElsewhere(state, contents, event.url, byTheSite(state, event.initiator))
-      refuse(state, hostForLog(event.url), asked ? 'navigation-file-elsewhere' : event.isMainFrame ? 'navigation' : 'frame-navigation')
+      if (event.isMainFrame) askedElsewhere(state, contents, event.url, byTheSite(state, event.initiator))
+      refuse(state, hostForLog(event.url), event.isMainFrame ? 'navigation' : 'frame-navigation')
       // A move to another site refused (also one tried without https): the person is told, rather than left on a page that
       // does nothing, or on an empty one.
       if (!event.isMainFrame || state.mode !== 'human') return
@@ -617,8 +625,8 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     contents.on('will-redirect', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
-      const asked = event.isMainFrame && askedElsewhere(state, contents, event.url, byTheSite(state, event.initiator))
-      refuse(state, hostForLog(event.url), asked ? 'redirect-file-elsewhere' : 'redirect')
+      if (event.isMainFrame) askedElsewhere(state, contents, event.url, byTheSite(state, event.initiator))
+      refuse(state, hostForLog(event.url), 'redirect')
       if (event.isMainFrame) signIn.refusedTarget = event.url
       // The site (or a sign-in page) sent the window elsewhere — often a login screen not written yet: said, not a blank page.
       if (event.isMainFrame && state.mode === 'human') signIn.refused(refusedMoveWords(state, event.url))

@@ -36,8 +36,6 @@ export type BrowserDownloadWord =
   // Which one it is, or whose.
   | 'several-files-none-received' | 'started-too-late-after-the-press' | 'not-from-this-press' | 'from-another-window' | 'from-another-place'
   | 'person-used-the-window' | 'something-else-done-before-it-was-received'
-  // The press was about to go to another site, which gave the app no file (detour-file.ts).
-  | 'moved-to-another-site-and-no-file-came-from-it'
   // How it went.
   | 'broken-off' | 'too-slow' | 'stopped' | 'too-many-in-this-run' | 'no-space-on-this-computer' | 'cannot-receive-now'
   // Nothing keeps a file from the AI's own commands here.
@@ -59,6 +57,8 @@ export interface ArrivingFile {
 
 /** What another host answered the app, once it is seen to be a file (detour-file.ts). */
 export interface ElsewhereAnswer {
+  /** The host that answered, after every address it was sent on to: the file is that one's, not the operated site's. */
+  host: string
   name: string
   /** As it says; 0: not said. */
   total: number

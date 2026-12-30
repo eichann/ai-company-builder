@@ -52,7 +52,7 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; rowText?: string; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
+async function run(more: { press: Press; stopped?: boolean; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; rowText?: string; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
@@ -62,7 +62,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
     async enter(_s: unknown, _w: unknown, files?: BrowserFileDoor) { more.doors?.push(files); door = files; return true },
     async leave() { door?.end() }, finished() {}, pageClean: () => true, closed: () => false,
     async snapshot() { return readBrowserPageSnapshot(JSON.stringify({ address: `${SITE}/`, title: '申込み', text: '申込みの一覧', truncated: false, elements: [{ ref: 1, role: 'button', name: '書き出す', logLabel: '書き出す' }] }), HOST)! },
-    async act(action: { do: string }) { if (action.do === 'click') { presses++; door?.over(); door?.press(1, 'mouse'); if (door) more.press(door, presses) } return { outcome: 'ok' } },
+    async act(action: { do: string }) { if (action.do === 'click') { presses++; door?.over(); door?.press(1, 'mouse'); if (door) more.press(door, presses) } return { outcome: 'ok', ...(more.stopped && action.do === 'click' ? { appStopped: ['move-to-other-site-stopped'] } : {}) } },
     async rowPicture() { return more.rowText === undefined ? null : { jpeg: new Uint8Array([0xff, 0xd8, 1]), text: more.rowText } },
     async words() { return { lines: [{ row: true, places: ['件数', '99'] }, { row: true, places: ['合計', '99'] }], truncated: false, frames: false } },
   } as unknown as BrowserBrowseSurface
@@ -389,28 +389,73 @@ test('a PDF after a counted table leaves the table\'s numbers: both are had', as
 
 /** The press was about to leave the site, and the app asked there: `body` handed out as a file, or nothing. */
 const goesElsewhere = (body: string | null): Press => door => {
-  door.elsewhere(1, async () => (body === null ? null : { name: 'r.csv', total: 0, pipe(piece, end) { setImmediate(() => { piece(Buffer.from(body)); end(true) }) } }))
+  door.elsewhere(1, async () => (body === null ? null : { host: 'files.example.com', name: 'r.csv', total: 0, pipe(piece, end) { setImmediate(() => { piece(Buffer.from(body)); end(true) }) } }))
+}
+const cardOf = async (r: Awaited<ReturnType<typeof run>>) => {
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  return JSON.stringify(r.card(answer.runId))
 }
 
-void test('a file another site handed out is counted like any; a site that gave none is told as it is, and takes nothing an earlier press brought', async () => {
-  const counted = await run({ press: goesElsewhere(CSV) })
-  assert.match(await words(counted), /1500/)
-  assert.match(JSON.stringify(counted.materials[1]), /file-read-and-counted-by-the-app/)
+test('a file another host handed out is named as that host\'s, to the card, the consultation AI and the operator', async () => {
+  const r = await run({ press: goesElsewhere(CSV), stopped: true })
+  const said = await words(r)
+  assert.match(said, /1500/)
+  assert.match(said, /操作したサイト「op\.test」ではなく「files\.example\.com」が出したもの/)
+  const card = await cardOf(r)
+  assert.match(card, /「files\.example\.com」が出したものです（「op\.test」の画面でボタンを押して/)
+  assert.match(card, /「files\.example\.com」が出したファイルを数えました/)
+  assert.match(card, /「files\.example\.com」が出した CSV の/)
+  assert.doesNotMatch(card, /サイトが出した CSV/)
+  const told = JSON.stringify(r.materials[1])
+  assert.match(told, /"fileFrom":\{"outside":"files\.example\.com"\}/)
+  assert.match(told, /file-read-and-counted-by-the-app/)
+  assert.doesNotMatch(told, /move-to-other-site-stopped/)
+  const own = await run({ press: hands(CSV), stopped: true })
+  assert.doesNotMatch(await words(own), /ではなく/)
+  assert.doesNotMatch(await cardOf(own), /が出したもの/)
+  assert.match(JSON.stringify(own.materials[1]), /move-to-other-site-stopped/, 'a stop beside the site\'s own file is still told')
+})
 
-  const none = await run({ press: goesElsewhere(null) })
-  assert.match(await words(none), /別のサイトへ移ろうとしました/)
-  assert.match(JSON.stringify(none.materials[1]), /moved-to-another-site-and-no-file-came-from-it/)
-  const answer = await none.got
-  assert.ok(answer.kind === 'card')
-  const card = JSON.stringify(none.card(answer.runId))
-  assert.match(card, /別のサイトへ移ろうとしたため/)
-  assert.doesNotMatch(card, /サイトのファイルは受け取れませんでした/)
+test('a PDF another host handed out is kept under that host, and said to be its', async () => {
+  const root = path.join(fs.realpathSync(makeTempDir('acb-kept-')), 'kept')
+  const keeps = createKeptFiles({ root, enclosed, mine: true, userId: () => 'u-1' })
+  const r = await run({ press: goesElsewhere('%PDF-1.7 x'), keeps, answers: [click, '{"do":"done","result":"見ました","unread":[]}'] })
+  const said = await words(r)
+  const ref = /acb-kept:\S*?files\.example\.com\S*?\.pdf/.exec(said)?.[0]
+  assert.ok(ref, said)
+  assert.doesNotMatch(ref, /op\.test/)
+  assert.match(said, /「files\.example\.com」が出した物/)
+  const read = await keeps.read('company-1', ref, 1_000)
+  assert.equal(typeof read === 'object' && read.host, 'files.example.com')
+  assert.match(await cardOf(r), /「files\.example\.com」が出したものです/)
+})
 
-  const both = await run({ press: (door, n) => (n === 1 ? hands(CSV) : goesElsewhere(null))(door, n), answers: [click, click, done] })
-  const second = await both.got
-  assert.ok(second.kind === 'card')
-  assert.match(JSON.stringify(both.materials[2]), /moved-to-another-site/)
-  const kept = JSON.stringify(both.card(second.runId))
-  assert.match(kept, /1,500/)
-  assert.doesNotMatch(kept, /別のサイトへ移ろうとしたため|受け取れませんでした/)
+test('a move that brings no file is as it was before: told as stopped, nothing about files, the page\'s numbers kept', async () => {
+  const r = await run({ press: goesElsewhere(null), stopped: true, answers: [click, '{"do":"done","result":"見ました","unread":[]}'] })
+  assert.doesNotMatch(await words(r), /ファイル|が出した|移ろう/)
+  const card = await cardOf(r)
+  assert.match(card, /99/, 'the page\'s numbers')
+  assert.doesNotMatch(card, /ファイルは受け取れません|が出した|移ろう/)
+  const told = JSON.stringify(r.materials[1])
+  assert.match(told, /move-to-other-site-stopped/)
+  assert.doesNotMatch(told, /"file"|fileFrom/)
+  const after = await run({ press: (door, n) => (n === 1 ? hands(CSV) : goesElsewhere(null))(door, n), answers: [click, click, done], stopped: true })
+  assert.match(await words(after), /1500/, 'what an earlier press brought stands')
+})
+
+test('of a long host the kept file keeps the end, which says whose it is', async () => {
+  const keeps = createKeptFiles({ root: path.join(makeTempDir('acb-kept-'), 'kept'), enclosed, mine: true, userId: () => 'u-1' })
+  const put = await keeps.keep('company-1', { host: `op.test.${'a'.repeat(90)}.example.net`, ending: 'pdf', read: () => [Buffer.from('%PDF-')] })
+  assert.match(put!.ref, /\.example\.net-[0-9a-f]{8}\.pdf$/)
+  assert.doesNotMatch(put!.ref, /op\.test/)
+})
+
+test('the host is of the file it came with: a later press whose file fails is not said to be that host\'s', async () => {
+  const excel = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('xl/workbook.xml')])
+  const r = await run({ press: (door, n) => (n === 1 ? goesElsewhere(CSV) : hands(excel))(door, n), answers: [click, click, done] })
+  await r.got
+  const told = JSON.stringify(r.materials[2])
+  assert.equal(told.match(/fileFrom/g)?.length, 1, told)
+  assert.match(told, /excel-not-readable/)
 })
