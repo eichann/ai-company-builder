@@ -29,14 +29,18 @@ export function shapes(name: string): Shape {
   const u = `/u/${name}`
   const PICK = '<button type="button" id="pick">ファイルを選ぶ</button>'
   const ZONE = '<div id="drop" style="width:320px;height:160px;border:1px dashed">ここにファイルを置く</div>'
-  const onPick = (run: string, html = PICK): Shape => ({ send: 'by-itself', to: 'button', html, script: `document.getElementById('pick').addEventListener('click', () => { ${run} })` })
+  const onPick = (run: string, html = PICK): Shape => ({
+    send: 'by-itself', to: 'button', html,
+    script: `document.getElementById('pick').addEventListener('click', () => { ${run} }); document.querySelector('input[type=file]')?.addEventListener('change', e => post('${u}', form(['doc', e.target.files[0]])))`,
+  })
   const onDrop = (run: string): Shape => ({
     send: 'by-itself', to: 'drop', html: ZONE,
     script: `const zone = document.getElementById('drop'); zone.addEventListener('dragover', e => e.preventDefault()); zone.addEventListener('drop', e => { e.preventDefault(); const file = e.dataTransfer.files[0]; ${run} })`,
   })
   const all: Record<string, () => Shape> = {
     // A button that opens a chooser: for a hidden field of the page, or for one the script makes and never shows.
-    chooser: () => onPick("document.querySelector('input[type=file]').click()", `${PICK}<input type="file" name="doc" style="display:none" onchange="post('${u}', form(['doc', this.files[0]]))">`),
+    // Listened to from the script: inside an `onchange` attribute, `form` would be the input's own property.
+    chooser: () => onPick("document.querySelector('input[type=file]').click()", `${PICK}<input type="file" name="doc" style="display:none">`),
     'chooser-made': () => onPick(`const input = document.createElement('input'); input.type = 'file'; input.onchange = () => post('${u}', form(['doc', input.files[0]])); input.click()`),
     drop: () => onDrop(`post('${u}', form(['doc', file]))`),
     'button-without-chooser': () => onPick(''),
