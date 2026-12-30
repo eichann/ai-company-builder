@@ -334,6 +334,27 @@ test('a run started for files sends one from a field nobody declared, under the 
   }
 })
 
+test('in a company Skill\'s run a file goes only under a field the written target declares: not renamed, not to another target', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  const bodies: Uint8Array[] = []
+  const permits: unknown[] = []
+  const run = async (frames: Parameters<typeof createFrameWriter>[0]['frames'], sent: string) => {
+    const writer = createFrameWriter({
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0, frames,
+      api: { async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+      promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+      press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async () => ({ kind: 'pressed', seq: 1 }) }),
+      attachments: () => new Map([['doc', file]]),
+    })
+    return (await writer.hold(heldFile(sent, bodies))).kind
+  }
+  const declared = { confirm: 'person' as const, files: { doc: '書類' } }
+  assert.equal(await run([frame(declared)], 'renamed_by_page'), 'fail')
+  // Declared for one target of the run, sent to another.
+  assert.equal(await run([frame({ ...declared, frame: 1, path: '/other' }), frame({ frame: 2, confirm: 'person' })], 'doc'), 'fail')
+  assert.deepEqual([permits, bodies], [[], []])
+})
+
 test('a write outside the frames, with a file or past the frame\'s max is refused: never asked for, never sent', async () => {
   const site: Site = { requests: [], answer: ok201 }
   const { writer, calls } = writerWorld([frame({ max: 1, left: 1 })])
