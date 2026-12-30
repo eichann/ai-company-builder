@@ -43,4 +43,4 @@ Object.assign(window, {
     },
   },
 })
-createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-bg p-5"><WorkStoryCard companyId="co-1" storyId={view.id} members={params.get('members') === 'none' ? [] : MEMBERS.filter(m => m.id !== params.get('gone'))} onChanged={() => { changes += 1; Object.assign(window, { changes }) }} onGone={() => {}} /></main>)
+createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-bg p-5"><WorkStoryCard companyId="co-1" storyId={view.id} members={params.get('members') === 'none' ? [] : params.get('members') === 'me' ? MEMBERS.filter(m => m.id === me) : MEMBERS.filter(m => m.id !== params.get('gone'))} onChanged={() => { changes += 1; Object.assign(window, { changes }) }} onGone={() => {}} /></main>)

@@ -11,6 +11,7 @@
  * - A version never changes (the table refuses it), and making one is a person's press (`handOver`, `propose`, `agree`; no AI
  *   route). One movement, `fix`: the version, who receives it on the list by the ordinary 「招待する」, one やること for whoever
  *   is to look, all or nothing. A proposal never changes how the work is said to be now: agreeing makes the next version of it.
+ *   Who spoke may also keep their own writing as how the work is now (`mayReceiveOwn`): the version alone, no one added or told.
  * - What is handed over is the story's own words and picture. It holds no file, mail or record: there is no part to put one in.
  * - The company's switch 「仕事の説明」 off (`typeOff`): nothing is made and no draft is saved; what there is stays readable.
  */
@@ -19,7 +20,7 @@ import { addBusinessDays } from '../../shared/core/business-days'
 import { parseCompanyDay } from '../../shared/core/company-day'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { newRecordId } from '../../shared/core/records'
-import { WORK_STORY_REPLY_DAYS, workStoryProblems, type StoryVersionKind, type WorkStory } from '../../shared/core/work-story'
+import { mayReceiveOwn, WORK_STORY_REPLY_DAYS, workStoryProblems, type StoryVersionKind, type WorkStory } from '../../shared/core/work-story'
 import type { StoryVersionLine, StoryRead, StoryList, StoryListLine } from '../../shared/types/work-stories'
 import { hashCanonical, sha256Hex } from '../lib/content-hash'
 import type { Clock } from '../ports/clock'
@@ -37,7 +38,7 @@ const LIST_MAX = 200
 
 export type { StoryVersionLine, StoryRead, StoryList } from '../../shared/types/work-stories'
 
-/** What a press made. `reused`: it was made before, nothing new. `task` null: whoever proposed it is off the list now, and is told nothing. */
+/** What a press made. `reused`: it was made before, nothing new. `task` null: nobody is told — kept by who spoke, or whoever proposed it is off the list now. */
 export interface StoryFixed { version: number; task: string | null; reused?: true }
 
 export interface WorkStoryServiceDeps {
@@ -72,6 +73,8 @@ const TASK_TITLE = {
   hand_over: '仕事の説明が届きました', propose: '仕事の説明への提案が届きました', agree: '仕事の説明の提案に「これでお願いします」が届きました',
 } as const
 type Press = keyof typeof TASK_TITLE
+/** Handed to a group with oneself as the one who looks: nothing 「届いた」. */
+const OWN_TASK_TITLE = '仕事の説明を見る'
 const PERSON = { kind: 'human' } as const
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 const digest = (parts: string[], length: number) => sha256Hex(new TextEncoder().encode(parts.join('\n'))).slice(0, length)
@@ -151,7 +154,12 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     if (!said.ok) return said
     if ('already' in said.value) return ok({ version: said.value.already, task: null, reused: true })
     const { content, assignee, to } = said.value
-    if (assignee === member.userId) return refuse('bad-request', '自分には渡せません。ほかの人を選んでください', { code: 'TO_SELF' })
+    const own = assignee === member.userId
+    if (own && !(press === 'hand_over' && mayReceiveOwn({
+      speaker: speakerOf(member.companyId, row.id) === member.userId, from: content.fromDraft === null ? 'version' : 'draft', to: (to?.type ?? null) as 'user' | 'group' | 'department' | null,
+    }))) return refuse('bad-request', '自分には渡せません。ほかの人を選んでください', { code: 'TO_SELF' })
+    /** Kept by who spoke: the version alone — nobody added, no やること, so nobody told. */
+    const keep = own && to === null
     const { now, holidays } = deps.companyDay(member.companyId)
     const due = b.due === undefined ? addBusinessDays(now.slice(0, 10), WORK_STORY_REPLY_DAYS, holidays) : parseCompanyDay(b.due)
     if (due === null) return refuse('bad-request', 'due: YYYY-MM-DD', { code: 'BAD_DUE' })
@@ -165,7 +173,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         const newest = versions.filter(v => v.kind === kind).at(-1)
         const same = newest !== undefined && newest.version === content.base && newest.hash === content.hash ? newest : undefined
         const version = same?.version ?? (versions.at(-1)?.version ?? 0) + 1
-        const heard = press !== 'agree' || onList(row, assignee)
+        const heard = !keep && (press !== 'agree' || onList(row, assignee))
         const task = heard ? taskOf(version) : null
         if (!same && !written.addVersion({
           storyId: row.id, version, kind, base: content.base, madeBy: member.userId, madeAt: at, hash: content.hash, story: canonicalJson(content.story),
@@ -181,7 +189,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
           expectedVersion += 1
         }
         const linked = deps.writer.transition(member.companyId, {
-          recordId: row.id, action: press, expectedVersion, to: null, ...(task ? { links: { tasks: [...tasks, task] } } : {}), actor, quiet: true,
+          recordId: row.id, action: keep ? 'keep' : press, expectedVersion, to: null, ...(task ? { links: { tasks: [...tasks, task] } } : {}), actor, quiet: true,
           ...(kind === 'now' && !same ? { title: content.story.title, ...(versions.length === 0 ? { titleWasOwn: true as const } : {}) } : {}),
         })
         if (!linked.ok) return undo(linked.reason === 'feature-off' ? off() : linked.reason === 'stale' ? moved() : refuse('bad-request', '渡せませんでした', { code: 'STORY_REFUSED' }))
@@ -189,7 +197,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         // Last: it tells whoever is to look, and nothing after it can undo it.
         const list = records.byIds([row.id])[0]
         const made = deps.writer.create(member.companyId, {
-          type: 'task', id: task, title: TASK_TITLE[press], members: list.members ?? [], memberSets: list.memberSets ?? [], fields: { assignee, due }, actor,
+          type: 'task', id: task, title: own ? OWN_TASK_TITLE : TASK_TITLE[press], members: list.members ?? [], memberSets: list.memberSets ?? [], fields: { assignee, due }, actor,
         })
         if (!made.ok) {
           return undo(made.reason === 'feature-off' ? off()
@@ -209,6 +217,17 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
 
   /** Who told the work: the record's `assignee`, which no action changes. */
   const speakerOf = assigneeOf
+
+  /**
+   * The same ［今の仕事として残す］ again. It leaves no やること to be found by its `requestId`, so it is told by what it left:
+   * how the work is now says those words, and the presser's draft is the very one that press wrote (one `rev` on).
+   */
+  function keptBefore(found: Extract<ReturnType<typeof opened>, { ok: true }>, member: Member, b: Record<string, unknown>): number | null {
+    const newest = found.written.versions(found.row.id).filter(v => v.kind === 'now').at(-1)
+    if (!newest || newest.madeBy !== member.userId || newest.hash !== b.hash) return null
+    const d = found.written.draftOf(found.row.id, member.userId)
+    return d && d.base === newest.version && d.rev === Number(b.rev) + 1 && hashCanonical(canonicalJson(JSON.parse(d.story))) === newest.hash ? newest.version : null
+  }
 
   const tasksOf = (companyId: string, storyId: string): string[] =>
     deps.companyData.forCompany(companyId).records.linksFrom([storyId]).flatMap(l => (l.name === 'tasks' && l.targetId !== null ? [l.targetId] : []))
@@ -238,11 +257,13 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     },
 
     /**
-     * ［渡す］: `{ requestId, recordVersion, hash, rev | version, assignee, to?, due? }`. `rev`: the speaker's own draft as it was on
+     * ［渡す］ / ［今の仕事として残す］: `{ requestId, recordVersion, hash, rev | version, assignee, to?, due? }`. `rev`: the speaker's own draft as it was on
      * screen becomes how the work is now. `version`: how the work is now, passed on as it is, by anyone on the list. `assignee`: who looks at it (the やること's 担当). `to`: a group or a department to hand it
      * to, `{ type, id }`, `assignee` one of its people; left out, the assignee alone. The record takes the story's title.
      */
     handOver: (member: Member, storyId: string, body: unknown) => fix(member, storyId, body, 'hand_over', (found, b) => {
+      const kept = b.version === undefined && b.assignee === member.userId && !b.to ? keptBefore(found, member, b) : null
+      if (kept !== null) return ok({ already: kept })
       const content = b.version === undefined ? draftSeen(found, member, b, 'now') : nowSeen(found, b)
       if (!content.ok) return content
       if (b.version === undefined && speakerOf(member.companyId, found.row.id) !== member.userId) {

@@ -165,3 +165,49 @@ test('handed over, and the page could not be read after it: it says it went, and
   await page.getByRole('button', { name: 'もう一度' }).click()
   await expect(shown(page)).toContainText('3版・今の仕事')
 })
+
+test('who told it keeps it as the work now, told no one is added; then it can go to others', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'first' })
+  await page.getByLabel('渡す相手').selectOption({ label: '渡さない（今の仕事にする）' })
+  await expect(page.getByText('この説明をいま見られる人には、この版も見えます。見る人は足しません。取り消せません。ほかの人には、後から渡せます。')).toBeVisible()
+  await expect(page.getByText(/相手に見えます|みんなに見えます/)).toHaveCount(0)
+  await press(page, '今の仕事として残す')
+  await expect(page.getByRole('status').first()).toHaveText('今の仕事の説明として残しました。')
+  await expect(shown(page)).toContainText('1版・今の仕事・田中さん')
+  const [kept] = await pressed(page)
+  expect(kept).toMatchObject({ kind: 'handOver', of: { rev: 3 }, assignee: 'u-tanaka' })
+  expect(kept.to).toBeUndefined()
+  await page.getByRole('button', { name: 'ほかの人に渡す', exact: true }).click()
+  // It is theirs already: passed on as it is, there is nothing to keep.
+  await expect(page.getByRole('option', { name: '渡さない（今の仕事にする）' })).toHaveCount(0)
+  await page.getByLabel('渡す相手').selectOption({ label: '仕組みを作る人' })
+  await page.getByLabel('見る担当').selectOption({ label: '自分' })
+  await press(page, '仕組みを作る人に渡す')
+  await expect(page.getByRole('status').first()).toHaveText('仕組みを作る人に渡しました。見る担当はあなたで、やることに入っています。')
+})
+
+test('only who told it is offered themselves', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'handed', me: 'u-sato' })
+  await page.getByRole('button', { name: 'ほかの人にも渡す' }).click()
+  await page.getByLabel('渡す相手').selectOption({ label: '仕組みを作る人' })
+  await expect(page.getByRole('option', { name: /^自分/ })).toHaveCount(0)
+})
+
+test('alone in the company, keeping is chosen already: one press', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'first', members: 'me' })
+  await press(page, '今の仕事として残す')
+  await expect(page.getByRole('status').first()).toHaveText('今の仕事の説明として残しました。')
+})
+
+test('a draft from before the work changed says that keeping it replaces', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'behind' })
+  await page.getByLabel('渡す相手').selectOption({ label: '渡さない（今の仕事にする）' })
+  await expect(page.locator('[data-story-behind]')).toContainText('残すと、置き換わります。')
+})
+
+test('handed to someone already and written on: keeping says they see this version too', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'both' })
+  await expect(shown(page)).toContainText('書きかけ')
+  await page.getByLabel('渡す相手').selectOption({ label: '渡さない（今の仕事にする）' })
+  await expect(page.getByText(/この説明をいま見られる人には、この版も見えます。.*取り消せません。/)).toBeVisible()
+})

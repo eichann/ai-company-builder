@@ -160,5 +160,5 @@ void test('its 経緯 is told in words, and the title it had before the first ha
   const said = (e: LedgerEntry) => historyLines([e], undefined, { [SPEAKER]: '田中' })[0].text
   assert.equal(said(entry('hand_over', [{ field: 'record.title', before: null, after: '採用の受付' }])), '田中：渡しました（「採用の受付」）')
   assert.equal(said(entry('hand_over', [{ field: 'record.title', before: '採用', after: '採用の受付' }])), '田中：渡しました（「採用」→「採用の受付」）')
-  for (const action of ['propose', 'agree', 'invite']) assert.doesNotMatch(said(entry(action)), /[a-z]/)
+  for (const action of ['keep', 'propose', 'agree', 'invite']) assert.doesNotMatch(said(entry(action)), /[a-z]/)
 })

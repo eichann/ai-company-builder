@@ -330,7 +330,7 @@ const ENGINE_ACTIONS: Record<string, string> = {
   // The operator's move out of a state the company had added to a core type (server/src/cli/type-extensions.ts).
   [CORE_STATE_ACTION]: '使われなくなった状態から、本体の状態に移しました',
   // A 「仕事の説明」 (server/src/services/work-stories.ts), and who was added to a list 「この人たちだけ」.
-  hand_over: '渡しました', propose: '提案を送りました', agree: '提案を「これでお願いする」にしました', invite: '見る人を足しました',
+  hand_over: '渡しました', keep: '今の仕事として残しました', propose: '提案を送りました', agree: '提案を「これでお願いする」にしました', invite: '見る人を足しました',
   // Version 3's actions, still in older meetings' 経緯.
   start_bundle_work: 'まとまりの分を始めました', finish_bundle_work: 'まとまりの分を終えました', fail_bundle_work: 'まとまりの分をできませんでした',
   retry_bundle_work: 'まとまりの分をやり直しにしました', skip_bundle_work: 'まとまりの分をしないことにしました',

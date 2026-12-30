@@ -12,6 +12,7 @@ import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { useSettledPress } from '../../shared/hooks/useSettledPress'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { monthDay, type InviteSet } from '../../../shared/minutes-app'
+import { mayReceiveOwn } from '../../../../shared/core/work-story'
 import { lastReceiver, openDraft, proposalWaiting, STORY_WORDS as W, type StoryCardNow, type StoryPress } from '../../../shared/work-story-card'
 import type { StoryVersionLine } from '../../../../shared/types/work-stories'
 import { useAppStore } from '../../stores/appStore'
@@ -117,10 +118,14 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onChanged
   const offered: Array<InviteSet & { name: string }> = sets?.maySets ? [...sets.groups.map(g => ({ type: 'group' as const, ...g })), ...sets.departments.map(d => ({ type: 'department' as const, ...d }))] : []
   const before = lastReceiver(view, me)
   const passing = choice?.press === 'pass' && open === 'pass' && shown
-  // Passed on as it is, it goes to one more person: whom it was given to last has it already.
-  const chosen = receiver || (!passing && before && others.some(m => m.id === before) ? before : '')
+  const mayOwn = (to: 'group' | 'department' | null) => mayReceiveOwn({ speaker: view.speaker === me, from: passing ? 'version' : 'draft', to })
+  // Passed on as it is, it goes to one more person: whom it was given to last has it already. Alone in the company, keeping is all there is.
+  const first = passing ? '' : before && others.some(m => m.id === before) ? before : mayOwn(null) && members.length > 0 && others.length === 0 ? me : ''
+  // Chosen for a draft, 「自分」 is no choice once it is a version that goes.
+  const chosen = (receiver === me && !mayOwn(null) ? '' : receiver) || first
   const group = offered.find(s => `${s.type}:${s.id}` === chosen)
   const assignee = group ? looker : chosen
+  const keep = !group && assignee === me
   const idFor = (of: string) => {
     const id = unanswered.current.get(of) ?? crypto.randomUUID()
     unanswered.current.set(of, id)
@@ -132,27 +137,29 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onChanged
   let press: ReactNode = null
   if (passing || (choice?.press === 'handOver' && draft)) {
     const from = passing ? { of: { version: passing.version }, hash: passing.hash } : { of: { rev: draft!.rev }, hash: draft!.hash }
-    const who = group ? group.name : assignee ? nameOf(assignee) : ''
+    const who = group ? group.name : assignee && !keep ? nameOf(assignee) : ''
     const what = `handOver:${JSON.stringify(from)}:${chosen}:${assignee}`
     press = <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className="flex items-center gap-2"><label htmlFor={to} className="text-body text-text-muted">{W.to}</label>
           <select id={to} value={chosen} disabled={busy} onChange={e => { setReceiver(e.target.value); setLooker('') }} className={SELECT}>
             <option value="">{W.choose}</option>
+            {mayOwn(null) && <option value={me}>{W.keepOwn}</option>}
             <optgroup label={W.people}>{others.map(m => <option key={m.id} value={m.id}>{m.name}さん</option>)}</optgroup>
             {offered.length > 0 && <optgroup label={W.sets}>{offered.map(s => <option key={`${s.type}:${s.id}`} value={`${s.type}:${s.id}`}>{s.name}</option>)}</optgroup>}
           </select></span>
         {group && <span className="flex items-center gap-2"><label htmlFor={looks} className="text-body text-text-muted">{W.looks}</label>
           <select id={looks} value={looker} disabled={busy} onChange={e => setLooker(e.target.value)} className={SELECT}>
             <option value="">{W.choose}</option>
+            {mayOwn(group.type) && <option value={me}>{W.self}</option>}
             {others.map(m => <option key={m.id} value={m.id}>{m.name}さん</option>)}
           </select></span>}
-        {who && assignee ? <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({
+        {keep || (who && assignee) ? <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({
           kind: 'handOver', requestId: idFor(what), recordVersion: view.recordVersion, ...from, assignee,
           ...(group ? { to: { type: group.type, id: group.id } } : {}),
-        }, W.handed(who), undefined, what)}>{W.handOver(who)}</Main> : <Button variant="primary" disabled>{W.hand}</Button>}
+        }, keep ? W.kept : assignee === me ? W.handedOwn(who) : W.handed(who), undefined, what)}>{keep ? W.keep : W.handOver(who)}</Main> : <Button variant="primary" disabled>{W.hand}</Button>}
       </div>
-      <p className="text-small text-text-muted">{who ? W.goesTo(who, !!group) : W.goes}{view.versions.length > 0 && W.earlier}</p>
+      <p className="text-small text-text-muted">{keep ? W.keeping : <>{who ? W.goesTo(who, !!group) : W.goes}{view.versions.length > 0 && W.earlier}</>}</p>
     </>
   } else if (choice?.press === 'propose' && !view.speakerHere) {
     press = <p className="text-body">{W.speakerGone}</p>
@@ -183,7 +190,7 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onChanged
       <p data-story-shown className="mr-auto text-body text-text-muted">{shown ? lineOf(shown) : choice ? W.mine : W.empty}</p>
       {asked !== undefined && <TextButton onClick={() => look()}>{W.newest}</TextButton>}
       {readable.length > (shown ? 1 : 0) && <TextButton onClick={() => setOpen(open === 'versions' ? null : 'versions')}>{W.versions}</TextButton>}
-      {choice?.press === 'pass' && <TextButton onClick={() => setOpen(open === 'pass' ? null : 'pass')}>{W.pass}</TextButton>}
+      {choice?.press === 'pass' && <TextButton onClick={() => setOpen(open === 'pass' ? null : 'pass')}>{view.tasks.length > 0 ? W.pass : W.passFirst}</TextButton>}
       {view.writable && view.versions.length > 0 && <TextButton onClick={() => setOpen('invite')}>{W.invite}</TextButton>}
       {view.writable && openDraft(view) && !shown && <TextButton danger onClick={() => setDiscarding(draft!.rev)}>{W.discard}</TextButton>}
     </div>
@@ -191,7 +198,7 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onChanged
       <li key={v.version}><button type="button" aria-current={v.version === shown?.version || undefined} onClick={() => look(v.version)} className="rounded-small text-body text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{lineOf(v)}</button></li>
     ))}</ul>}
     {choice?.behind !== undefined && <p data-story-behind className={`flex flex-wrap items-center gap-2 rounded-control border px-3 py-2 text-body ${STATE_BOX.warn}`}>
-      {W.behind(shown ? W.proposal : W.draftSide, choice.behind, choice.press === 'propose' && !view.speakerHere ? null : choice.press)}
+      {W.behind(shown ? W.proposal : W.draftSide, choice.behind, choice.press === 'propose' && !view.speakerHere ? null : keep && choice.press === 'handOver' ? 'keep' : choice.press)}
       {readable.some(v => v.version === choice.behind) && <TextButton onClick={() => look(choice.behind)}>{W.seeNow}</TextButton>}
     </p>}
     {press && <div className={`space-y-2 rounded-control border bg-surface-raised p-3 ${STATE_BOX.plain}`}>{press}</div>}

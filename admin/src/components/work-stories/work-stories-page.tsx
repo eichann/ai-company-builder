@@ -12,7 +12,7 @@ import { useQuery } from '@/lib/use-query'
 
 /** The admin console draws no picture and no contents: where to open one is said here. */
 export const WORK_STORIES_INTRO =
-  'あなたが見られる、渡された仕事の説明です（自分で渡したものも出ます）。中身と流れの図は、デスクトップアプリの「探す」に名前を入れると開けます。'
+  'あなたが見られる、仕事の説明です（渡されたもの、自分で渡したり残したりしたもの）。中身と流れの図は、デスクトップアプリの「探す」に名前を入れると開けます。'
 
 export function WorkStoriesPage() {
   const { companyId } = useCompany()
@@ -33,7 +33,7 @@ export function WorkStoriesPage() {
       ) : !stories.data ? (
         <ListSkeleton rows={3} />
       ) : stories.data.stories.length === 0 ? (
-        <EmptyState icon={ChatText} title="あなたが見られる、渡された仕事の説明はまだありません" />
+        <EmptyState icon={ChatText} title="あなたが見られる仕事の説明は、まだありません" />
       ) : (
         <Card className="p-0">
           <Table aria-label="仕事の説明">
@@ -41,7 +41,7 @@ export function WorkStoriesPage() {
               <TableRow>
                 <TableHead>名前</TableHead>
                 <TableHead>話した人</TableHead>
-                <TableHead>渡した日</TableHead>
+                <TableHead>渡した日・残した日</TableHead>
                 <TableHead>版</TableHead>
                 <TableHead>返事の期限</TableHead>
               </TableRow>
