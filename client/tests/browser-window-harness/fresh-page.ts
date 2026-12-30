@@ -51,6 +51,8 @@ setTimeout(async () => {
   writeResult({ error: `the harness timed out at ${running} (${seconds()} into it; before it: ${took.join(', ') || 'nothing'}); last asked: ${asked.map(a => `${a.what} — ${a.answered}`).join(' | ')}; the page: ${page}` })
   app.exit(1)
 }, 280_000)
+// Unhandled, Electron shows an error box that holds the main process, the timer above included (main.ts says the same).
+process.on('uncaughtException', error => { writeResult({ error: `${error.stack} at ${running}` }); app.exit(1) })
 // The person's notices, told here instead of shown.
 const notices: string[] = []
 dialog.showMessageBox = (async (...args: unknown[]) => { notices.push((args.at(-1) as { message: string }).message); return { response: 0, checkboxChecked: false } }) as typeof dialog.showMessageBox
