@@ -13,8 +13,7 @@ import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
 import { readCompanyFile } from '../../company-file'
 import { isKeptRef, keptSendName, keptViewSize, KEPT_VIEW_LIMITS, type KeptReader } from '../../../shared/browser-kept'
-import type { PagesOfPdf } from '../doc-frames/pdf-pages'
-import { keptView } from './kept-view'
+import { keptView, type KeptViewers } from './kept-view'
 import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
@@ -122,7 +121,7 @@ export interface RunAttachments {
 }
 
 /** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader; /** Draws a kept PDF's pages for the card; absent: a kept PDF is not sent. */ pagesOfPdf?: PagesOfPdf }): RunAttachments {
+export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader; /** What shows a kept file on the card. */ viewers?: KeptViewers }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
@@ -149,7 +148,7 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     for (let n = 2; keptNames.has(name); n++) name = given.replace(/(\.[A-Za-z0-9]+)?$/, `${n}$1`)
     const type = attachContentType(name)
     // Seen whole on the card, or not sent: settled here, before anything opens.
-    const view = await keptView(type, own.bytes, deps.pagesOfPdf)
+    const view = await keptView(type, own.bytes, deps.viewers ?? {})
     if (!view || shown + keptViewSize(view) > KEPT_VIEW_LIMITS.run) return 'not-viewable'
     shown += keptViewSize(view)
     keptNames.add(name)

@@ -21,9 +21,10 @@ function textOf(bytes: Uint8Array): string | null {
   return null
 }
 
-export async function keptView(type: string, bytes: Uint8Array, pagesOfPdf: PagesOfPdf | undefined, now: () => number = Date.now): Promise<KeptView | null> {
+export async function keptView(type: string, bytes: Uint8Array, viewers: KeptViewers, now: () => number = Date.now): Promise<KeptView | null> {
   if (type in STARTS) {
-    if (!STARTS[type].every((b, i) => bytes[i] === b)) return null
+    // The kind its name says, and one that shows: a broken one would be a blank box beside ［送る］.
+    if (!STARTS[type].every((b, i) => bytes[i] === b) || !viewers.imageDecodes?.(bytes)) return null
     return readKeptView({ pages: [{ mediaType: type, base64: Buffer.from(bytes).toString('base64') }] })
   }
   if (type === 'text/plain' || type === 'text/csv') {
@@ -31,11 +32,14 @@ export async function keptView(type: string, bytes: Uint8Array, pagesOfPdf: Page
     return text === null || text.length > KEPT_VIEW_LIMITS.text ? null : { text }
   }
   if (type !== 'application/pdf') return null
-  // All pages or none (`PagesOfPdf`).
-  const drawn = await pagesOfPdf?.(bytes, now() + DRAW_MS).catch(() => null)
-  if (!drawn || drawn.some(p => !p.src.startsWith(JPEG))) return null
+  // All pages or none (`PagesOfPdf`). One the drawing is not sure of may not be what the file holds: not shown.
+  const drawn = await viewers.pagesOfPdf?.(bytes, now() + DRAW_MS).catch(() => null)
+  if (!drawn || drawn.some(p => p.unsure || !p.src.startsWith(JPEG))) return null
   return readKeptView({ pages: drawn.map(p => ({ mediaType: 'image/jpeg', base64: p.src.slice(JPEG.length) })) })
 }
+
+/** What main draws and checks with (the shell's: no Electron here). Absent: that kind of file is not sent. */
+export interface KeptViewers { pagesOfPdf?: PagesOfPdf; /** Whether the bytes are a picture Chromium can show. */ imageDecodes?: (bytes: Uint8Array) => boolean }
 
 /** The send card's entries for the files only the app holds. */
 export const pressShots = (files: readonly AttachedFile[]): PressShot[] => files.flatMap(f => {

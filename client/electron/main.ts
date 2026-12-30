@@ -3,7 +3,7 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
@@ -1314,7 +1314,7 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
     // A file the member picked in a connected service: the server copies it with their own permission.
     picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
     kept: (ref, max) => keptFiles.read(companyId, ref, max),
-    pagesOfPdf: pdfPages,
+    viewers: { pagesOfPdf: pdfPages, imageDecodes: bytes => !nativeImage.createFromBuffer(Buffer.from(bytes)).isEmpty() },
     readers: async () => {
       const mine = await browserPrivateFolders.mine(companyId)
       return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null

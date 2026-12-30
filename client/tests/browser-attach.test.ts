@@ -485,7 +485,7 @@ const JPG = [0xff, 0xd8, 0xff, 1]
 const STORED = '20261230-101010-op.test-0123abcd.jpg'
 
 test('a file the app keeps is read only to be sent: a table or a list is never handed it', async () => {
-  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-only-'), readers: async () => [], kept: async () => keptFile(STORED, JPG) })
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-only-'), readers: async () => [], kept: async () => keptFile(STORED, JPG), viewers: { imageDecodes: () => true } })
   assert.deepEqual(await run.prepare(`acb-kept:${STORED}`), { ok: false, why: 'place' })
   const sent = await run.prepareSend(`acb-kept:${STORED}`)
   assert.ok(sent.ok && sent.prepared.file.kept)
@@ -495,7 +495,7 @@ test('a file the app keeps is read only to be sent: a table or a list is never h
 test('a kept file goes by the program\'s name or a plain one: the site and the operator are never told its storage name', async () => {
   const { withFileLabels } = await import('../shared/browser-attach')
   const files: Record<string, ReturnType<typeof keptFile>> = { a: keptFile(STORED, JPG), b: keptFile(STORED, JPG), c: keptFile(STORED, JPG, { name: '領収書まとめ.jpg' }) }
-  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-name-'), readers: async () => [], kept: async ref => files[ref.slice(-1)] })
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-name-'), readers: async () => [], kept: async ref => files[ref.slice(-1)], viewers: { imageDecodes: () => true } })
   const names: string[] = []
   for (const key of ['a', 'b', 'c']) {
     const ref = `acb-kept:${STORED}${key}`
@@ -520,20 +520,25 @@ test('the card\'s row of a kept file says every site it came from and the plugin
 
 test('a kept file is shown whole: every page of a PDF, a picture, a text file\'s whole text; else nothing', async () => {
   const page = (b: string) => ({ src: `data:image/jpeg;base64,${b}`, width: 1, height: 1 })
-  assert.deepEqual(await keptView('application/pdf', new Uint8Array([1]), async () => [page('AAAA'), page('BBBB')]),
+  assert.deepEqual(await keptView('application/pdf', new Uint8Array([1]), { pagesOfPdf: async () => [page('AAAA'), page('BBBB')] }),
     { pages: [{ mediaType: 'image/jpeg', base64: 'AAAA' }, { mediaType: 'image/jpeg', base64: 'BBBB' }] })
-  assert.deepEqual(await keptView('image/jpeg', new Uint8Array(JPG), undefined), { pages: [{ mediaType: 'image/jpeg', base64: '/9j/AQ==' }] })
-  assert.ok(await keptView('image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), undefined))
-  assert.deepEqual(await keptView('text/csv', new Uint8Array([0x93, 0xfa, 0x95, 0x74]), undefined), { text: '日付' })
-  for (const [type, bytes, pages] of [
-    ['application/pdf', [1], async () => null], ['application/pdf', [1], undefined], ['application/pdf', [1], async () => [page('AAAA'), { src: 'data:text/html;base64,AAAA', width: 1, height: 1 }]],
-    ['image/jpeg', [1, 2, 3], undefined], ['text/csv', [0x61, 0x00], undefined], ['text/plain', Array<number>(200_001).fill(97), undefined], ['application/zip', [1], undefined],
-  ] as const) assert.equal(await keptView(type, new Uint8Array(bytes), pages), null, type)
+  assert.deepEqual(await keptView('image/jpeg', new Uint8Array(JPG), { imageDecodes: () => true }), { pages: [{ mediaType: 'image/jpeg', base64: '/9j/AQ==' }] })
+  assert.ok(await keptView('image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { imageDecodes: () => true }))
+  assert.deepEqual(await keptView('text/csv', new Uint8Array([0x93, 0xfa, 0x95, 0x74]), {}), { text: '日付' })
+  const yes = { imageDecodes: () => true }
+  for (const [type, bytes, viewers] of [
+    ['application/pdf', [1], { pagesOfPdf: async () => null }], ['application/pdf', [1], {}],
+    ['application/pdf', [1], { pagesOfPdf: async () => [page('AAAA'), { src: 'data:text/html;base64,AAAA', width: 1, height: 1 }] }],
+    // A page the drawing is not sure it drew.
+    ['application/pdf', [1], { pagesOfPdf: async () => [page('AAAA'), { ...page('AAAA'), unsure: true as const }] }],
+    ['image/jpeg', [1, 2, 3], yes], ['image/jpeg', JPG, { imageDecodes: () => false }], ['image/jpeg', JPG, {}],
+    ['text/csv', [0x61, 0x00], {}], ['text/plain', Array<number>(200_001).fill(97), {}], ['application/zip', [1], yes],
+  ] as const) assert.equal(await keptView(type, new Uint8Array(bytes), viewers), null, type)
 })
 
 test('a kept file the card cannot show is not sent', async () => {
   const files: Record<string, ReturnType<typeof keptFile>> = { pdf: keptFile('20261230-101010-op.test-0123abcd.pdf', '%PDF-'), bad: keptFile(STORED, [1, 2]) }
-  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-unseen-'), readers: async () => [], kept: async ref => files[ref.split(':')[1]], pagesOfPdf: async () => null })
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-unseen-'), readers: async () => [], kept: async ref => files[ref.split(':')[1]], viewers: { pagesOfPdf: async () => null, imageDecodes: () => false } })
   for (const key of ['pdf', 'bad']) assert.deepEqual(await run.prepareSend(`acb-kept:${key}`), { ok: false, why: 'not-viewable' })
   await run.dispose()
 })
