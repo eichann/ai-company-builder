@@ -61,7 +61,7 @@ export function WorkStoriesPage() {
           </Table>
         </Card>
       )}
-      {stories.data?.more && <p className="mt-3 text-sm text-muted-foreground">200件まで出しています。ほかにもあります。</p>}
+      {stories.data?.more && <p className="mt-3 text-small text-muted-foreground">200件まで出しています。ほかにもあります。</p>}
     </div>
   )
 }

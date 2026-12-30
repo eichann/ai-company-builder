@@ -632,8 +632,11 @@ describe('the list of those handed over', () => {
     expect(line('suzuki')).toEqual([[1, '2027-01-05', '2027-02-10']])
     expect(line('tanaka')).toEqual([[1, '2027-01-05', '2027-02-10']])
     ok(stories().saveDraft(m('sato'), id, { story: ORDER_NEXT, rev: 0, base: 1 }))
-    ok(stories().propose(m('sato'), id, seen('sato', id)))
+    vi.setSystemTime(new Date('2027-01-06T00:00:00.000Z'))
+    ok(stories().propose(m('sato'), id, { ...seen('sato', id), due: '2027-03-01' }))
     expect(line('sato')).toEqual([[1, '2027-01-04', '2027-01-20']])
+    // The proposal's やること is tanaka's own, but about another version than the line's.
+    expect(line('tanaka')).toEqual([[1, '2027-01-05', '2027-02-10']])
     // Invited since: they read the story, and none of the やること made before.
     ok(invite(id, 'tanaka', [user('mori')]))
     expect(list('mori').stories.map(s => [s.version, s.due])).toEqual([[1, null]])
@@ -655,6 +658,13 @@ describe('the list of those handed over', () => {
     expect(list('sato')).toEqual({ stories: [] })
     const mine = list('tanaka')
     expect([mine.stories.length, mine.more, mine.stories[0].id]).toEqual([200, true, newest])
+  })
+
+  it('has no story whose texts were erased', () => {
+    const id = begin()
+    give(id, 'tanaka', { assignee: 'sato' })
+    sqliteCompanyData(conn).forCompany('a').workStories.erase(id)
+    for (const who of ['tanaka', 'sato']) expect(list(who), who).toEqual({ stories: [] })
   })
 
   it('is not answered while the company keeps no records', () => {
