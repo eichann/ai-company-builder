@@ -50,6 +50,14 @@ test('a send the plan did not name: said so, its whole address open, a plain ［
   expectNoPageErrors(state)
 })
 
+test('a second card that reads the same as one already sent says so on top; a first one does not', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
+  await expect(page.locator('[data-press-card]')).not.toContainText('すでに一度送っています')
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', again: '1' }))
+  await expect(page.locator('[data-press-card]').getByRole('note')).toContainText('すでに一度送っています。もう一度押すと、2回送ります。')
+  expectNoPageErrors(state)
+})
+
 test('［やめる］ says no for the registration it shows; nothing is pressed', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
   await page.locator('[data-press-card]').getByRole('button', { name: 'やめる' }).click()

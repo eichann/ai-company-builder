@@ -288,7 +288,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'showAll' | 'button' | 'money' | 'files' | 'listed' | 'receipt'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'showAll' | 'button' | 'money' | 'files' | 'anyFile' | 'listed' | 'receipt'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -306,6 +306,7 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
     confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}), ...(f.showAll === true ? { showAll: true as const } : {}),
     ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
     ...(f.files && typeof f.files === 'object' && !Array.isArray(f.files) ? { files: { ...f.files } } : {}), ...(f.listed === true ? { listed: true as const } : {}),
+    ...(f.anyFile === true ? { anyFile: true as const } : {}),
   } : {}),
   // The site's receipt the declaration shapes (only a well-formed one is kept: its shape decides what may be handed on).
   ...(isBrowserSkillReceipt(f.receipt) ? { receipt: { label: f.receipt.label, number: f.receipt.number } } : {}),
@@ -1378,6 +1379,8 @@ const WORK_ATTACH_REFUSED = {
   gone: '見つからないか、ユーザーが開けないファイルです（消された、共有が外れた、ダウンロードが止められているなど）。ユーザーに確かめてもらってください。',
   'not-supported': 'いまの会社のサーバーは、つなぎ先のファイルの添付にまだ対応していません。ユーザーにそう伝えてください（会社のフォルダに置いたファイルなら添付できます）。',
   stopped: 'AI を止める設定になっているため、ファイルを用意できません。ユーザーにそう伝えてください。',
+  limited: '限られた人だけが見られるフォルダのファイルは、会社の手順（Skill）が無いサイトには送れません。ユーザーにそう伝えてください。',
+  'unreviewed-service': 'つなぎ先のファイルは、会社の手順（Skill）が無いサイトには送れません。会社のフォルダに置いたファイルで頼むよう、ユーザーに伝えてください。',
   unavailable: 'いまはこのつなぎ先からファイルを用意できません（つなぐ許可がないか、会社で止められています）。ユーザーにそう伝えてください。',
   failed: 'ファイルを用意できませんでした。少し待ってから、もう一度頼んでください。',
   'copy-offline': 'つなぎ先のファイルを用意できませんでした（サーバーにつながらないか、時間内に終わりませんでした。大きいファイルは時間がかかります）。少し待ってから、もう一度頼んでください。',
@@ -1389,6 +1392,8 @@ const buttonList = (buttons: readonly string[]) => buttons.map(b => `［${b}］`
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
   badInput: `頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を${L.personValues}個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。`,
+  /** A run no company Skill stands behind cannot carry files here: an older server, or an app without the person's press. */
+  attachNotNow: 'この添付は今は送れません。サイトには何も書いていません。ユーザーに、サイトを開いてご自分でファイルを選んでもらってください。',
   /** A person's value holding a character that hides or turns text around (the cards could not show it as it is sent). */
   valueHidden: 'values の値に、見えない文字や文字の向きを変える文字（ゼロ幅の文字・ソフトハイフン・行区切りなど）が入っています。サイトに送る前に本人が確かめられないので、その文字を取り除いた値で、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
@@ -1679,6 +1684,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNoFields: 'この送信に、見せられる欄はありません',
   /** A send the plan did not name: the line on its card, its button, and what stands for a body with nothing to show. */
   pressUnplanned: '計画になかった送信です。送り先を確かめてください。',
+  pressSameAgain: 'この仕事では、このカードと同じ内容を同じ送り先へすでに一度送っています。もう一度押すと、2回送ります。',
   pressUnplannedVerb: '送る',
   pressAddressOnly: '送り先で確かめてください',
   pressBefore: 'この作業がサイトへ直前に送った分を、下に出します。それより前に送った分は出ていません',

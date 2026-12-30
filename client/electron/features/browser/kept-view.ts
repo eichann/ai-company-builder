@@ -47,9 +47,10 @@ export async function keptView(type: string, bytes: Uint8Array, viewers: KeptVie
   return readKeptView({ pages: (drawn ?? []).map(p => (p.unsure || !p.src.startsWith(JPEG) ? null : { mediaType: 'image/jpeg', base64: p.src.slice(JPEG.length) })) }) ?? UNSEEN
 }
 
-/** The send card's entries for the files only the app holds. */
+/** The send card's entries for the files it shows: what only the app holds, and every picture of an unreviewed run's. */
 export const pressShots = (files: readonly AttachedFile[]): PressShot[] => files.flatMap(f => {
-  if (!f.kept) return []
-  const warnings = keptWarnings(f.name, attachSizeText(f.bytes.length), f.kept.view, f.kept.origin)
-  return [{ name: f.name, view: f.kept.view, ...(warnings.length > 0 ? { warnings } : {}) }]
+  const view = f.kept?.view ?? f.view
+  if (!view) return []
+  const warnings = keptWarnings(f.name, attachSizeText(f.bytes.length), view, f.kept?.origin ?? { hosts: [], elsewhere: [] })
+  return [{ name: f.name, view, ...(warnings.length > 0 ? { warnings } : {}) }]
 })

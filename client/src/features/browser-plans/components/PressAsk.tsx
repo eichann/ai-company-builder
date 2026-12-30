@@ -123,7 +123,7 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
   const carried = mine.filter(v => v.from && !items.some(item => carriedFrom(item, [v])))
   return (
     <InfoCard cardRef={blockRef} label={label} data={{ 'data-press-card': '', 'data-write-phase': 'running' }} state="ask" title={WW.pressHeadline(press.verb)}
-      alerts={[...(press.unplanned ? [WW.pressUnplanned] : []), ...(press.shots ?? []).flatMap(s => s.warnings ?? []), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
+      alerts={[...(press.again ? [WW.pressSameAgain] : []), ...(press.unplanned ? [WW.pressUnplanned] : []), ...(press.shots ?? []).flatMap(s => s.warnings ?? []), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
       // Another content to entrust is a new button: it too stands on screen a moment before a press counts.
       primary={<SendButton key={reminders?.card.is === 'offer' ? reminders.card.offer.hash : ''} disabled={busy} onPress={send} onEarly={() => setEarly(W.pressTooEarly)}>{press.verb}</SendButton>}
       others={<Button disabled={busy} onClick={() => onAnswer(false)}>{WW.pressCancel}</Button>}
@@ -135,7 +135,7 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
       </>}>
       {about}
       <FilledPicture picture={picture} />
-      {press.shots?.map(shot => <SentFile key={shot.name} shot={shot} />)}
+      {press.shots?.map((shot, i) => <SentFile key={i} shot={shot} />)}
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[

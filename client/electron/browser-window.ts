@@ -647,8 +647,9 @@ export function createBrowserWindowShell(options: {
         okUnsent.answered = 'ok-read-stopped'
         return false
       }
-      /** The page's writes so far in this run (held or refused by the gate). */
+      /** The page's writes so far in this run (held or refused by the gate), and those of them carrying a file. */
       let pageWrites = 0
+      let fileWrites = 0
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
@@ -761,7 +762,7 @@ export function createBrowserWindowShell(options: {
             decide: () => false, stopped, dismissDialogs: true,
             onDialog: (kind, message, on) => answerDialog(kind, message, on, stopped),
             readAfterOk,
-            onPageWrite: () => { pageWrites++ },
+            onPageWrite: file => { pageWrites++; if (file) fileWrites++ },
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
               // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
@@ -1116,16 +1117,20 @@ export function createBrowserWindowShell(options: {
           if (typeof nodeId !== 'number') return no('moved')
           if (!page.still()) return lost()
           actedOnPage = true
+          const sentBefore = fileWrites
           const undo = hold(at.field)
           if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [real], nodeId }))) { undo(); return no('failed') }
           const size = (await fs.promises.stat(real).catch(() => null))?.size
-          if (size === undefined || (await inWorld(browseFileHeldScript(ref, path.basename(real), size), page.contents)) !== true) {
-            // Not where it was meant to go (the page moved its fields meanwhile): taken out again, never left in another field.
+          const stayed = size !== undefined && (await inWorld(browseFileHeldScript(ref, path.basename(real), size), page.contents)) === true
+          await settle(signal, false)
+          // A page that sends a file as it is chosen may empty its field at once: the file is then with a write the run
+          // holds, built from the copy kept for this field, so it is not let go. Nothing sent: the field is not where it was
+          // meant to go (the page moved its fields meanwhile), so it is taken out again, never left in another field.
+          if (!stayed && fileWrites === sentBefore) {
             await pageDebugger.command('DOM.setFileInputFiles', { files: [], nodeId })
             undo()
             return no('moved')
           }
-          await settle(signal, false)
           if (browseReady()) return { ok: true as const, field: at.field }
           await pageDebugger.command('DOM.setFileInputFiles', { files: [], nodeId })
           undo()

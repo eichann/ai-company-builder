@@ -416,7 +416,7 @@ export interface BrowserWriteView {
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; shots?: PressShot[] }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; again?: true; shots?: PressShot[] }
   /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
   picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
@@ -556,6 +556,7 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}), ...(i.leftOut === true ? { leftOut: true as const } : {}), ...(i.wrongField === true ? { wrongField: true as const } : {}) })
   }
   if (p.unplanned !== undefined && p.unplanned !== true) return null
+  if (p.again !== undefined && p.again !== true) return null
   // Pictures out of shape drop the card whole: a send is never pressed with a file the person was to see left unsaid.
   if (p.shots !== undefined && !(Array.isArray(p.shots) && p.shots.length <= 10)) return null
   const shots: PressShot[] = []
@@ -568,5 +569,5 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     if (keptUnshown(view) && !(warnings as string[] | undefined)?.length) return null
     shots.push({ name: shot.name, view, ...(warnings ? { warnings: warnings as string[] } : {}) })
   }
-  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(shots.length > 0 ? { shots } : {}) }
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(p.again ? { again: true as const } : {}), ...(shots.length > 0 ? { shots } : {}) }
 }

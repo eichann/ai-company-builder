@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
-import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
+import { attachContentType, BROWSER_ATTACH_LIMITS, unreviewedRunRefusal, type AttachedFile } from '../../../shared/browser-attach'
 import { readCompanyFile } from '../../company-file'
 import { isKeptRef, keptSendName, keptViewSize, KEPT_VIEW_LIMITS, type KeptReader } from '../../../shared/browser-kept'
 import { keptView, type KeptViewers } from './kept-view'
@@ -18,6 +18,7 @@ import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
 export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
+  | 'limited' | 'unreviewed-service'
   | PickedRefusal
 
 /**
@@ -120,8 +121,12 @@ export interface RunAttachments {
   dispose(): Promise<void>
 }
 
-/** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader; /** What shows a kept file on the card. */ viewers?: KeptViewers }): RunAttachments {
+/**
+ * `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it.
+ * `unreviewed`: no company Skill stands behind the run: only what `unreviewedRunRefusal` lets go is taken, and the card
+ * is given each file's picture.
+ */
+export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader; /** What shows a kept file on the card. */ viewers?: KeptViewers; unreviewed?: boolean }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
@@ -156,6 +161,14 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     return { name, type, bytes: own.bytes, sha256, folder: '', modified: own.modified, kept: { origin: own.origin, view } }
   }
 
+  /** A company file with what the card shows of it; nothing of it when it cannot be shown (the card's row says which file). */
+  async function pictured(file: AttachedFile): Promise<AttachedFile> {
+    const view = await keptView(file.type, file.bytes, deps.viewers ?? {})
+    if ('unseen' in view || shown + keptViewSize(view) > KEPT_VIEW_LIMITS.run) return file
+    shown += keptViewSize(view)
+    return { ...file, view }
+  }
+
   /** The private folders, asked once per run (the first file that needs them). */
   let privates: ReadonlyArray<{ path: string; viewerCount: unknown }> | null | undefined
   /**
@@ -186,7 +199,12 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     const readers = await readersOf(read1.folder)
     if (readers === null) return { ok: false, why: 'offline' }
     if (readers === 'not-listed') return { ok: false, why: 'not-listed' }
-    const file: AttachedFile = readers === undefined ? read1 : { ...read1, readers }
+    let file: AttachedFile = readers === undefined ? read1 : { ...read1, readers }
+    if (deps.unreviewed) {
+      const no = unreviewedRunRefusal(file)
+      if (no !== null) return { ok: false, why: no }
+      if (!file.kept) file = await pictured(file)
+    }
     // A kept file's reference says its source and time: the operator is not told it (it could type it into the page).
     return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: privateFoldersOf(read1.folder), ...(file.kept ? { alsoWords: [companyPath, companyPath.slice(companyPath.indexOf(':') + 1)] } : {}) } }
   }
@@ -205,6 +223,8 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
 
   async function preparePickedNow(id: string, signal?: AbortSignal): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
     if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
+    // Refused before a copy is made of it (`unreviewedRunRefusal`: every picked file).
+    if (deps.unreviewed) return { ok: false, why: 'unreviewed-service' }
     if (!deps.picked) return { ok: false, why: 'not-picked' }
     const got = await deps.picked(id, signal).catch(() => ({ ok: false as const, why: signal?.aborted ? 'cancelled' as const : 'copy-offline' as const }))
     if (!got.ok) return got
