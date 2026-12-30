@@ -1,9 +1,12 @@
 // A new window one of the company's sites asks for, to a page of another of them (a receipt the payment site shows on its
 // own host, say). The asking window refuses it as ever; the address is kept here, in memory, and the other site's own window
-// opens it once, under the AI's read gate, for the consultation that met it. One window is still one site.
+// opens it once, under the AI's read gate, for the consultation that met it (the app does not also ask for it as a file:
+// detour-file.ts). One window is still one site.
 //
 // The address is the asking page's choice: a window that may write or is the person's is never given it, the consultation's
-// AI is told the other site's name alone, it is not logged or sent, and the window opened for it is closed with its read.
+// AI is told the other site's name alone, the address is not handed to it or recorded as written (the run log keeps a page's
+// path shape, as for any page), and the window opened for it is closed with its read. The operator AI that reads the page
+// there is shown the page's address with it.
 // Once it cannot be opened (too old, already used, forgotten), that consultation's next read of the site is refused once
 // with the reason, so the site's start page is not taken for the page that was asked for.
 import { BROWSER_BROWSE_WORDS as W, type BrowserBrowseSurface } from '../../../shared/browser-browse'

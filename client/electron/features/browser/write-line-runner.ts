@@ -335,6 +335,7 @@ export function createBrowserWriteRunner(deps: BrowserWriteRunnerDeps) {
           let outcome: BrowserWriteOutcome
           try {
             outcome = await surface.write({ method: request.method, path: request.path, contentType: request.contentType, body: request.body }, {
+              stopped: () => deps.stopped(companyId),
               // StepsLife.tla AppAsksPermit: the write session is prepared; now write k's permit (once, no retry).
               async ready() {
                 const why2 = abort()

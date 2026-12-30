@@ -439,3 +439,11 @@ test('a second consultation\'s refused read of the asking site leaves the first 
   await busy({ companyId: 'c1', conversationId: 'talk-2', site: PAY })
   assert.equal(w.browser.otherSite.claim('c1', PAY, 'talk-1', 0)?.to, BILL)
 })
+
+test('the window is told its new window was kept only where a read of that site will take it', () => {
+  const w = world()
+  assert.equal(w.windows[0]!.spec.onElsewhere!(MARK), true)
+  assert.equal(w.windows[0]!.spec.onElsewhere!('https://files.example.org/r'), false, 'no listed site')
+  w.browser.policyAnswered('c1', { ...policy([PAY, BILL]), browserLevels: [{ host: BILL, level: 'none' }] } as AgentPolicy)
+  assert.equal(w.windows[0]!.spec.onElsewhere!(MARK), false, 'not for this member')
+})

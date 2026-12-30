@@ -70,7 +70,7 @@ export interface BrowserWindowSpec {
    */
   startAt?: () => string | null
   /** A press asked for a new window on an address that is not this site's: refused here, told to whoever may open it. */
-  onElsewhere?: (url: string) => void
+  onElsewhere?: (url: string) => boolean
 }
 
 export interface BrowserWindowHandle {
@@ -310,7 +310,9 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         ...(only ? { startAt: only.startAt } : {}),
         onElsewhere: url => {
           const to = otherSiteOf(sitesOf(companyId) ?? [], host, url)
-          if (to && deps.userId() === user && !notForMember.get(keyOf(user, companyId))?.has(to)) asks.asked(user, companyId, host, to, url)
+          if (!to || deps.userId() !== user || notForMember.get(keyOf(user, companyId))?.has(to)) return false
+          asks.asked(user, companyId, host, to, url)
+          return true
         },
         onBlocked: found => reportBlocked(user, companyId, host, found),
         onClosed: () => { cameBack(entry); if (windows.get(partition) === entry) windows.delete(partition) },

@@ -279,11 +279,12 @@ function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promis
     async frameReport(_c, _r, body) { calls.push(`report ${body.write} ${body.result}${body.created !== undefined ? ` created=${body.created}` : ''}`); return over.report ? over.report() : { kind: 'ok', value: {} } },
   }
   let going = true
+  let stopped = false
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stopped: () => stopped, stepsSoFar: () => 0,
     ...(over.thisTime ? { thisTime: over.thisTime } : {}), ...(over.readAgain ? { readAgain: over.readAgain } : {}),
   })
-  return { writer, calls, stop: () => { going = false } }
+  return { writer, calls, stop: () => { going = false }, press: () => { stopped = true } }
 }
 
 const ok201 = () => ({ status: 201, body: '{"id":4242}', headers: [['content-type', 'application/json'], ['Set-Cookie', 'rotated=1'], ['set-cookie', 'other=2']] as Array<[string, string]> })
@@ -2822,7 +2823,7 @@ test('targets: an open segment this run made, or one the person allowed, goes wi
     async frameReport() { return { kind: 'ok', value: {} } },
   }
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, api, going: () => true, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, api, going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [frame({ frame: 1, path: '/plans', max: 1, left: 1 }), frame({ frame: 2, path: '/plans/{n}/items', max: 4, left: 4 })],
     promise: () => ({
       state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, added), digest,
@@ -2874,7 +2875,7 @@ test('sent is not done: a refused write is "not saved" only when its address, re
     const reports: Array<{ result: string; checked?: string }> = []
     const site: Site = { requests: [], answer: () => ({ status: 422, body: '{}' }) }
     const writer = createFrameWriter({
-      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stepsSoFar: () => 0, frames: [frame({ max: 2, left: 2 })],
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0, frames: [frame({ max: 2, left: 2 })],
       api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport(_c, _r, body) { reports.push(body); return { kind: 'ok', value: {} } } },
       readAgain: async () => readAgain,
       promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
@@ -3197,7 +3198,7 @@ test('the page after a send speaks only for a send answered before the look bega
       async framePermit() { return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: '', validMs: 5000 } } as BrowserLinesAnswer },
       async frameReport(_c: string, _r: string, body: { result: string }) { calls.push(body.result); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     } as unknown as FrameWritesApi
-    const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })], api, going: () => true, stepsSoFar: () => 0, lookedAfter: async () => now })
+    const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })], api, going: () => true, stopped: () => false, stepsSoFar: () => 0, lookedAfter: async () => now })
     return { calls, site, writer, save: (path = '/coupons') => writer.hold(held(site, 'POST', path, FORM, 'name=a')) }
   }
   const { calls, writer, save } = world()
@@ -3779,7 +3780,7 @@ test('looking at the site\'s account fails: that is unreadable, never the same a
   const site: Site = { requests: [], answer: ok201 }
   let permits = 0
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 1, left: 1 })], going: () => true, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 1, left: 1 })], going: () => true, stopped: () => false, stepsSoFar: () => 0,
     api: { framePermit: async () => { permits++; return { kind: 'no-answer' } }, frameReport: async () => ({ kind: 'ok', value: {} }) },
     accountStop: async () => { throw new Error('gone') },
   })
@@ -4006,7 +4007,7 @@ test('事前テスト: a second write held while the check is asked is never jud
   const writer = createFrameWriter({
     companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })],
     api: { framePermit: async () => ({ kind: 'no-answer' }), frameReport: async () => ({ kind: 'ok', value: {} }) },
-    going: () => true, stepsSoFar: () => 0,
+    going: () => true, stopped: () => false, stepsSoFar: () => 0,
     trial: async (q) => {
       asked.push(q.frame)
       if (asked.length === 1) second = writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"二つ目"}'))
@@ -4733,4 +4734,16 @@ test('the number a site answered to a list\'s row is that row\'s alone: not kept
   })
   await t.run
   assert.deepEqual([t.seen[0].done.length, kept], [1, 0])
+})
+
+test('the held write on its way is given the stop, apart from the run no longer going', async () => {
+  const { writer, press } = writerWorld([frame({ max: 1, left: 1 })])
+  const one = held({ requests: [], answer: ok201 }, 'POST', '/coupons', FORM, 'name=a')
+  let given: BrowserWriteSteps | undefined
+  const send = one.send.bind(one)
+  one.send = async (steps, ...rest) => { given = steps; return send(steps, ...rest) }
+  await writer.hold(one)
+  assert.equal(given!.stopped(), false)
+  press()
+  assert.equal(given!.stopped(), true)
 })

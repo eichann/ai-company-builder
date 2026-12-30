@@ -220,7 +220,7 @@ export function createBrowserWindowShell(options: {
         refused: () => {},
       }
       // Set once the page is there to be operated (below): nothing of it asks for a window before.
-      let beside: (details: Electron.HandlerDetails) => SecondWindow | null = () => null
+      let beside: (details: Electron.HandlerDetails) => SecondWindow | 'kept' | null = () => null
       const win = site.window({
         ...SITE_WINDOW_SIZE,
         minWidth: SITE_WINDOW_MIN.width,

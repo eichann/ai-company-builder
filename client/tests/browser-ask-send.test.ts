@@ -26,7 +26,7 @@ function world(o: { frames?: WorkFrame[]; answer?: 'pressed' | 'denied'; server?
   const asked: BrowserFrameRequest[] = []
   const permits: Array<{ frame: number; press?: unknown }> = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [PLANNED]).map(f => ({ ...f })), going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [PLANNED]).map(f => ({ ...f })), going: () => true, stopped: () => false, stepsSoFar: () => 0,
     api: {
       async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
       async frameReport() { return { kind: 'ok', value: {} } },

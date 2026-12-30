@@ -39,8 +39,8 @@ function receiver(now?: () => number) {
 }
 
 /** A reading run at the window; `press`: what the page does when the AI presses its one button. */
-async function reading(files: BrowserFileDoor = receiver().door, work?: BrowserWorkHooks, answers?: Answers) {
-  const w = await opened()
+async function reading(files: BrowserFileDoor = receiver().door, work?: BrowserWorkHooks, answers?: Answers, spec: Parameters<typeof opened>[0] = {}) {
+  const w = await opened(spec)
   let does: (contents: Fake.FakeContents) => void = () => {}
   const script: Record<string, unknown> = {
     [BROWSER_SNAPSHOT_SCRIPT]: { address: 'https://op.test/', elements: [{ ref: 1, role: 'button', name: '出力' }] },
@@ -221,4 +221,39 @@ void test('giving a press up is heard while the session is still being made read
   assert.equal(await Promise.race([r.outcome(), new Promise(resolve => setTimeout(() => resolve('still waited for'), 2_000))]), null)
   assert.equal(engine.elsewhere.length, 0)
   w.window.close()
+})
+
+void test('a new window kept for another site\'s read is not also asked for as a file; one nobody keeps still is', async () => {
+  for (const kept of [true, false]) {
+    engine.network.answers = () => file
+    engine.elsewhere.length = 0
+    const told: string[] = []
+    const r = receiver()
+    const w = await reading(r.door, undefined, undefined, { onElsewhere: url => { told.push(url); return kept } })
+    await w.press(popsUp())
+    assert.deepEqual(told, [AWAY])
+    if (kept) assert.deepEqual(engine.elsewhere, [], 'the other site\'s window reads it, once')
+    else assert.equal(await r.outcome(), 'file-received')
+    w.window.close()
+  }
+})
+
+void test('the same press asking twice for a new window whose address was kept asks for no file either', async () => {
+  engine.network.answers = () => file
+  const told: string[] = []
+  const w = await reading(receiver().door, undefined, undefined, { onElsewhere: url => { told.push(url); return true } })
+  await w.press(contents => { popsUp()(contents); popsUp()(contents) })
+  assert.deepEqual([told, engine.elsewhere], [[AWAY], []])
+  w.window.close()
+})
+
+void test('a move or a redirect to another host still brings its file, whatever a new window there would be kept for', async () => {
+  for (const [name, then] of [['move', moves()], ['redirect', redirects()]] as const) {
+    engine.network.answers = () => file
+    const r = receiver()
+    const w = await reading(r.door, undefined, undefined, { onElsewhere: () => true })
+    await w.press(then)
+    assert.equal(await r.outcome(), 'file-received', name)
+    w.window.close()
+  }
 })
