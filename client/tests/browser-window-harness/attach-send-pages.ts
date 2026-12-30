@@ -44,6 +44,11 @@ export function shapes(name: string): Shape {
     'chooser-made': () => onPick(`const input = document.createElement('input'); input.type = 'file'; input.onchange = () => post('${u}', form(['doc', input.files[0]])); input.click()`),
     drop: () => onDrop(`post('${u}', form(['doc', file]))`),
     'button-without-chooser': () => onPick(''),
+    // A zone that keeps the last file dropped, sent afterwards: the second put there is the one that goes.
+    'drop-again': () => ({
+      ...onDrop('window.kept = file'), send: 'go',
+      script: `${onDrop('window.kept = file').script}; window.go = () => post('${u}', form(['doc', window.kept]))`,
+    }),
     form: () => ({
       send: 'go',
       html: `<form method="post" enctype="multipart/form-data" action="${u}"><input name="note" value="memo" aria-label="メモ">${FIELD}<button>送る</button></form>`,
@@ -62,7 +67,7 @@ export function shapes(name: string): Shape {
   return { ...shape, script: `${HELPERS}\n${shape.script}` }
 }
 
-export const SHAPES = ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'two-empty', 'chooser', 'chooser-made', 'drop', 'button-without-chooser']
+export const SHAPES = ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'two-empty', 'chooser', 'chooser-made', 'drop', 'drop-again', 'button-without-chooser']
 
 export const page = (name: string): string => {
   const s = shapes(name)

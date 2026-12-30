@@ -70,7 +70,7 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
-for (const name of ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'chooser', 'chooser-made', 'drop']) {
+for (const name of ['form', 'on-select', 'hidden-field', 'renamed', 'clears-field', 'chooser', 'chooser-made', 'drop', 'drop-again']) {
   test(`${name}: the site gets the real file once, after a press of a card that names it`, { skip }, () => {
     const row = rows[name]!
     assert.equal(row.error, undefined, row.error)

@@ -652,8 +652,6 @@ export function createBrowserWindowShell(options: {
       let fileWrites = 0
       /** Waiting for the chooser the app's own press opens (`attach`); null: every chooser is refused. */
       let chooser: ((backendNodeId: number) => void) | null = null
-      /** Places a file went that have no field name: a key of each, which no declared field is. */
-      let unnamed = 0
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
@@ -1113,7 +1111,8 @@ export function createBrowserWindowShell(options: {
           if (!real) return no('failed')
           /** The file held for a place with no field name, then put there by `put`; let go when that was not done. */
           const unnamedPlace = async (field: string, put: () => Promise<boolean>) => {
-            const key = field || `\u0000${++unnamed}`
+            // No field name: kept under where it was put (a key no declared field is), so another file put there replaces it.
+            const key = field || `\u0000${JSON.stringify(target)}`
             actedOnPage = true
             const undo = hold(key)
             if (!(await put())) { undo(); return no('failed') }

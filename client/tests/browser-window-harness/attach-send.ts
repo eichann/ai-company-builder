@@ -39,6 +39,7 @@ setTimeout(() => { writeResult({ ...result, error: `the harness timed out at ${s
 // The person's file: fictional, and every byte of it recognisable.
 const MARK = 'REAL-CONTENT-OF-THE-FILE\n'
 const COMPANY_FILE = 'docs/見本.txt'
+const EARLIER_FILE = 'docs/前の案.txt'
 
 /** What reached the server: how often the file's real bytes are in it, never the bytes themselves. */
 const hits: Array<{ path: string; real: boolean }> = []
@@ -109,6 +110,11 @@ async function run(name: string, deny: boolean, i: number) {
       if (!element) throw new Error('nothing listed to put the file to')
       target = element.ref
     }
+    if (name === 'drop-again') {
+      const earlier = await files.prepareSend(EARLIER_FILE)
+      if (!earlier.ok) throw new Error(`the file was not prepared: ${earlier.why}`)
+      await browse.attach!(target, earlier.prepared.standIn, signal, f => files.keep(earlier.prepared, f))
+    }
     out.attach = await browse.attach!(target, made.prepared.standIn, signal, f => files.keep(made.prepared, f))
     if (shape.send === 'go') void win.webContents.executeJavaScript('go()', true).catch(() => {})
     for (const until = Date.now() + 15_000; Date.now() < until && writer.records().length === 0;) await wait(200)
@@ -130,6 +136,7 @@ app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   fs.mkdirSync(path.join(dir, 'company', 'docs'), { recursive: true })
   fs.writeFileSync(path.join(dir, 'company', COMPANY_FILE), MARK.repeat(2800))
+  fs.writeFileSync(path.join(dir, 'company', EARLIER_FILE), 'an earlier draft\n')
   fs.mkdirSync(path.join(dir, 'stand-ins'), { recursive: true })
   startServer()
   const rows: Record<string, unknown> = {}
