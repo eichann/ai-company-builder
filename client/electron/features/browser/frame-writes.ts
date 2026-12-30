@@ -75,7 +75,7 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write to be shown on the card (those the app keeps; every pictured one of an unreviewed run). */ kept?: AttachedFile[]; shots?: PressShot[] }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; /** This run already sent a write to this target whose card read the same: the card says so. */ again?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write to be shown on the card (those the app keeps; every pictured one of an unreviewed run). */ kept?: AttachedFile[]; shots?: PressShot[] }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -319,6 +319,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   const madeAll = new Set<string>()
   /** The rows of the last write that reached the site, when it took it: what a card with nothing of its own to show tells. */
   let lastSent: PressCardItem[] | null = null
+  /** What each write this run got through looked like to the person: its target, its card's rows and its files' contents. */
+  const sentCards = new Set<string>()
   /** What the person let go though it was not shown to them before (`UnseenField.id`). */
   const settled = new Set<string>()
   /** What the done sends left empty of the given values. */
@@ -614,6 +616,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const byList = holder !== null && frame.listed === true && frame.files === undefined
     let headings: ReadonlyMap<string, BrowserFieldHeading> | null = null
     let attached: PressCardItem[] = []
+    let cardSeen: string | null = null
     if (frame.confirm === 'person') {
       const fingerprint = pressPort && !byList ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
       if (frame.showAll && held.page) {
@@ -656,10 +659,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: (pressPort || byList) && promise ? 'unreadable' : 'no-permit' }, 'refused')
         return fail
       }
+      cardSeen = JSON.stringify([shape.method, shape.path, (rows ?? []).map(r => [r.label, r.value]), (built?.files ?? []).map(f => f.file.sha256)])
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), ...(sentCards.has(cardSeen) ? { again: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -800,6 +804,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (kind === 'unknown') halt('in-doubt')
     const tell = async (result: typeof kind, signedOut = false): Promise<void> => {
       lastSent = result === 'done' ? told : null
+      if (result === 'done' && cardSeen !== null) sentCards.add(cardSeen)
       if (result === 'done') sentEmpty = sentEmptyAfter(sentEmpty, shape, deps.given ?? [], unseenEmpty ? headings : null)
       // What it made, when a later frame may write only to that (a done write of such a frame; none read → none kept) — and,
       // with the run's promise (a server that keeps ids of every frame), what any done write made: a target this run made. An

@@ -1307,10 +1307,10 @@ const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl
 // A PDF's pages as pictures: for a mail's card, and a browser send's.
 const pdfPages = createPdfPagesShell()
 // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
-const browserAttachments = (companyId: string, companyRoot: string | null, run?: { unreviewed: boolean }) => {
+const browserAttachments = (companyId: string, companyRoot: string | null, run: { unreviewed: boolean }) => {
   fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
   return createRunAttachments({
-    companyRoot, tempRoot: browserStandInRoot(), unreviewed: run?.unreviewed === true,
+    companyRoot, tempRoot: browserStandInRoot(), unreviewed: run.unreviewed,
     // A file the member picked in a connected service: the server copies it with their own permission.
     picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
     kept: (ref, max) => keptFiles.read(companyId, ref, max),
@@ -1321,8 +1321,10 @@ const browserAttachments = (companyId: string, companyRoot: string | null, run?:
     },
   })
 }
+// Files read as tables, never put into a page: no run's rule of what may be sent applies.
+const browserTableFiles = (companyId: string, companyRoot: string | null) => browserAttachments(companyId, companyRoot, { unreviewed: false })
 // The tables a member gives by their own hand, beside what the AI says of them.
-const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
+const memberGiven = createMemberGiven({ files: browserTableFiles, readTable: readCsvTable, makerOf: madeFiles.makerOf })
 onSignOut.forget(() => memberGiven.clear())
 // What an operator still at work asks the member, and their reply (this app run's memory only).
 const operatorQuestions = createOperatorQuestions({ userId: session.userId })
@@ -1822,7 +1824,7 @@ app.whenReady().then(async () => {
         available: browserWorks.available, work: browserForRecord.work(workWithCarried(browserWorks.work, browserCarried, session.userId)),
         carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
         said: memberGiven.said,
-        list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
+        list: startListFromFile({ lists: browserLists, files: browserTableFiles, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
         keepAnswers: (companyId, conversationId, answers) => browserCarried.keepAnswers({ userId: session.userId() ?? '', companyId, conversationId }, answers),
       },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):

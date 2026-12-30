@@ -646,3 +646,10 @@ test('the card of such a send says the site may take the file at once', () => {
   assert.match(attachCardItem('添付ファイル', approvedFile, true).value, /サイトはすぐ取り込むことがあります/)
   assert.doesNotMatch(attachCardItem('契約書', approvedFile).value, /すぐ取り込む/)
 })
+
+test('the app tells each run\'s files whether a company Skill stands behind it: the value is the run\'s, never a fixed one', () => {
+  const main = fs.readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const browserAttachments = \(companyId: string, companyRoot: string \| null, run: \{ unreviewed: boolean \}\) =>/)
+  assert.match(main, /unreviewed: run\.unreviewed,/)
+  assert.match(main, /attachments: browserAttachments,/)
+})

@@ -4845,3 +4845,23 @@ test('a one-off request with files says so at the start and takes only unreviewe
   await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
   assert.deepEqual([asked, starts.map(b => (b as { attach?: number }).attach)], [[false], [undefined]])
 })
+
+test('a card that reads the same as one this run already sent to the same target says so, and only then', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  let attached = file
+  const asked: Array<{ again?: true }> = []
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+    frames: [frame({ confirm: 'person', showAll: true, anyFile: true, max: 4, left: 4 })],
+    api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+    promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+    press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async q => { asked.push(q); return { kind: 'pressed', seq: asked.length } } }),
+    attachments: () => new Map([['doc', attached]]),
+  })
+  const bodies: Uint8Array[] = []
+  for (let i = 0; i < 2; i++) assert.equal((await writer.hold(heldFile('doc', bodies))).kind, 'fulfill', JSON.stringify(writer.records()))
+  // The same name and row, other contents: not the same thing.
+  attached = { ...file, sha256: 'c'.repeat(64) }
+  assert.equal((await writer.hold(heldFile('doc', bodies))).kind, 'fulfill')
+  assert.deepEqual(asked.map(a => a.again === true), [false, true, false])
+})

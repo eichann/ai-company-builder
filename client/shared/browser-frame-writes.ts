@@ -1684,6 +1684,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNoFields: 'この送信に、見せられる欄はありません',
   /** A send the plan did not name: the line on its card, its button, and what stands for a body with nothing to show. */
   pressUnplanned: '計画になかった送信です。送り先を確かめてください。',
+  pressSameAgain: 'この仕事では、このカードと同じ内容を同じ送り先へすでに一度送っています。もう一度押すと、2回送ります。',
   pressUnplannedVerb: '送る',
   pressAddressOnly: '送り先で確かめてください',
   pressBefore: 'この作業がサイトへ直前に送った分を、下に出します。それより前に送った分は出ていません',
