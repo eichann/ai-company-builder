@@ -3,6 +3,7 @@
 // there, asked, and answering, in the Linux run of a pull request. It records and never acts: no window, no network. What a
 // browser engine does with those answers is the real Electron's to show (tests/browser-window-electron.test.ts).
 import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import vm from 'node:vm'
 
 type Listener = (...args: never[]) => unknown
@@ -242,10 +243,45 @@ export class BrowserWindow extends EventEmitter {
 
 /** A request of main's own: `answers` is told of each as it is ended, and gives the site's answer. */
 export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string; headers: Record<string, string> }
-interface FakeAnswer { status: number; headers: Record<string, string | string[]>; body: string }
-export const network: { answers: (request: FakeRequest) => FakeAnswer } = { answers: () => ({ status: 200, headers: {}, body: '' }) }
+interface FakeAnswer { status: number; headers: Record<string, string | string[]>; body: string; /** Elsewhere only: the body breaks off. */ cutOff?: boolean }
+export const network: { answers: (request: FakeRequest) => FakeAnswer | Promise<FakeAnswer> } = { answers: () => ({ status: 200, headers: {}, body: '' }) }
+/** A request for a file elsewhere, as it was made. */
+export const elsewhere: Array<FakeRequest & { referrerPolicy?: string; cache?: string; aborted: boolean; hops: string[] }> = []
+/**
+ * As measured on the real one (a windowless script, Electron 45): the session's request hook is asked about every address,
+ * a refused one is an error, a redirect goes on only when followed, the body waits for its reader, and nothing more is told
+ * of an aborted answer.
+ */
+function requestElsewhere(options: Omit<FakeRequest, 'headers'> & { referrerPolicy?: string; cache?: string }) {
+  const made = new EventEmitter() as EventEmitter & Record<string, Listener>
+  const asked = { ...options, headers: {} as Record<string, string>, aborted: false, hops: [] as string[] }
+  elsewhere.push(asked)
+  let followed = false
+  const go = async (url: string): Promise<void> => {
+    if (asked.aborted) return
+    if ((await options.session.asks({ url, method: options.method, resourceType: 'other' })).cancel) { made.emit('error', new Error('ERR_BLOCKED_BY_CLIENT')); return }
+    asked.hops.push(url)
+    const answer = await network.answers({ ...asked, url })
+    if (asked.aborted) return
+    if (answer.status >= 300 && answer.status < 400) {
+      followed = false
+      made.emit('redirect', answer.status, 'GET', String(answer.headers.location), answer.headers)
+      if (followed) await go(String(answer.headers.location))
+      return
+    }
+    const body = new PassThrough()
+    made.emit('response', Object.assign(body, { statusCode: answer.status, headers: answer.headers }))
+    if (answer.cutOff) { body.write(answer.body); setImmediate(() => body.emit('error', new Error('ERR_CONTENT_LENGTH_MISMATCH'))) } else body.end(answer.body)
+  }
+  made.setHeader = (name: string, value: string) => { asked.headers[name] = value }
+  made.followRedirect = () => { followed = true }
+  made.abort = () => { asked.aborted = true }
+  made.end = () => { void go(options.url) }
+  return made
+}
 export const net = {
   request(options: Omit<FakeRequest, 'headers'>) {
+    if (options.session.name.startsWith('acb-elsewhere:')) return requestElsewhere(options)
     const headers: Record<string, string> = {}
     const made = new EventEmitter() as EventEmitter & Record<string, Listener>
     made.setHeader = (name: string, value: string) => { headers[name] = value }

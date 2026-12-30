@@ -13,13 +13,14 @@ import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
 import { OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
-  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
+  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, BROWSER_BROWSE_CARD_WORDS, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
   type BrowserBrowseSurface,
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi, localMinute } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
 import { readingWordsForAi } from '../../../shared/browser-reading'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
+import type { BrowserCard } from '../../../../shared/core/browser-card'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
@@ -30,7 +31,7 @@ import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
 import type { KeptFiles } from './keep-received'
-import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL, keptWordsForAi } from '../../../shared/browser-file-words'
+import { FILE_NOTE, fileCardNote, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL, keptWordsForAi } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage, signInPlace } from './page-operation'
 import { readPageValues } from './page-values'
@@ -351,8 +352,11 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const shown = file?.read ? file.read.labels : items
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
+      /** Why no file came, where the card can say more than that none did. */
+      const why = file ? fileCardNote(file.last) : null
+      const saying = (card: BrowserCard): BrowserCard => (why ? { ...card, notes: card.notes.map(n => (n === BROWSER_BROWSE_CARD_WORDS.fileLost ? why : n)) } : card)
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file && file.last !== 'file-kept' ? { fileLost: true } : {}), ...(files ? keptOnCard(files.kept()) : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: saying(browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file && file.last !== 'file-kept' ? { fileLost: true } : {}), ...(files ? keptOnCard(files.kept()) : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) })),
         ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
         readAt, siteLabel: host, trail: [trail.view()],
         ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),

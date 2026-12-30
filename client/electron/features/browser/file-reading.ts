@@ -100,6 +100,8 @@ export function createFileReading(o: {
     try {
       const said = await receiver.outcome(patient)
       if (said === null) return null
+      // Another site that gave nothing handed out no file: what an earlier press brought stands.
+      if (said === 'moved-to-another-site-and-no-file-came-from-it' && last !== null) return said
       // One that did not come after one that did: the operator asked for another, and the earlier one is no answer.
       if (said !== 'file-received') count = reading = keeping = null
       last = said === 'file-received' ? keeping ?? wordOf(count!) : said

@@ -8,9 +8,10 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  RECEIVE_LIMITS as L, type ArrivingFile, type BrowserDownloadWord, type BrowserFileDoor, type DownloadFrom, type ReadableFileKind, type SiteRead,
+  RECEIVE_LIMITS as L, type ArrivingFile, type BrowserDownloadWord, type BrowserFileDoor, type DownloadFrom, type ElsewhereFetch, type ReadableFileKind, type SiteRead,
 } from '../../../shared/browser-receive'
 import { logCode, safeLog, type SafeLog } from '../../app-log'
+import { detourItem } from './detour-file'
 
 /** How often one on its way is looked at. */
 const WATCH_MS = 100
@@ -169,6 +170,8 @@ interface Press {
   person: boolean
   /** A download came for it, received or not: there is no other. */
   spent: boolean
+  /** The one time another host was asked for its file (`elsewhere`); `waiting`: it has not answered. */
+  away: { stop: AbortController; waiting: boolean } | null
 }
 interface Arrival {
   name: string
@@ -220,6 +223,10 @@ export function createFileReceiver(deps: {
   /** Whether what happens now can be of that press: at once, or later when its page is at work with an answer of the site's. */
   const ofPress = (p: Press) => now() - p.at <= (p.asked ? L.startMs : L.answerMs)
 
+  /** What any file is held to, however it was asked for. */
+  const beyondLimits = (item: ArrivingFile): BrowserDownloadWord | null =>
+    (item.getTotalBytes() > L.bytes ? 'larger-than-100mb' : received >= L.perRun ? 'too-many-in-this-run' : null)
+
   /** Why this download is not the press's file; null: it is. */
   function whyNot(item: ArrivingFile, from: DownloadFrom, p: Press): BrowserDownloadWord | null {
     if (!p.windows.has(from.window)) return 'from-another-window'
@@ -234,8 +241,17 @@ export function createFileReceiver(deps: {
     if (now() - p.at > L.startMs) return 'started-too-late-after-the-press'
     const earlier = [...waiting.values()].some(w => w.url === start && w.press !== p)
     if (made ? !ofPress(p) : earlier || !p.reads.has(start)) return 'not-from-this-press'
-    if (item.getTotalBytes() > L.bytes) return 'larger-than-100mb'
-    return received >= L.perRun ? 'too-many-in-this-run' : null
+    return beyondLimits(item)
+  }
+
+  /** Begins to receive it, unless there is a reason not to or no place for it. */
+  function admit(item: ArrivingFile, why: BrowserDownloadWord | null): boolean {
+    if (why) { word = why; return false }
+    const place = store.place(deps.companyId)
+    if ('why' in place) { word = place.why; return false }
+    try { arrival = arrive(item, place) } catch { void place.remove(); word = 'cannot-receive-now'; return false }
+    word = null
+    return true
   }
 
   function arrive(item: ArrivingFile, { file, unsafe, look: lookSafe, remove }: { file: string; unsafe: AbortSignal; look(): void; remove(): Promise<void> }): Arrival {
@@ -294,12 +310,13 @@ export function createFileReceiver(deps: {
   const door: BrowserFileDoor = {
     over() {
       if (arrival) { arrival.end('something-else-done-before-it-was-received'); word = arrival.why; arrival = null }
+      press?.away?.stop.abort()
       press = null
     },
     press(window, by) {
       if (ended) return
       door.over()
-      press = { at: now(), windows: new Set([window]), reads: new Set(), asked: false, open: new Set(), answeredAt: -Infinity, own: by, person: now() - personAt < L.personMs, spent: false }
+      press = { at: now(), windows: new Set([window]), reads: new Set(), asked: false, open: new Set(), answeredAt: -Infinity, own: by, person: now() - personAt < L.personMs, spent: false, away: null }
     },
     opened(window) {
       if (press && now() - press.at <= L.answerMs) press.windows.add(window)
@@ -328,6 +345,29 @@ export function createFileReceiver(deps: {
       personAt = now()
       if (press) press.person = true
     },
+    elsewhere(window, fetch: ElsewhereFetch) {
+      const p = press
+      if (ended || !p || arrival || p.spent || p.away || p.person || !p.windows.has(window) || !ofPress(p)) return false
+      const stop = new AbortController()
+      // Reserved before anything is waited for: one per press, and nobody's once that press is.
+      const away: NonNullable<Press['away']> = { stop, waiting: true }
+      p.away = away
+      word = null
+      const watch = setInterval(() => { if (now() - p.at > L.startMs || !deps.current()) stop.abort() }, WATCH_MS)
+      watch.unref()
+      void fetch(stop.signal).catch(() => null).then(answer => {
+        clearInterval(watch)
+        away.waiting = false
+        // The run or that press is over, or the site's own download came for it.
+        if (ended || press !== p || p.spent) { stop.abort(); return }
+        if (p.person) { word = 'person-used-the-window'; stop.abort(); return }
+        if (!answer) { word = 'moved-to-another-site-and-no-file-came-from-it'; return }
+        p.spent = true
+        const item = detourItem(answer, () => stop.abort())
+        if (!admit(item, beyondLimits(item))) stop.abort()
+      })
+      return true
+    },
     take(item, from) {
       if (ended || !press) return false
       // A second one before the first is received (on its way, or not read to its end yet): neither, since nobody
@@ -335,18 +375,16 @@ export function createFileReceiver(deps: {
       if (arrival) { arrival.end('several-files-none-received'); return false }
       if (press.spent) return false
       press.spent = true
+      // The site's own download is the press's file: what was asked elsewhere for it is dropped.
+      press.away?.stop.abort()
       const why = whyNot(item, from, press)
       const start = withoutFragment(item.getURLChain()[0] ?? '')
       for (const [id, w] of waiting) if (w.url === start) waiting.delete(id)
-      if (why) { word = why; return false }
-      const place = store.place(deps.companyId)
-      if ('why' in place) { word = place.why; return false }
-      try { arrival = arrive(item, place) } catch { void place.remove(); word = 'cannot-receive-now'; return false }
-      word = null
-      return true
+      return admit(item, why)
     },
     end() {
       ended = true
+      press?.away?.stop.abort()
       press = null
       arrival?.end('stopped')
     },
@@ -384,7 +422,9 @@ export function createFileReceiver(deps: {
   /** The site has not answered the press yet; `patient`: nor has its page had the time to make a file of an answer. */
   const making = (p: Press, patient: boolean) => [...waiting.values()].some(w => w.press === p) || (patient && (p.open.size > 0 || now() - p.answeredAt <= L.answerMs))
   async function outcome(patient: boolean): Promise<BrowserDownloadWord | null> {
-    while (!ended && press && !press.spent && now() - press.at <= L.startMs && deps.current() && making(press, patient)) {
+    // Another host asked for it: until it answered or was given up (by `startMs`).
+    const asked = (p: Press) => !!p.away?.waiting && !p.spent
+    while (!ended && press && deps.current() && (asked(press) || (!press.spent && now() - press.at <= L.startMs && making(press, patient)))) {
       await new Promise(resolve => setTimeout(resolve, WATCH_MS))
     }
     const one = arrival

@@ -15,11 +15,12 @@ import {
   BROWSER_WORDS, frameSeenByPageGate, hostForLog, isReadMethod, isReadPreflight, navigationAllowed, offSite, onSignInHost, personBrowses, proxyHelperHosts, proxyLetsSockets, publicHostOf, refusedMoveWords, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
-import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
+import type { ArrivingFile, BrowserFileDoor, ElsewhereAnswer } from '../shared/browser-receive'
 import type { BrowserSessionRequest, BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { BROWSER_RECORDING_BODY_MAX } from '../shared/browser-recorder'
 import type { SendHold } from './browser-send-hold'
 import { startPublicProxy, type PublicProxy } from './browser-public-proxy'
+import { answeredFile, DETOUR_REDIRECTS, detourAllowed } from './features/browser/detour-file'
 import { BrowserNotSentError, createSessionLanes, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 
 const RUN_REQUEST_MS = 30_000
@@ -92,6 +93,49 @@ function sendOnce(ses: Session, r: SessionRequest, signal?: AbortSignal, beforeS
   })
 }
 
+/**
+ * The one request for a file on another host (features/browser/detour-file.ts): a GET through a session that holds nothing,
+ * without cookies, sign-in or referrer. Every address of it, the ones it is sent on to as well, passes the session's request
+ * hook before it leaves. Null: no file (nothing but a file's answer is read).
+ */
+function askForFile(ses: Session, url: string, signal: AbortSignal): Promise<ElsewhereAnswer | null> {
+  return new Promise(resolve => {
+    if (signal.aborted) { resolve(null); return }
+    let request: Electron.ClientRequest
+    try {
+      request = electronNet.request({ method: 'GET', url, session: ses, credentials: 'omit', redirect: 'manual', cache: 'no-store', referrerPolicy: 'no-referrer' })
+    } catch { resolve(null); return }
+    let answered = false
+    let hops = 0
+    const none = () => { resolve(null); request.abort() }
+    signal.addEventListener('abort', none, { once: true })
+    request.on('redirect', () => { if (++hops > DETOUR_REDIRECTS) none(); else request.followRedirect() })
+    request.on('response', response => {
+      answered = true
+      let cutOff = false
+      let ends: ((whole: boolean) => void) | null = null
+      const broken = () => { cutOff = true; ends?.(false) }
+      // Heard from the start: it may be cut before anybody reads it.
+      response.on('error', broken)
+      response.on('aborted', broken)
+      const file = answeredFile(response.statusCode, response.headers)
+      if (!file) { none(); return }
+      resolve({
+        ...file,
+        pipe(piece, end) {
+          ends = end
+          if (cutOff) { end(false); return }
+          response.on('data', piece)
+          response.on('end', () => end(true))
+        },
+      })
+    })
+    // After the answer began, the answer says how it ended (an abort would take that word away).
+    request.on('error', () => { if (!answered) none() })
+    request.end()
+  })
+}
+
 /** The body Chromium hands the request hook: plain bytes only (a file or a blob = unknown). */
 function uploadBody(data: Electron.UploadData[] | undefined): string | undefined {
   if (!data || data.length === 0) return undefined
@@ -133,6 +177,8 @@ export interface SessionState extends BrowserWindowState {
   sending: Set<number>
   /** The run that can receive a file a press brings (`receiveFiles`); null: every download is refused. The second window's is the first one's. */
   readonly files: BrowserFileDoor | null
+  /** One GET for a file on another host, through the site's own page-less session for that (`askForFile`). */
+  askElsewhere(url: string, signal: AbortSignal): Promise<ElsewhereAnswer | null>
 }
 /** The state as this file keeps it: which window has the session, and whether its page's gate is on, are written here alone. */
 type OwnedState = { -readonly [K in keyof SessionState]: SessionState[K] }
@@ -335,6 +381,57 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     }
   }
 
+  /**
+   * The session a file on another host is asked for through: nothing in it, every permission refused, only GETs to what
+   * `detourAllowed` allows, and every host through the proxy that connects to public addresses alone.
+   */
+  function elsewhereSession(partition: string): OwnedState['askElsewhere'] {
+    let ready: Session | null = null
+    return async (url, signal) => {
+      try {
+        // The window's own state: there from the moment anything can ask.
+        const state = states.get(partition)!
+        if (!ready) {
+          const ses = session.fromPartition(`acb-elsewhere:${partition}`)
+          ses.webRequest.onBeforeRequest((details, callback) => {
+            const ok = details.method === 'GET' && detourAllowed(state, details.url)
+            if (!ok) refuse(state, hostForLog(details.url), 'file-elsewhere')
+            callback({ cancel: !ok })
+          })
+          ses.setPermissionRequestHandler((_c, _p, callback) => callback(false))
+          ses.setPermissionCheckHandler(() => false)
+          ready = ses
+        }
+        await ready.clearStorageData()
+        await ready.clearCache()
+        await ready.clearAuthCache()
+        await ready.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${(await publicProxy(state)).port}`, proxyBypassRules: '<-loopback>' })
+        return await askForFile(ready, url, signal)
+      } catch {
+        return null
+      }
+    }
+  }
+
+  /**
+   * A move or a new window of a page the AI operates, refused just now: while that window's gate holds it, the run's receiver
+   * may have the app ask for a file at the address instead. True: it did. The refusal itself stands either way.
+   */
+  function askedElsewhere(state: SessionState, contents: WebContents, url: string, ofSite: () => boolean): boolean {
+    try {
+      const { files } = state
+      if (!files || state.mode !== 'ai' || !state.aiGateReady || contents.id !== state.contentsId || !detourAllowed(state, url) || !ofSite()) return false
+      return files.elsewhere(contents.id, signal => state.askElsewhere(url, signal))
+    } catch {
+      return false
+    }
+  }
+  /** The move was begun by a main frame showing the operated site: not by another site's frame in it, and not by nobody. */
+  const byTheSite = (state: SessionState, initiator: WebFrameMain | null | undefined) => () =>
+    !!initiator && !initiator.parent && initiator.origin === `https://${state.site?.host}`
+  /** A new window names no frame: its referrer does, and one without is nobody's. */
+  const referredBySite = (state: SessionState, referrer: string) => () => new URL(referrer).origin === `https://${state.site?.host}`
+
   /** The partition's session with its guards, installed once per session (also one only cleared). */
   function guarded(partition: string): { ses: Session; state: OwnedState } {
     const ses = session.fromPartition(partition)
@@ -343,6 +440,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     const created: OwnedState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
       blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null, hold: null, sockets: true, sending: new Set(), files: null,
+      askElsewhere: elsewhereSession(partition),
     }
     states.set(partition, created)
     state = created
@@ -499,14 +597,17 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     contents.setWindowOpenHandler(details => {
       const opened = opens?.(details)
       if (opened) return opened
-      refuse(state, hostForLog(details.url), 'popup')
+      // Asked elsewhere: the operator is not told it was stopped, but what came of the file.
+      const asked = askedElsewhere(state, contents, details.url, referredBySite(state, details.referrer?.url))
+      refuse(state, hostForLog(details.url), asked ? 'popup-file-elsewhere' : 'popup')
       return { action: 'deny' }
     })
     // Every frame's navigation, the main frame's included (it also covers what `will-navigate` sees).
     contents.on('will-frame-navigate', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
-      refuse(state, hostForLog(event.url), event.isMainFrame ? 'navigation' : 'frame-navigation')
+      const asked = event.isMainFrame && askedElsewhere(state, contents, event.url, byTheSite(state, event.initiator))
+      refuse(state, hostForLog(event.url), asked ? 'navigation-file-elsewhere' : event.isMainFrame ? 'navigation' : 'frame-navigation')
       // A move to another site refused (also one tried without https): the person is told, rather than left on a page that
       // does nothing, or on an empty one.
       if (!event.isMainFrame || state.mode !== 'human') return
@@ -516,7 +617,8 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     contents.on('will-redirect', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
-      refuse(state, hostForLog(event.url), 'redirect')
+      const asked = event.isMainFrame && askedElsewhere(state, contents, event.url, byTheSite(state, event.initiator))
+      refuse(state, hostForLog(event.url), asked ? 'redirect-file-elsewhere' : 'redirect')
       if (event.isMainFrame) signIn.refusedTarget = event.url
       // The site (or a sign-in page) sent the window elsewhere — often a login screen not written yet: said, not a blank page.
       if (event.isMainFrame && state.mode === 'human') signIn.refused(refusedMoveWords(state, event.url))

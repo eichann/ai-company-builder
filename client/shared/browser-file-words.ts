@@ -44,6 +44,9 @@ export function proofLine(p: TableProof, value: 'count' | 'sum'): string {
   return `サイトが出した CSV の${value === 'sum' ? `${p.column}列目、` : ''}${p.first}〜${p.last}行目をアプリが${value === 'sum' ? '合計' : '数えました'}${out}${empty}${period}`
 }
 
+const ELSEWHERE_CARD = '別のサイトへ移ろうとしたため、そのサイトは開きませんでした。そこからファイルは受け取れませんでした。ファイルが要るときは、サイトで直接ダウンロードしてください'
+/** What the member's card says beside the numbers of a run whose last file word is `last`. */
+export const fileCardNote = (last: BrowserFileWord): string | null => (last === 'moved-to-another-site-and-no-file-came-from-it' ? ELSEWHERE_CARD : null)
 const EXCEL = 'サイトが出したのは Excel のファイルでした。今読めるのは CSV だけです。サイトで CSV を選べるか、ユーザーに確かめてください。'
 const NOT_RECEIVED = 'サイトのファイルを受け取れませんでした。件数や合計を推測して書かず、ユーザーに、サイトで直接ダウンロードして確かめるよう伝えてください。'
 /** Files are not added up: told on the card and to the consultation AI alike. */
@@ -58,6 +61,7 @@ export function fileWordsForAi(last: BrowserFileWord): string {
     case 'file-is-not-what-was-asked': return 'サイトが出したファイルは、頼まれた物の表ではなさそうでした。数は出していません。どのファイルがよいか、ユーザーに確かめてください。'
     case 'file-could-not-be-counted-for-certain': return 'サイトのファイルは受け取りましたが、数を確かに言い切れなかったので、出していません。推測して書かず、ユーザーに、サイトで直接ダウンロードして確かめるよう伝えてください。'
     case 'site-still-at-work-with-the-press-before-if-it-makes-a-file-do-not-press-it-again': return 'サイトの用意に時間がかかり、ファイルを受け取れませんでした。ユーザーに、サイトで直接ダウンロードするよう伝えてください。'
+    case 'moved-to-another-site-and-no-file-came-from-it': return 'サイトの画面が別のサイトへ移ろうとしました（そのサイトは開いていません）。そのサイトからファイルは受け取れませんでした（ファイルでなく画面が返った、ログインが要る、返事がない、などが考えられます）。ファイルが要る依頼なら、ユーザーに、サイトで直接ダウンロードして確かめるよう伝えてください。件数や合計を推測して書かないでください。'
     case 'excel-not-readable': return EXCEL
     // Where it lies is told beside it (`keptWordsForAi`).
     case 'file-kept': return ''

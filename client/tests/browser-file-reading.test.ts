@@ -386,3 +386,31 @@ test('a PDF after a counted table leaves the table\'s numbers: both are had', as
   assert.match(answer.words, /1500/)
   assert.match(answer.words, /acb-kept:/)
 })
+
+/** The press was about to leave the site, and the app asked there: `body` handed out as a file, or nothing. */
+const goesElsewhere = (body: string | null): Press => door => {
+  door.elsewhere(1, async () => (body === null ? null : { name: 'r.csv', total: 0, pipe(piece, end) { setImmediate(() => { piece(Buffer.from(body)); end(true) }) } }))
+}
+
+void test('a file another site handed out is counted like any; a site that gave none is told as it is, and takes nothing an earlier press brought', async () => {
+  const counted = await run({ press: goesElsewhere(CSV) })
+  assert.match(await words(counted), /1500/)
+  assert.match(JSON.stringify(counted.materials[1]), /file-read-and-counted-by-the-app/)
+
+  const none = await run({ press: goesElsewhere(null) })
+  assert.match(await words(none), /別のサイトへ移ろうとしました/)
+  assert.match(JSON.stringify(none.materials[1]), /moved-to-another-site-and-no-file-came-from-it/)
+  const answer = await none.got
+  assert.ok(answer.kind === 'card')
+  const card = JSON.stringify(none.card(answer.runId))
+  assert.match(card, /別のサイトへ移ろうとしたため/)
+  assert.doesNotMatch(card, /サイトのファイルは受け取れませんでした/)
+
+  const both = await run({ press: (door, n) => (n === 1 ? hands(CSV) : goesElsewhere(null))(door, n), answers: [click, click, done] })
+  const second = await both.got
+  assert.ok(second.kind === 'card')
+  assert.match(JSON.stringify(both.materials[2]), /moved-to-another-site/)
+  const kept = JSON.stringify(both.card(second.runId))
+  assert.match(kept, /1,500/)
+  assert.doesNotMatch(kept, /別のサイトへ移ろうとしたため|受け取れませんでした/)
+})
