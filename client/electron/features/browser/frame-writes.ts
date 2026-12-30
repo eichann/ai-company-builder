@@ -659,7 +659,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: (pressPort || byList) && promise ? 'unreadable' : 'no-permit' }, 'refused')
         return fail
       }
-      cardSeen = JSON.stringify([shape.method, shape.path, (rows ?? []).map(r => [r.label, r.value]), (built?.files ?? []).map(f => f.file.sha256)])
+      cardSeen = JSON.stringify([shape.method, shape.path, shape.query, (rows ?? []).map(r => [r.label, r.value]), (built?.files ?? []).map(f => f.file.sha256)])
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++

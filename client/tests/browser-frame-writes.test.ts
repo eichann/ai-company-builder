@@ -290,12 +290,12 @@ function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promis
 const ok201 = () => ({ status: 201, body: '{"id":4242}', headers: [['content-type', 'application/json'], ['Set-Cookie', 'rotated=1'], ['set-cookie', 'other=2']] as Array<[string, string]> })
 
 /** A held multipart write carrying a file element, as the window gives it; `bodies`: what was built and sent. */
-function heldFile(field: string, bodies: Uint8Array[]): HeldPageWrite {
+function heldFile(field: string, bodies: Uint8Array[], query = ''): HeldPageWrite {
   const boundary = 'b1'
   const enc = (t: string) => new TextEncoder().encode(t)
   return {
     page: { headings: async () => new Map([[field, { heading: '書類', secret: false }]]), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => null },
-    method: 'POST', url: `https://${HOST}/coupons`, contentType: `multipart/form-data; boundary=${boundary}`,
+    method: 'POST', url: `https://${HOST}/coupons${query}`, contentType: `multipart/form-data; boundary=${boundary}`,
     body: { kind: 'parts', parts: [{ kind: 'bytes', bytes: enc(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="a.pdf"\r\n\r\n`) }, { kind: 'file' }, { kind: 'bytes', bytes: enc(`\r\n--${boundary}--\r\n`) }] },
     async send(steps: BrowserWriteSteps, built?: Uint8Array) {
       if (!(await steps.ready()) || !steps.beforeSend() || !built) return { sent: false, stage: 'ready' }
@@ -4859,7 +4859,7 @@ test('a card that reads the same as one this run already sent to the same target
   const asked: Array<{ again?: true }> = []
   const writer = createFrameWriter({
     companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
-    frames: [frame({ confirm: 'person', showAll: true, anyFile: true, max: 4, left: 4 })],
+    frames: [frame({ confirm: 'person', showAll: true, anyFile: true, max: 4, left: 4 }), frame({ frame: 2, query: 'record=2', confirm: 'person', showAll: true, anyFile: true })],
     api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
     promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
     press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async q => { asked.push(q); return { kind: 'pressed', seq: asked.length } } }),
@@ -4870,5 +4870,7 @@ test('a card that reads the same as one this run already sent to the same target
   // The same name and row, other contents: not the same thing.
   attached = { ...file, sha256: 'c'.repeat(64) }
   assert.equal((await writer.hold(heldFile('doc', bodies))).kind, 'fulfill')
-  assert.deepEqual(asked.map(a => a.again === true), [false, true, false])
+  // The same card to another address of the same path is another destination.
+  assert.equal((await writer.hold(heldFile('doc', bodies, '?record=2'))).kind, 'fulfill', JSON.stringify(writer.records()))
+  assert.deepEqual(asked.map(a => a.again === true), [false, true, false, false])
 })
