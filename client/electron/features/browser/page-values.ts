@@ -10,6 +10,8 @@ import { BROWSER_BROWSE_LIMITS as L, type BrowserBrowseSurface, type BrowserPage
 import { CARRIED_WORDS, carriedText } from '../../../shared/browser-carried'
 import type { HeldWritePage, WorkReceipt } from '../../../shared/browser-frame-writes'
 import { LINK_MARKS, pointMaterial, pointPage, readPointed, said, type PointItem, type PointPage, type PointValue, type Pointed } from '../../../shared/browser-point'
+import { namesSecret } from '../../../../shared/core/browser-recording'
+import { secretIn } from '../../../../shared/core/secret-patterns'
 import { logCode, logId, safeLog, type SafeLog } from '../../app-log'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 
@@ -53,7 +55,6 @@ export interface SentPages {
 /** What the card shows of the page after a send at most. */
 export const AFTER_SEND_SHOWN = { lines: 6, chars: 120 } as const
 /** A line that names or holds something like a password or a key is left off (best effort; the card is the person's own). */
-const SECRET_WORDS = /パスワード|暗証|認証コード|password|passcode|token|トークン|secret/i
 const KEY_LIKE = /(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{20,}/
 /** `words()` itself is bounded (a page too long gives null) and reads the run's own site only; the looks are the run's steps. */
 export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signingIn' | 'shownWindow'>): SentPages {
@@ -69,7 +70,7 @@ export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signi
   const newLines = (page: PointPage): string[] => {
     const before = new Set([...seen.values()].flatMap(p => p.lines.map(l => l.text.trim())))
     return [...new Set(page.lines.map(l => l.text.trim()))]
-      .filter(t => t !== '' && !before.has(t) && !SECRET_WORDS.test(t) && !KEY_LIKE.test(t))
+      .filter(t => t !== '' && !before.has(t) && !namesSecret(t) && !secretIn(t) && !KEY_LIKE.test(t))
       .slice(0, AFTER_SEND_SHOWN.lines)
       .map(t => (t.length > AFTER_SEND_SHOWN.chars ? `${t.slice(0, AFTER_SEND_SHOWN.chars)}…` : t))
   }

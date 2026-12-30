@@ -10,7 +10,7 @@
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
-import { OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
+import { hidingAddress, OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
@@ -157,8 +157,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     // Only a domain the company registered (its current valid policy): the request's host is a name, nothing more.
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return refused(W.stopped)
-    const operator = deps.operator()
-    if (!operator) return refused(W.noOperator)
+    const given = deps.operator()
+    if (!given) return refused(W.noOperator)
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
     const { asking } = input
@@ -166,9 +166,11 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     if (found && deps.stopped(companyId)) return refused(W.stopped)
     if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)
     // A window of one read goes with the run: no ［開いてログインする］ for it, and no login told as missing.
-    const oneRead = !!found && found.kind !== 'none' && !!found.oneRead
+    const oneRead = found && found.kind !== 'none' ? found.oneRead : undefined
     const win = deps.window(companyId, host, asking)
     if (!win || win.closed()) return refused(W.noWindow)
+    // The one operator of this run: of a one-read window, one that is never shown where that window is.
+    const operator = oneRead ? hidingAddress(given, () => [oneRead.address, win.address?.()]) : given
     const windowKey = `${companyId}\0${host}`
     if (busyWindows.has(windowKey)) return refused(W.busy)
     if (!stillCurrent()) return refused(W.interrupted)

@@ -11,6 +11,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, opened, until } from './browser-window-fake/window'
 import { createFileReceiver, createReceiveStore } from '../electron/features/browser/receive-file'
+import { browserWindowSiteFrom } from '../shared/browser-operation'
 import { BROWSER_SNAPSHOT_SCRIPT, BROWSE_CLICKED_SCRIPT, browsePointScript } from '../shared/browser-browse-script'
 import type { BrowserWorkHooks } from '../shared/browser-frame-writes'
 import type { BrowserFileDoor } from '../shared/browser-receive'
@@ -39,8 +40,8 @@ function receiver(now?: () => number) {
 }
 
 /** A reading run at the window; `press`: what the page does when the AI presses its one button. */
-async function reading(files: BrowserFileDoor = receiver().door, work?: BrowserWorkHooks, answers?: Answers) {
-  const w = await opened()
+async function reading(files: BrowserFileDoor = receiver().door, work?: BrowserWorkHooks, answers?: Answers, spec: Parameters<typeof opened>[0] = {}) {
+  const w = await opened(spec)
   let does: (contents: Fake.FakeContents) => void = () => {}
   const script: Record<string, unknown> = {
     [BROWSER_SNAPSHOT_SCRIPT]: { address: 'https://op.test/', elements: [{ ref: 1, role: 'button', name: '出力' }] },
@@ -221,4 +222,37 @@ void test('giving a press up is heard while the session is still being made read
   assert.equal(await Promise.race([r.outcome(), new Promise(resolve => setTimeout(() => resolve('still waited for'), 2_000))]), null)
   assert.equal(engine.elsewhere.length, 0)
   w.window.close()
+})
+
+/** The window's site as the controller composes it for a company that also lists `files.example.com`. */
+const besideListed = () => browserWindowSiteFrom(
+  { host: 'op.test', level: 'write', assetHosts: [] }, { company: undefined, bundled: { assetHosts: [], loginHelpers: [] } }, false, ['op.test', 'files.example.com'],
+).site
+
+void test('one press, one answer: an address of a site the company lists is never asked for without a login, by a window, a move or a redirect', async () => {
+  for (const [name, then] of [['move', moves()], ['redirect', redirects()], ['new window', popsUp()], ['new window, spelled otherwise', popsUp('https://FILES.example.com/r/1')]] as const) {
+    engine.network.answers = () => file
+    engine.elsewhere.length = 0
+    const told: string[] = []
+    const r = receiver()
+    const w = await reading(r.door, undefined, undefined, { site: besideListed(), onElsewhere: url => { told.push(url) } })
+    await w.press(then)
+    assert.deepEqual(engine.elsewhere.map(e => e.url), [], name)
+    assert.equal(told.length, name.startsWith('new window') ? 1 : 0, `${name}: a new window is still kept for that site's read`)
+    w.window.close()
+  }
+})
+
+void test('an outside host that sends the request on to a listed site is not followed there', async () => {
+  for (const to of ['https://files.example.com/r/1', 'https://Files.Example.com/r/1', 'https://files.example.com./r/1']) {
+    let n = 0
+    engine.network.answers = () => (n++ === 0 ? { status: 302, headers: { location: to }, body: '' } : file)
+    engine.elsewhere.length = 0
+    const r = receiver()
+    const w = await reading(r.door, undefined, undefined, { site: besideListed() })
+    await w.press(moves('https://cdn.example.net/r/1'))
+    assert.equal(await r.outcome(), null, to)
+    assert.deepEqual(engine.elsewhere[0].hops, ['https://cdn.example.net/r/1'], to)
+    w.window.close()
+  }
 })

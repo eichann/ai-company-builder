@@ -735,7 +735,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         ...(plan?.times || sends ? { thisTime: () => plan?.times ?? sends?.said ?? null } : {}),
-        going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, lastWasFill: () => actions.fill, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
+        going: current, stopped: () => input.signal.aborted || deps.stopped(companyId), stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, lastWasFill: () => actions.fill, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
         lookedAfter: from => lookAfterSend(win, from, () => win.snapshot(), sentPages),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {

@@ -50,7 +50,7 @@ function world(o: { list?: true; press?: WriterPress | null; permit?: () => Brow
     async frameReport() { return { kind: 'ok', value: {} } },
   }
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), ...(o.known ? { known: o.known } : {}), stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), stopped: () => false, ...(o.known ? { known: o.known } : {}), stepsSoFar: () => 0,
     promise: () => (o.noPromise ? null : {
       state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
       digest, ask: async (q) => { o.asks?.push(q.items); return 'denied' },
@@ -231,7 +231,7 @@ function fileWorld(o: { frames?: WorkFrame[]; approved?: Map<string, typeof COPY
   const permits: Array<{ files?: Record<string, string>; press?: { seq: number; fingerprint: string } }> = []
   const asked: PressAsk[] = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stopped: () => false, stepsSoFar: () => 0,
     api: {
       async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
       async frameReport() { return { kind: 'ok', value: {} } },

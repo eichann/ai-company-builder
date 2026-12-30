@@ -147,7 +147,7 @@ function world(subject: Subject, over: Over = {}) {
       const body = new URLSearchParams({ ...typed, ...subject.page(values, n), ...over.hand?.(typed, n) }).toString()
       let looks = 0
       const writer = createFrameWriter({
-        companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stepsSoFar: () => 0,
+        companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stopped: () => input.signal.aborted, stepsSoFar: () => 0,
         application: () => input.row!,
         ...(over.account ? { accountStop: async () => {
           const now = over.account!(n)

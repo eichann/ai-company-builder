@@ -135,6 +135,11 @@ const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|�
 export const isSecretFieldName = (name: string): boolean =>
   SECRET_WORDS_RE.test(name.normalize('NFKC').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/[^\p{L}]+/gu, ' ').toLowerCase())
 
+/** In free text (a line of a page), these also stand within a longer word. */
+const SECRET_IN_TEXT_RE = /password|passcode|secret|token|トークン|暗証|認証コード/i
+/** A line that names a secret: by a secret field's name (`isSecretFieldName`), or by one of the words above. */
+export const namesSecret = (text: string): boolean => SECRET_IN_TEXT_RE.test(text) || isSecretFieldName(text)
+
 /**
  * A word a recording keeps as written (a path segment, a query key, one part of a key): lowercase ASCII letters joined by
  * `-` or `_` (a leading `_` too: `_method`), at most 24. Anything else — a digit, a capital, a dot, `@`, `%`, a character

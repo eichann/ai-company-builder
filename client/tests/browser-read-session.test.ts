@@ -187,18 +187,19 @@ test('a run\'s write asks for the permit only once its session is prepared, and 
   const outcome = await writeThroughSession(createSessionLanes(), 'w', session, WRITE_REQUEST, allow, {
     async ready() { log.push('permit'); return true },
     beforeSend() { log.push('last check'); return true },
+    stopped: () => false,
   }, () => true)
   assert.deepEqual(outcome, { sent: true, answer: { status: 302, body: '' } })
   assert.deepEqual(log, ['wipe', 'guard', 'cookies', 'permit', 'last check', 'end', 'wipe'])
 })
 
 test('a write is "not sent" only when it provably never left: a failed preparation, no permit, the last check saying no or throwing', async () => {
-  type Steps = { ready: () => Promise<boolean>; beforeSend: () => boolean }
+  type Steps = { ready: () => Promise<boolean>; beforeSend: () => boolean; stopped?: () => boolean }
   const cases: Array<[string, ReturnType<typeof writeSession>, Steps, string]> = [
-    ['prepare', writeSession({ failPrepare: true }), { ready: async () => true, beforeSend: () => true }, 'prepare'],
-    ['no permit', writeSession(), { ready: async () => false, beforeSend: () => true }, 'ready'],
-    ['the permit throws', writeSession(), { ready: async () => { throw new Error('x') }, beforeSend: () => true }, 'ready'],
-    ['the last check says no', writeSession(), { ready: async () => true, beforeSend: () => false }, 'before-send'],
+    ['prepare', writeSession({ failPrepare: true }), { ready: async () => true, beforeSend: () => true, stopped: () => false }, 'prepare'],
+    ['no permit', writeSession(), { ready: async () => false, beforeSend: () => true, stopped: () => false }, 'ready'],
+    ['the permit throws', writeSession(), { ready: async () => { throw new Error('x') }, beforeSend: () => true, stopped: () => false }, 'ready'],
+    ['the last check says no', writeSession(), { ready: async () => true, beforeSend: () => false, stopped: () => false }, 'before-send'],
     ['the last check throws', writeSession(), { ready: async () => true, beforeSend: () => { throw new Error('x') } }, 'before-send'],
   ]
   for (const [label, { session, log }, steps, stage] of cases) {
@@ -212,7 +213,7 @@ test('a write is "not sent" only when it provably never left: a failed preparati
     let looks = 0
     const closed = writeSession()
     assert.deepEqual(await writeThroughSession(createSessionLanes(), 'w', closed.session, WRITE_REQUEST, allow,
-      { ready: async () => { asked = true; return true }, beforeSend: () => true }, () => looks++ < openFor), { sent: false, stage: 'prepare' })
+      { ready: async () => { asked = true; return true }, beforeSend: () => true, stopped: () => false }, () => looks++ < openFor), { sent: false, stage: 'prepare' })
     assert.equal(asked, false, `open for ${openFor} look(s)`)
   }
 })
@@ -220,6 +221,25 @@ test('a write is "not sent" only when it provably never left: a failed preparati
 test('a failure after the request left is "sent, no answer" — never "not sent"', async () => {
   const { session, log } = writeSession({ afterEnd: 'error' })
   assert.deepEqual(await writeThroughSession(createSessionLanes(), 'w', session, WRITE_REQUEST, allow,
-    { ready: async () => true, beforeSend: () => true }, () => true), { sent: true, answer: null })
+    { ready: async () => true, beforeSend: () => true, stopped: () => false }, () => true), { sent: true, answer: null })
   assert.ok(log.includes('end'))
+})
+
+test('a stop breaks off a write already on its way, and it is told as sent with no answer: the site may have had it', async () => {
+  const { session } = writeSession()
+  let cut = false
+  let stopped = false
+  session.send = async (_request, signal, beforeSend) => {
+    assert.equal(beforeSend!(), true)
+    return new Promise((resolve, reject) => {
+      const answered = setTimeout(() => resolve({ status: 200, body: 'late' }), 2_000)
+      signal?.addEventListener('abort', () => { cut = true; clearTimeout(answered); reject(new Error('aborted')) }, { once: true })
+      stopped = true
+    })
+  }
+  const outcome = await writeThroughSession(createSessionLanes(), 'w', session, WRITE_REQUEST, allow, {
+    async ready() { return true }, beforeSend: () => true, stopped: () => stopped,
+  }, () => true)
+  assert.deepEqual(outcome, { sent: true, answer: null })
+  assert.equal(cut, true)
 })

@@ -26,7 +26,7 @@ async function said(html: string, given: Given, bodies: string[], over: Partial<
   let asked = 0
   let permits = 0
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/items', query: null, fields: {}, max: 9, left: 9, ...frame }],
     api: {
       framePermit: async (_c, _r, b) => ({ kind: 'ok', value: { write: ++permits, frame: b.frame, permittedAt: new Date().toISOString(), validMs: 5000 } }),

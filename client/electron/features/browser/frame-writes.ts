@@ -188,6 +188,8 @@ export interface FrameWriterDeps {
   api: FrameWritesApi
   /** The run still going: not stopped, not cut, the window open, the same context. Asked at every step and in the last check. */
   going(): boolean
+  /** The person's or an administrator's stop (`BrowserWriteSteps.stopped`): breaks off a write already on its way. */
+  stopped(): boolean
   /** How many operator steps were logged so far (where a write step sits in the run log). */
   stepsSoFar(): number
   /** How many actions the operator took so far (its history's numbering: which action a write followed). Default 0. */
@@ -715,6 +717,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let askedMono = 0
     let askedWall = 0
     const outcome = await held.send({
+      stopped: () => deps.stopped(),
       // The permit, after the write session is prepared (its seconds never eat into the permit's 5).
       ready: async () => {
         if (closed || halted || over || !deps.going()) return false

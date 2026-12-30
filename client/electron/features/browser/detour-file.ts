@@ -14,12 +14,13 @@ export const DETOUR_REDIRECTS = 5
 
 /**
  * May the app ask this address, the first one and each it is sent on to: https on a public name, its default port, no user
- * in it, and neither the operated site (that one is the window's) nor a host the company registered for a login.
+ * in it, and neither a site the company lists (the operated one is the window's, another one is read in its own window:
+ * one press never does both) nor a host the company registered for a login.
  */
 export function detourAllowed(state: Pick<BrowserWindowState, 'site' | 'signIns' | 'helpers'>, url: string): boolean {
   if (!state.site || !/^https:/i.test(url)) return false
   const host = publicHostOf(url)
-  return host !== null && host !== state.site.host && !onSignInHost(state.signIns, url) && !loginHelperOf(state.helpers, url)
+  return host !== null && host !== state.site.host && !state.site.otherSites?.includes(host) && !onSignInHost(state.signIns, url) && !loginHelperOf(state.helpers, url)
     && !state.helpers.some(h => h.host === host)
 }
 

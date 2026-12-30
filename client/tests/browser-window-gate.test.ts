@@ -19,7 +19,7 @@ import { BROWSER_RECORDING_BINDING, BROWSER_RECORDING_WORLD, type BrowserRecordi
 const { createPageDebugger } = await import('../electron/browser-window-gate')
 
 const SAVE = { url: 'https://op.test/save', method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': 'c', Cookie: 'sid=1', 'Sec-Fetch-Mode': 'cors' }, postData: '{"title":"a"}' }
-const STEPS = { ready: async () => true, beforeSend: () => true }
+const STEPS = { ready: async () => true, beforeSend: () => true, stopped: () => false }
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms))
 let nextId = 0
 

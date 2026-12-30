@@ -307,12 +307,16 @@ test('a site that is 「使わない」 for the member is neither kept as asked 
 function wired(end = '{"do":"done","result":"見ました","unread":[]}') {
   const specs: BrowserWindowSpec[] = []
   const read: string[] = []
-  const state = { at: 0, enters: true, loginAsked: [] as string[], ended: [] as unknown[] }
+  const state = {
+    at: 0, enters: true, loginAsked: [] as string[], ended: [] as unknown[], materials: [] as string[],
+    page: (host: string): { address: string; title: string; text: string; truncated: boolean; elements: unknown[] } => ({ address: `https://${host}/`, title: 't', text: 'x', truncated: false, elements: [] }),
+  }
   const surfaceOf = (spec: BrowserWindowSpec) => ({
     async enter() { read.push(spec.startAt ? `${spec.site.host} ${spec.startAt()}` : `${spec.site.host} start`); return state.enters },
     signingIn: () => !state.enters,
     async leave() {}, finished() {}, pageClean: () => true, closed: () => false,
-    async snapshot() { return readBrowserPageSnapshot(JSON.stringify({ address: `https://${spec.site.host}/`, title: 't', text: 'x', truncated: false, elements: [] }), spec.site.host)! },
+    async snapshot() { return readBrowserPageSnapshot(JSON.stringify(state.page(spec.site.host)), spec.site.host)! },
+    address: () => state.page(spec.site.host).address,
     async act() { return { outcome: 'ok' } },
   }) as unknown as BrowserBrowseSurface
   const browser = createBrowserController({
@@ -329,7 +333,7 @@ function wired(end = '{"do":"done","result":"見ました","unread":[]}') {
     ...readWindows(() => browser), registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), log: { info() {}, warn() {} },
     api: { runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }), runFinish: async (...a: unknown[]) => { state.ended.push((a.find(v => !!v && typeof v === 'object' && 'reason' in v) as { reason: unknown } | undefined)?.reason); return { kind: 'ok', value: {} } } } as never,
     loginAsk: (at: { host: string }) => { state.loginAsked.push(at.host); return true },
-    operator: () => ({ model: 'm', resolve: async () => ({ ok: true, cli: { path: '/bin/claude', pathDirs: [] } }), async step() { return { ok: true, text: end } } }) as never,
+    operator: () => ({ model: 'm', resolve: async () => ({ ok: true, cli: { path: '/bin/claude', pathDirs: [] } }), async step(job: { material: unknown }) { state.materials.push(JSON.stringify(job.material)); return { ok: true, text: end } } }) as never,
   })
   const call = browseAcrossSites<Parameters<typeof wiring.browse>[0]>(input => wiring.browse(input), browser.otherSite)
   const run = async (site: string) => (await call({ companyId: 'c1', conversationId: 'talk-1', site, task: '領収書', items: [], signal: new AbortController().signal })).words
@@ -438,4 +442,26 @@ test('a second consultation\'s refused read of the asking site leaves the first 
   const busy = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string }>(async () => ({ kind: 'refused', words: BROWSER_BROWSE_WORDS.noWindow }), w.browser.otherSite)
   await busy({ companyId: 'c1', conversationId: 'talk-2', site: PAY })
   assert.equal(w.browser.otherSite.claim('c1', PAY, 'talk-1', 0)?.to, BILL)
+})
+
+test('the asked address is not in what the operator is shown of the page it loads, nor are its echoes there', async () => {
+  const w = wired()
+  const landed = 'https://bill.example.net/receipt/9?secret=MARK-77&s=HOP-SIGNATURE-5'
+  const plain = w.state.page
+  // The site moved on from the asked address, and the page writes it out: its title, its words, a link back to itself.
+  w.state.page = host => (host !== BILL ? plain(host) : {
+    address: landed, title: '領収書 MARK-77', text: `金額 1,200円 ${MARK} 控え /receipt/9?secret=MARK-77 署名 HOP-SIGNATURE-5`, truncated: false,
+    elements: [{ ref: 1, role: 'link', name: 'もう一度 MARK-77', href: landed }],
+  })
+  await w.press(MARK)
+  w.state.materials.length = 0
+  await w.run(BILL)
+  const shown = w.state.materials.join('\n')
+  assert.ok(shown.includes('金額 1,200円'), 'the page itself is read')
+  for (const part of ['MARK-77', 'HOP-SIGNATURE-5', '/receipt/9', 'secret=']) assert.ok(!shown.includes(part), part)
+})
+
+test('a site\'s window is told the company\'s other listed sites, which the file asked for elsewhere never reaches', () => {
+  const w = world()
+  assert.deepEqual((w.windows[0]!.spec.site as { otherSites?: string[] }).otherSites, [BILL])
 })

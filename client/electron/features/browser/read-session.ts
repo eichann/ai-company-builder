@@ -81,6 +81,9 @@ export function createSessionLanes() {
 
 export type SessionLanes = ReturnType<typeof createSessionLanes>
 
+/** How often a write on its way asks whether it was stopped. */
+const STOP_CHECK_MS = 100
+
 const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
 
 /**
@@ -126,7 +129,8 @@ export function throughSession(
  * preparation never eats into it) → the send, with `steps.beforeSend` asked synchronously right before
  * the request is ended → cleared again. Never rejects: a write that provably never left is `sent:
  * false` with the stage it stopped at; once the request was ended it is `sent: true` (`answer: null`
- * when no answer came — it may have reached the site).
+ * when no answer came — it may have reached the site). A stop while it is out breaks the request off (so it is not sent
+ * again on a new connection): still `sent: true` with no answer, since the site may have had it.
  */
 export function writeThroughSession(
   lanes: SessionLanes, key: string, session: PagelessSession, request: SessionRequest,
@@ -145,11 +149,15 @@ export function writeThroughSession(
       try { go = (await steps.ready()) === true } catch { go = false }
       if (!go) return { sent: false, stage }
       stage = 'before-send'
+      const cut = new AbortController()
+      const watch = setInterval(() => { if (steps.stopped()) cut.abort() }, STOP_CHECK_MS)
       try {
-        return { sent: true, answer: await session.send(request, undefined, steps.beforeSend) }
+        return { sent: true, answer: await session.send(request, cut.signal, steps.beforeSend) }
       } catch (error) {
         // Only the shell's own marker says it never left; anything else after the end may have.
         return isNotSent(error) ? { sent: false, stage } : { sent: true, answer: null }
+      } finally {
+        clearInterval(watch)
       }
     } catch {
       // The preparation failed (stage 'prepare' or 'ready'): the request was never made.
