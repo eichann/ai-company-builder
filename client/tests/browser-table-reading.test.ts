@@ -164,6 +164,10 @@ test('the factor is the one that brings each row to one unit, from what is writt
   // A row that says another unit than its column.
   assert.equal(await sum('x,金額（円）,単位\na,2,千円\n'), null)
   assert.deepEqual(await sum('x,金額（千円）\na,(30)\n', { brackets: { as: 'part', written: true } }), [0, '千円'])
+  // A row's plain 円 is its own unit, over the table's 千円.
+  const mixed = '単位：千円,,\nx,金額,単位\na,500,円\nb,2,千円\n'
+  assert.deepEqual(await sum(mixed, { skip: [1, 2], ...times(1000, 4) }, '円'), [2500, '円'])
+  assert.equal(await sum(mixed, { skip: [1, 2], ...times(1000, 3, 4) }, '円'), null)
   // Nothing written: no factor, however even.
   assert.equal(await sum('x,金額\na,100\nb,2\n', times(0.001, 2, 3)), null)
 })

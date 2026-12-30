@@ -12,7 +12,7 @@ import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvSource } from './browser-csv'
 import { cleanLabel } from './browser-page'
 import { said } from './browser-point'
-import { cellDay, cellNumber, cellShape, saysAnyScale, unitAlone, unitInRow, unitOfColumn, yenPower } from './browser-table-cells'
+import { cellDay, cellNumber, cellShape, saysAnyScale, unitAlone, unitOfColumn, yenPower } from './browser-table-cells'
 import { IN_BRACKETS, oneOfEach, Sum, TABLE_COUNT_LIMITS as L, type TableCount, type TableProof } from './browser-table-count'
 
 export interface TableReading {
@@ -175,7 +175,10 @@ function unitWritten(table: ReadonlyArray<readonly string[]>, r: Reading): { col
 
 const oneUnit = (units: readonly string[]) => units.filter((u, i) => units.findIndex(v => same(u, v)) === i)
 /** A unit a row writes of itself, in a cell of its own. */
-const rowUnit = (c: string) => unitAlone(c) ?? (unitInRow(c) ? said(c).replace(/[()]/g, '') : null)
+const rowUnit = (c: string) => {
+  const bare = said(c).replace(/[()]/g, '')
+  return unitAlone(c) ?? (yenPower(bare) === null ? null : bare)
+}
 const YEN_OF_POWER: Readonly<Record<number, string>> = { 0: '円', 3: '千円', 4: '万円', 6: '百万円', 8: '億円' }
 
 /**
