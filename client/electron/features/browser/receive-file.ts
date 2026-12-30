@@ -451,7 +451,7 @@ export function createFileReceiver(deps: {
   const making = (p: Press, patient: boolean) => [...waiting.values()].some(w => w.press === p) || (patient && (p.open.size > 0 || now() - p.answeredAt <= L.answerMs))
   async function outcome(patient: boolean): Promise<BrowserDownloadWord | null> {
     // Another host asked for it: until it answered or was given up (by `startMs`).
-    const asked = (p: Press) => !!p.away?.waiting && !p.spent
+    const asked = (p: Press) => !!p.away?.waiting && !p.taken
     while (!ended && press && deps.current() && (asked(press) || (!press.spent && now() - press.at <= L.startMs && making(press, patient)))) {
       await new Promise(resolve => setTimeout(resolve, WATCH_MS))
     }

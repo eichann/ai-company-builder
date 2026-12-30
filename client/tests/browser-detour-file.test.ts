@@ -212,6 +212,19 @@ void test('a download of the site\'s that is refused leaves the one asked elsewh
   assert.equal(await w.outcome(), 'from-another-place', 'with nothing elsewhere, the refusal is what is said')
 })
 
+void test('a refused download of the site\'s does not end the waiting for the one asked elsewhere', async () => {
+  const a = asking()
+  const w = world()
+  w.press()
+  w.door.elsewhere(1, a.fetch)
+  w.door.take(new Item(), { window: 1, origin: SITE, onSite: () => false })
+  const said = w.outcome()
+  await wait(150)
+  a.give(answer())
+  assert.equal(await said, 'file-received')
+  assert.deepEqual(w.got, [CSV])
+})
+
 void test('held to what every file is held to: size, three in a run, room on the disk, an enclosed computer', async () => {
   const run = async (w: ReturnType<typeof world>, what: ElsewhereAnswer) => {
     const a = asking()
