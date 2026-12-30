@@ -2,6 +2,7 @@
  * 「仕事の説明」 (services/work-stories.ts, which holds every rule).
  *
  * Mounted at /api/companies/:companyId (the person's own screens):
+ *   GET  /work-stories                               those handed over that they read (the admin console's list)
  *   GET  /work-stories/:storyId                      the story, its versions, the caller's own draft
  *   GET  /work-stories/:storyId/versions/:version    one version, whole
  *   POST /work-stories/:storyId/hand-over            { requestId, recordVersion, rev, hash, assignee, to?, due? }
@@ -26,6 +27,7 @@ import { answer, answerNoStore } from './respond'
 const { workStories } = services
 
 export const workStoriesRoute = new Hono()
+workStoriesRoute.get('/work-stories', companyMember, c => answerNoStore(c, workStories.list(c.var.member)))
 workStoriesRoute.get('/work-stories/:storyId', companyMember, c => answerNoStore(c, workStories.get(c.var.member, c.req.param('storyId'))))
 workStoriesRoute.get('/work-stories/:storyId/versions/:version', companyMember, c =>
   answerNoStore(c, workStories.version(c.var.member, c.req.param('storyId'), Number(c.req.param('version')))))

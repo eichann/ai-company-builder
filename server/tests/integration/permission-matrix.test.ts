@@ -506,6 +506,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', w => ({ path: `${C(w)}/ai-runs/no-such-run/stop-correcting`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // The body is a good one, so the answer is about the question: nobody but its two people learns of it (run-questions.test.ts has them).
   // 「仕事の説明」: nobody reads one they are not on the list of, an owner and an administrator included (work-stories.test.ts).
+  r('GET /api/companies/:companyId/work-stories', w => ({ path: `${C(w)}/work-stories` }), MEMBERS),
   r('GET /api/companies/:companyId/work-stories/:storyId', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/work-stories/:storyId/versions/:version', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/versions/1` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/work-stories/:storyId/hand-over', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/hand-over`, body: {} }), [404, 404, 404, 404, 404, 401]),

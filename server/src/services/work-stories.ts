@@ -20,7 +20,7 @@ import { parseCompanyDay } from '../../shared/core/company-day'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { newRecordId } from '../../shared/core/records'
 import { WORK_STORY_REPLY_DAYS, workStoryProblems, type StoryVersionKind, type WorkStory } from '../../shared/core/work-story'
-import type { StoryVersionLine, StoryRead } from '../../shared/types/work-stories'
+import type { StoryVersionLine, StoryRead, StoryList, StoryListLine } from '../../shared/types/work-stories'
 import { hashCanonical, sha256Hex } from '../lib/content-hash'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -33,8 +33,9 @@ import { onList } from './record-access'
 import type { ActorInput, ServiceRecordWriter } from './record-engine'
 
 export const WORK_STORY_TYPE = 'work_story'
+const LIST_MAX = 200
 
-export type { StoryVersionLine, StoryRead } from '../../shared/types/work-stories'
+export type { StoryVersionLine, StoryRead, StoryList } from '../../shared/types/work-stories'
 
 /** What a press made. `reused`: it was made before, nothing new. `task` null: whoever proposed it is off the list now, and is told nothing. */
 export interface StoryFixed { version: number; task: string | null; reused?: true }
@@ -47,6 +48,14 @@ export interface WorkStoryServiceDeps {
   recordsOff: (member: Member) => Refusal | null
   /** The record of `type` as the member reads it now, else the answer for one that does not exist (records.ts). */
   opened: (member: Member, recordId: string, type: string) => Outcome<RecordRow>
+  /**
+   * The same rule for many records, read once (records.ts). `all`: those of `type` that `also` accepts, at most `max` —
+   * both asked before the cut, so a record left out is never counted.
+   */
+  reading: (member: Member) => {
+    rows: (type: string, ids: readonly string[]) => RecordRow[]
+    all: (type: string, max: number, also: (recordId: string) => boolean) => { rows: RecordRow[]; more: boolean }
+  }
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'discard'>
   /** 「招待する」, with every rule of it (record-engine/share.ts). */
   invite: (member: Member, actor: ActorInput, recordId: string, body: unknown) => Outcome<unknown>
@@ -208,6 +217,29 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     deps.companyData.forCompany(companyId).records.linksFrom([storyId]).flatMap(l => (l.name === 'tasks' && l.targetId !== null ? [l.targetId] : []))
 
   return {
+    /**
+     * The stories handed over that the caller reads. Handed over: there is a version of how the work is now, which only a
+     * person's press writes. A story still being written is not in it, whoever is on its list.
+     */
+    list(member: Member): Outcome<StoryList> {
+      const recordsOff = deps.recordsOff(member)
+      if (recordsOff) return recordsOff
+      const { records, workStories: written } = deps.companyData.forCompany(member.companyId)
+      const reading = deps.reading(member)
+      const handed = (storyId: string) => written.versions(storyId).filter(v => v.kind === 'now' && !v.erased).at(-1)
+      const found = reading.all(WORK_STORY_TYPE, LIST_MAX, id => handed(id) !== undefined)
+      const lines = found.rows.map((row): StoryListLine => {
+        const now = handed(row.id)!
+        const made = reading.rows('task', tasksOf(member.companyId, row.id).filter(id => versionOfTask(id) === now.version))
+          .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
+        const task = made.find(t => assigneeOf(member.companyId, t.id) === member.userId) ?? made[0]
+        const due = task ? textOf((JSON.parse(records.states([task.id])[0]?.fields ?? '{}') as Record<string, unknown>).due) : ''
+        return { id: row.id, title: row.title, speaker: speakerOf(member.companyId, row.id), version: now.version, handedAt: task?.createdAt ?? now.madeAt, due: due || null }
+      })
+      lines.sort((x, y) => y.handedAt.localeCompare(x.handedAt))
+      return ok({ stories: lines, ...(found.more ? { more: true as const } : {}) })
+    },
+
     /**
      * ［渡す］: `{ requestId, recordVersion, hash, rev | version, assignee, to?, due? }`. `rev`: the speaker's own draft as it was on
      * screen becomes how the work is now. `version`: how the work is now, passed on as it is, by anyone on the list. `assignee`: who looks at it (the やること's 担当). `to`: a group or a department to hand it
