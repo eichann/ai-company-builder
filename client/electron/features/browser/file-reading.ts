@@ -16,7 +16,7 @@ import type { Pointed } from '../../../shared/browser-point'
 import type { FileNews } from './page-operation'
 import type { Kept } from './keep-received'
 import { createFileReceiver, type ReceiveStore } from './receive-file'
-import { ROW_PICTURE_LIMITS, rowSays, type RowAt, type RowClaim } from '../../../shared/browser-row-picture'
+import { ROW_PICTURE_LIMITS, rowSays, type RowAt, type RowClaim, type RowSure } from '../../../shared/browser-row-picture'
 
 /** The run's lease (two minutes) is renewed this often while a file comes and is read. */
 const RENEW_MS = 45_000
@@ -27,7 +27,7 @@ export interface FileReading extends FileNews {
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
   /** A picture of the row that element stands in, kept if the row says what was read off it. */
   /** The PDFs and row pictures of this run now in the member's own folder. */
-  kept(): ReadonlyArray<Kept & { from?: string; row?: RowClaim & { sure: boolean } }>
+  kept(): ReadonlyArray<Kept & { from?: string; row?: RowClaim & RowSure }>
   /** The other hosts whose files stand (counted or kept): the operated site did not hand them out. */
   sources(): readonly string[]
   result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true; /** The other host whose file the numbers were counted in (never that of a file beside it). */ from?: string } | null } | null
@@ -64,7 +64,7 @@ export function createFileReading(o: {
   let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let received = 0
-  const kept: Array<Kept & { from?: string; row?: RowClaim & { sure: boolean } }> = []
+  const kept: Array<Kept & { from?: string; row?: RowClaim & RowSure }> = []
   /** The other host the counted file came from, and the one the last word's file did; null: the operated site's, or none. */
   let countFrom: string | null = null
   let cameFrom: string | null = null

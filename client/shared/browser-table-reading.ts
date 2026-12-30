@@ -12,13 +12,13 @@ import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvSource } from './browser-csv'
 import { cleanLabel } from './browser-page'
 import { said } from './browser-point'
-import { cellDay, cellNumber, cellShape, saysAnyScale, unitAlone, unitOfColumn } from './browser-table-cells'
+import { cellDay, cellNumber, cellShape, saysAnyScale, unitAlone, unitInRow, unitOfColumn, yenPower } from './browser-table-cells'
 import { IN_BRACKETS, oneOfEach, Sum, TABLE_COUNT_LIMITS as L, type TableCount, type TableProof } from './browser-table-count'
 
 export interface TableReading {
   values: Array<number | null>
   kinds: ReadonlyArray<'count' | 'sum' | null>
-  /** Of the sum, as the AI read it (円, 千円). */
+  /** Of the sum (円, 千円): from what the table writes of the added column and rows; null: it writes none. */
   unit: string | null
   /** The AI's words for the person: outside text, for the card alone. */
   how: string
@@ -31,7 +31,7 @@ export interface TableReading {
   /** `TableProof.days` of these rows. */
   days: TableProof['days']
   /** The other ways of taking the rows. `by` the app: words of its own; the AI's are outside text. */
-  others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null>; scaled: Scaled[] }>
+  others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null>; unit: string | null; scaled: Scaled[] }>
 }
 
 export interface Scaled { by: number; lines: number[] }
@@ -109,6 +109,7 @@ function marked(cell: string): { size: number; mark: Mark } | null {
   return { size: n.value, mark: null }
 }
 
+const same = (a: string, b: string) => a.normalize('NFKC') === b.normalize('NFKC')
 const empty = (c: string | undefined) => c === undefined || c.trim() === ''
 
 /** A note, not a row of the table: one cell of words that marks itself as one. */
@@ -118,11 +119,11 @@ const isNote = (cells: readonly string[]) => { const filled = cells.filter(c => 
 const uncounted = (cells: readonly string[]) => cells.every(empty) || isNote(cells)
 
 /** The app's part. Null: the reading leaves a mark of the column undecided, or a row that is added has no number. */
-function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; emptyCells: number; both: boolean; brackets: boolean; scaled: Scaled[] } | null {
+function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; emptyCells: number; both: boolean; brackets: boolean; scaled: Scaled[]; /** The lines that went into the sum, each with its factor. */ into: Array<{ at: number; by: number }> } | null {
   const rows = table.flatMap((cells, i) => (r.skip.has(i + 1) || uncounted(cells) ? [] : [{ at: i + 1, cell: r.column === null ? '' : cells[r.column - 1] }]))
   // Cut short or shifted: which of its cells stands in which column, nobody can say.
   if (new Set(rows.map(x => table[x.at - 1].length)).size > 1) return null
-  if (r.column === null) return { count: rows.length, sum: null, emptyCells: 0, both: false, brackets: false, scaled: [] }
+  if (r.column === null) return { count: rows.length, sum: null, emptyCells: 0, both: false, brackets: false, scaled: [], into: [] }
   const added = rows.filter(x => !r.countOnly.has(x.at) && !empty(x.cell)).map(x => ({ at: x.at, is: marked(x.cell) }))
   // What a row's own words say of it (返品) is not turned round with the marks.
   const has = (m: Mark) => added.some(x => x.is?.mark === m && !r.minus.has(x.at))
@@ -132,6 +133,7 @@ function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: num
   if (added.length === 0) return null
   const total = new Sum()
   const scaled = new Map<number, number[]>()
+  const into: Array<{ at: number; by: number }> = []
   for (const { at, is } of added) {
     if (is === null) return null
     const sign = r.minus.has(at) ? (is.size < 0 ? 1 : -1)
@@ -141,44 +143,65 @@ function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: num
     const by = r.times.get(at)
     if (sign === 0) continue
     total.add(sign * is.size, by)
+    into.push({ at, by: by ?? 1 })
     if (by !== undefined && by !== 1) scaled.set(by, [...(scaled.get(by) ?? []), at])
   }
   const sum = total.value()
-  return sum === null ? null : { count: rows.length, sum, emptyCells: rows.filter(x => !r.countOnly.has(x.at) && empty(x.cell)).length, both, brackets, scaled: [...scaled].map(([by, lines]) => ({ by, lines })) }
+  return sum === null ? null : { count: rows.length, sum, emptyCells: rows.filter(x => !r.countOnly.has(x.at) && empty(x.cell)).length, both, brackets, scaled: [...scaled].map(([by, lines]) => ({ by, lines })), into }
 }
 
 /**
- * The unit the table itself writes for the added column: in its headings and notes (the lines beside the rows that are
- * counted). `unsure`: a scale is said there that cannot be told on.
+ * What the table writes beside its rows of the added column's unit: over that column (`column`), or of the whole table
+ * (「単位：千円」). What another column's heading says is that column's. `unsure`: a scale is said that cannot be told on.
  */
-function unitWritten(table: ReadonlyArray<readonly string[]>, r: Reading): { units: string[]; unsure: boolean } {
+function unitWritten(table: ReadonlyArray<readonly string[]>, r: Reading): { column: string[]; table: string[]; unsure: boolean } {
   const rows = table.flatMap((cells, i) => (r.skip.has(i + 1) || uncounted(cells) ? [] : [i]))
-  const units = new Set<string>()
+  const column: string[] = [], whole: string[] = []
   let unsure = false
   table.forEach((cells, at) => {
     if (!r.skip.has(at + 1) && !isNote(cells)) return
     const beside = at < rows[0] || at > rows[rows.length - 1]
     cells.forEach((c, i) => {
       const alone = unitAlone(c)
-      if (alone) { units.add(alone); return }
+      if (alone) { whole.push(alone); return }
       if (!beside) return
       const own = unitOfColumn(c)
-      if (own && i === (r.column ?? 0) - 1) units.add(own)
+      if (own && i === (r.column ?? 0) - 1) column.push(own)
       else if (!own && saysAnyScale(c)) unsure = true
     })
   })
-  return { units: [...units], unsure }
+  return { column, table: whole, unsure }
 }
 
+const oneUnit = (units: readonly string[]) => units.filter((u, i) => units.findIndex(v => same(u, v)) === i)
+/** A unit a row writes of itself, in a cell of its own. */
+const rowUnit = (c: string) => unitAlone(c) ?? (unitInRow(c) ? said(c).replace(/[()]/g, '') : null)
+const YEN_OF_POWER: Readonly<Record<number, string>> = { 0: '円', 3: '千円', 4: '万円', 6: '百万円', 8: '億円' }
+
 /**
- * A factor only where the table writes a unit or a scale: in the row that is multiplied, or in a line beside the rows
- * that are counted. Which factor it then is stays the AI's reading, told beside the number.
+ * The unit of one reading's sum, from what is written of its own column and rows. Every added row's factor has to be the one
+ * that brings what is written of that row to one and the same unit; a row of which nothing is written is in 円. `ai`: the
+ * unit the AI gave of this reading, which may not say another. Null: not established, so there is no number to hand on.
  */
-function factorsGrounded(table: ReadonlyArray<readonly string[]>, r: Reading, scaled: readonly Scaled[]): boolean {
-  // A plain 「（円）」 is a unit and no scale.
-  const says = (cells: readonly string[]) => cells.some(c => /[百千万億兆]/.test(unitAlone(c) ?? unitOfColumn(c) ?? '') || saysAnyScale(c))
-  const beside = table.some((cells, i) => (r.skip.has(i + 1) || isNote(cells)) && says(cells))
-  return beside || scaled.every(s => s.lines.every(n => says(table[n - 1]!)))
+function unitFor(table: ReadonlyArray<readonly string[]>, r: Reading, into: ReadonlyArray<{ at: number; by: number }>, ai: string | null): { unit: string | null; written: boolean; unsure: boolean } | null {
+  const written = unitWritten(table, r)
+  const [declared = null, ...otherwise] = oneUnit([...written.column, ...written.table])
+  if (otherwise.length > 0) return null
+  const rows = into.map(x => ({ by: x.by, own: oneUnit(table[x.at - 1].flatMap(c => rowUnit(c) ?? [])) }))
+  if (rows.some(x => x.own.length > 1 || (x.own.length === 1 && written.column.length > 0 && !same(x.own[0], declared!)))) return null
+  if (declared === null && rows.every(x => x.own.length === 0)) {
+    // Nothing is written: no factor.
+    return rows.some(x => x.by !== 1) ? null : { unit: null, written: false, unsure: written.unsure }
+  }
+  const powers = rows.map(x => {
+    const of = x.own[0] ?? declared
+    const power = of === null ? 0 : yenPower(of)
+    return power === null ? null : power - Math.round(Math.log10(x.by))
+  })
+  if (powers.some(p => p === null || p !== powers[0])) return null
+  const power = powers[0]!
+  const unit = [declared, ...rows.flatMap(x => x.own), ai].find(u => u !== null && yenPower(u) === power) ?? YEN_OF_POWER[power] ?? null
+  return unit === null || (ai !== null && !same(unit, ai)) ? null : { unit, written: true, unsure: declared === null && written.unsure }
 }
 
 /**
@@ -210,21 +233,29 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   const main = take(table, first)
   // No column for a sum that was asked for: no answer, the count's own word stands.
   if (!main || main.count === 0 || (kinds.includes('sum') && main.sum === null)) return null
-  if (!factorsGrounded(table, first, main.scaled)) return null
-  // The unit is the table's own, never only the AI's; where the two say different things, or none for certain: no sum.
-  const written = unitWritten(table, first)
-  const unit = written.units[0] ?? (refused.ok ? refused.unit?.text ?? null : null)
-  const same = (a: string, b: string) => a.normalize('NFKC') === b.normalize('NFKC')
-  if (kinds.includes('sum') && (written.units.length > 1 || (unit !== null && parsed.unit !== null && !same(unit, parsed.unit))
-    || (unit === null && (written.unsure || (!refused.ok && refused.why === 'scale-written' && parsed.unit === null))))) return null
-  // Written after the numbers themselves (「1,200円」).
-  const after = parsed.unit !== null && first.column !== null && table.some((cells, i) => !first.skip.has(i + 1) && said(cells[first.column! - 1] ?? '').endsWith(said(parsed.unit!)))
+  /** A reading's unit, each from its own column and rows. `ai`: given for the first alone, the one the AI's unit is of. */
+  const unitOf = (r: Reading, t: NonNullable<ReturnType<typeof take>>, ai: string | null): { unit: string | null } | null => {
+    if (!kinds.includes('sum')) return { unit: null }
+    const u = unitFor(table, r, t.into, ai)
+    // A scale is said that cannot be told on: by a line beside the rows, or by what the count saw and nothing here tells.
+    if (!u || u.unsure) return null
+    if (u.written) return u
+    if (!refused.ok && refused.why === 'scale-written' && parsed.unit === null) return null
+    // Written after the numbers themselves (「1,200円」).
+    const after = parsed.unit !== null && r.column !== null && table.some((cells, i) => !r.skip.has(i + 1) && said(cells[r.column! - 1] ?? '').endsWith(said(parsed.unit!)))
+    return { unit: after ? parsed.unit : null }
+  }
+  const unit = unitOf(first, main, parsed.unit)
+  if (!unit) return null
   const valuesOf = (t: { count: number; sum: number | null }) => kinds.map(k => (k === 'count' ? t.count : k === 'sum' ? t.sum : null))
   const others: TableReading['others'] = []
   const beside = (how: string, by: 'app' | 'ai', r: Reading) => {
     const t = take(table, r)
-    const values = t && factorsGrounded(table, r, t.scaled) && valuesOf(t)
-    if (t && values && ![valuesOf(main), ...others.map(o => o.values)].some(v => v.every((x, i) => x === values[i]))) others.push({ how, by, values, scaled: t.scaled })
+    const u = t && unitOf(r, t, null)
+    if (!t || !u) return
+    const values = valuesOf(t)
+    const told = [{ values: valuesOf(main), unit: unit.unit }, ...others]
+    if (!told.some(o => o.unit === u.unit && o.values.every((x, i) => x === values[i]))) others.push({ how, by, values, unit: u.unit, scaled: t.scaled })
   }
   if (main.both) beside(first.up === 'plus' ? '▲を減り、▼を増えと読むと' : '▲を増え、▼を減りと読むと', 'app', { ...first, up: first.up === 'plus' ? 'minus' : 'plus' })
   if (main.brackets && !first.brackets!.written) {
@@ -238,6 +269,6 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   const days = at === undefined ? [] : table.flatMap((cells, i) => (first.skip.has(i + 1) ? [] : [cellDay(cells[at - 1] ?? '')])).filter(d => d !== null).sort()
   return {
     rows: { counted: main.count, of: shown.length }, days: at !== undefined && days.length > 0 ? { column: at, from: days[0], to: days[days.length - 1] } : null,
-    values: valuesOf(main), kinds, unit: unit ?? (after ? parsed.unit : null), scaled: main.scaled, how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others,
+    values: valuesOf(main), kinds, unit: unit.unit, scaled: main.scaled, how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others,
   }
 }
