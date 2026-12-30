@@ -174,7 +174,7 @@ const entries = (o: Opened) => o.page.navigationHistory.getAllEntries().map(e =>
 /** `preview`: every write of the page is failed; `work`: a write that fits the approved frame is sent once by the app. */
 function hooks(kind: 'preview' | 'work'): BrowserWorkHooks {
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/save', query: null, fields: {}, max: 4, left: 4 }],
     api: {
       async framePermit() { return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },

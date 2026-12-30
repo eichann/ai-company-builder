@@ -971,7 +971,7 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   // The window's own send: a parts write without the run's body, and an ordinary write given one, are never sent.
   const tries: Record<string, unknown> = {}
   hooks = async held => {
-    const r = await held.send({ ready: async () => true, beforeSend: () => true }, held.body.kind === 'parts' ? undefined : new TextEncoder().encode('title=swapped'))
+    const r = await held.send({ ready: async () => true, beforeSend: () => true, stopped: () => false }, held.body.kind === 'parts' ? undefined : new TextEncoder().encode('title=swapped'))
     tries[held.url.split('/').pop() as string] = { kind: held.body.kind, sent: r.sent }
     return { kind: 'fail' }
   }
@@ -1538,7 +1538,7 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   const send = (pairs: Record<string, string>) => win.run.write({
     method: 'POST', path: '/line/episode/step/pack/template', contentType: FORM_CONTENT_TYPE,
     body: encodeForm(Object.entries({ content_id: '201', template_id: '304', _token: 'tok', _lm_user_id: 'u1', ...pairs })),
-  }, { ready: async () => true, beforeSend: () => true }).then(r => (r.sent && r.answer ? r.answer.status : 'refused'), () => 'refused')
+  }, { ready: async () => true, beforeSend: () => true, stopped: () => false }).then(r => (r.sent && r.answer ? r.answer.status : 'refused'), () => 'refused')
   out.notArmed = await send({})
   gate.arm(0)
   out.otherStep = await send({ content_id: '202' })
