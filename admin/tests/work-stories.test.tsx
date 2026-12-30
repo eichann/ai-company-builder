@@ -32,7 +32,7 @@ describe('仕事の説明', () => {
   it('says there is none yet when the server answers none', async () => {
     mockApi(routes([]))
     renderInCompany(<Route />)
-    expect(await screen.findByText('あなたが見られる、渡された仕事の説明はまだありません')).toBeInTheDocument()
+    expect(await screen.findByText('あなたが見られる仕事の説明は、まだありません')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 })
