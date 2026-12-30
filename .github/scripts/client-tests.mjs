@@ -72,6 +72,8 @@ const MACOS = {
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // What each way a site takes a file in and sends it does with the stand-in, and what the app can hold: same reason.
+  'tests/browser-attach-shapes-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A file a site hands out, received or refused by the window: same reason.
   'tests/browser-receive-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A receipt a site opens on another site's host, opened by that site's own window and received there: same reason.
