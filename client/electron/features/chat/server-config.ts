@@ -371,8 +371,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
         return { ...attached, ...(origin ? { origin } : {}), ...(madeFrom?.unfilled ? { unfilled: madeFrom.unfilled } : {}) }
       } : undefined
       const runPluginProgram = deps.runPluginProgram
-      return createRecordTools(access, signal, { ...(runPluginProgram ? { runProgram: (pluginId, program, input, runSignal) => runPluginProgram({
-        companyId, conversationId, companyRoot: companyRoot ?? null, pluginId, program, input, signal: runSignal,
+      return createRecordTools(access, signal, { ...(runPluginProgram ? { runProgram: (pluginId, pluginLabel, program, input, runSignal) => runPluginProgram({
+        companyId, conversationId, companyRoot: companyRoot ?? null, pluginId, pluginLabel, program, input, signal: runSignal,
         onPrivateRead: folder => { privateReadStateFor(conversationId).folders.add(folder) },
         ...(deps.madeFiles ? { onFileMade: companyPath => deps.madeFiles?.note(companyId, conversationId, companyPath) } : {}),
       }) } : {}), tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,

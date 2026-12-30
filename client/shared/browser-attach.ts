@@ -16,6 +16,7 @@
  */
 
 import { ATTACH_LIMITS } from '../../shared/core/attach-limits'
+import { keptOriginFacts, type KeptOrigin, type KeptView } from './browser-kept'
 
 /** Limits: one file, files put into the page in one run, a body that carries files (the core's: the server refuses the same). */
 export const BROWSER_ATTACH_LIMITS = ATTACH_LIMITS
@@ -43,8 +44,8 @@ export interface AttachedFile {
    * `folder` is then ''). Absent: a file of the company folder.
    */
   from?: string
-  /** A file the app keeps where the person cannot open it: the send's card shows a picture of it. */
-  kept?: true
+  /** A file the app keeps: where it came from, and what the send's card shows of it (never absent for one). */
+  kept?: { origin: KeptOrigin; view: KeptView }
   /**
    * A copy of a file the person's own put made in the service, from a receipt too old to say whether it came from a private
    * folder: the card says that is not known. Absent otherwise.
@@ -460,11 +461,11 @@ export function attachLimitedLine(readers: number | 'some'): string {
  * folder it is in and when it last changed, so two files of one name are told apart; a file from a folder only some
  * people can read says so on the next line. Never the full path on the page: the card is the person's own screen.
  */
-export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers' | 'from' | 'originUnknown'>): { label: string; value: string; byAi: false } {
+export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers' | 'from' | 'originUnknown' | 'kept'>): { label: string; value: string; byAi: false } {
   const d = new Date(file.modified)
   const day = Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
   const where = file.from !== undefined ? file.from : file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
-  const facts = [attachSizeText(file.bytes.length), `${where}から`, ...(day ? [`${day}に更新`] : [])]
+  const facts = [attachSizeText(file.bytes.length), ...(file.kept ? keptOriginFacts(file.kept.origin) : [`${where}から`]), ...(day ? [`${day}に更新`] : [])]
   const limited = file.readers !== undefined ? `\n${attachLimitedLine(file.readers)}` : file.originUnknown ? `\n${ATTACH_ORIGIN_UNKNOWN_LINE}` : ''
   // The facts on their own line: a name cannot be made to look like them (a name may hold 「（10 KB・…から）」 itself).
   return { label: heading, value: `${file.name}\n${facts.join('・')}${limited}`, byAi: false }

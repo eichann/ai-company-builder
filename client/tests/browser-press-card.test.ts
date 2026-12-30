@@ -190,9 +190,9 @@ test("the renderer keeps the pictures of the files with the press; one out of sh
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null }
   const read = (shots: unknown) => readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: { ...press, shots } })), readBrowserCard)?.press
   const screen = { mediaType: 'image/jpeg', base64: 'AQID' }
-  const good = [{ name: '領収書.pdf', screen }, { name: '別紙.jpg', screen: null }]
+  const good = [{ name: '領収書.pdf', view: { pages: [screen, screen] }, caution: '別のサイトの物です' }, { name: '明細.csv', view: { text: 'a,b' } }]
   assert.deepEqual(read(good), { ...press, shots: good })
-  for (const bad of ['x', Array.from({ length: 11 }, () => good[1]), [null], [{ name: 1, screen: null }], [{ name: 'あ'.repeat(201), screen: null }], [good[0], { name: 'b.jpg', screen: { mediaType: 'text/html', base64: 'AQID' } }]]) {
+  for (const bad of ['x', Array.from({ length: 11 }, () => good[1]), [null], [{ ...good[1], name: 1 }], [{ ...good[1], name: 'あ'.repeat(201) }], [{ name: 'b.jpg' }], [{ name: 'b.jpg', view: { pages: [] } }], [good[0], { name: 'b.jpg', view: { pages: [{ mediaType: 'text/html', base64: 'AQID' }] } }], [{ ...good[1], caution: 1 }]]) {
     assert.equal(read(bad), undefined, JSON.stringify(bad).slice(0, 80))
   }
 })
@@ -547,10 +547,10 @@ test('a list\'s press stands for the person\'s own only where the company marked
 })
 
 test('a file the app keeps is handed to the card to be shown; one of the company folder is not', async () => {
-  for (const [more, want] of [[{ kept: true as const }, ['AQ==']], [{}, []]] as const) {
+  for (const [more, want] of [[{ kept: { origin: { hosts: ['op.test'], elsewhere: [] }, view: { text: 'x' } } }, 1], [{}, 0]] as const) {
     const copy = { ...COPY, ...more, bytes: COPY.bytes }
     const { writer, asked } = fileWorld({ approved: new Map([['contract', copy]]) })
     assert.equal((await writer.hold(heldParts([]))).kind, 'fulfill')
-    assert.equal(((asked[0] as PressAsk).kept ?? []).length, want.length)
+    assert.equal(((asked[0] as PressAsk).kept ?? []).length, want)
   }
 })

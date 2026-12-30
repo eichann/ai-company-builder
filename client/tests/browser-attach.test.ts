@@ -1,4 +1,4 @@
-import { keptShots } from '../electron/features/browser/kept-shots'
+import { keptView, pressShots } from '../electron/features/browser/kept-view'
 /**
  * Files the person sends with a write (design 「ブラウザの添付」 12-23): how the app builds the body from what Chromium held
  * (`assembleHeldParts`, client/shared/browser-attach.ts) and where main reads a file from (`createRunAttachments`,
@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto'
 import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 import { createRunAttachments, isStandIn, type PickedCopy } from '../electron/features/browser/attach-files'
+import { keptCaution, type KeptOrigin } from '../shared/browser-kept'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const B = 'WebKitFormBoundaryX1'
@@ -479,18 +480,66 @@ test('the operator is told neither a picked file\'s id nor its title before the 
   assert.equal(withFileLabels('契約書の欄に添付する', contract), '契約書の欄に添付する')
 })
 
+const keptFile = (stored: string, bytes: number[] | string, more: Partial<KeptOrigin> = {}) => ({ stored, bytes: new Uint8Array(typeof bytes === 'string' ? Buffer.from(bytes) : bytes), modified: '', origin: { hosts: ['op.test'], elsewhere: [], ...more } })
+const JPG = [0xff, 0xd8, 0xff, 1]
+const STORED = '20261230-101010-op.test-0123abcd.jpg'
+
 test('a file the app keeps is read only to be sent: a table or a list is never handed it', async () => {
-  const kept = async () => ({ name: 'a.jpg', bytes: new Uint8Array([1]), modified: '', host: 'op.test' })
-  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-only-'), readers: async () => [], kept })
-  assert.deepEqual(await run.prepare('acb-kept:a.jpg'), { ok: false, why: 'place' })
-  const sent = await run.prepareSend('acb-kept:a.jpg')
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-only-'), readers: async () => [], kept: async () => keptFile(STORED, JPG) })
+  assert.deepEqual(await run.prepare(`acb-kept:${STORED}`), { ok: false, why: 'place' })
+  const sent = await run.prepareSend(`acb-kept:${STORED}`)
   assert.ok(sent.ok && sent.prepared.file.kept)
   await run.dispose()
 })
 
-test('the send\'s card shows a kept file as a picture, a PDF by its first page, and says when it cannot', async () => {
-  const file = (type: string, name: string) => ({ name, type, bytes: new Uint8Array([1, 2, 3]), sha256: '', folder: '', modified: '', kept: true as const })
-  const shots = await keptShots([file('image/jpeg', 'a.jpg'), file('application/pdf', 'b.pdf')], async () => [{ src: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 }])
-  assert.deepEqual(shots.map(s => [s.name, s.screen?.base64]), [['a.jpg', 'AQID'], ['b.pdf', 'AAAA']])
-  assert.deepEqual(await keptShots([file('application/pdf', 'b.pdf')], async () => null), [{ name: 'b.pdf', screen: null }])
+test('a kept file goes by the program\'s name or a plain one: the site and the operator are never told its storage name', async () => {
+  const { withFileLabels } = await import('../shared/browser-attach')
+  const files: Record<string, ReturnType<typeof keptFile>> = { a: keptFile(STORED, JPG), b: keptFile(STORED, JPG), c: keptFile(STORED, JPG, { name: '領収書まとめ.jpg' }) }
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-name-'), readers: async () => [], kept: async ref => files[ref.slice(-1)] })
+  const names: string[] = []
+  for (const key of ['a', 'b', 'c']) {
+    const ref = `acb-kept:${STORED}${key}`
+    const got = await run.prepareSend(ref)
+    assert.ok(got.ok)
+    names.push(got.prepared.file.name)
+    const told = withFileLabels(`${ref} と ${ref.slice('acb-kept:'.length)} を添付する`, [{ path: ref, name: got.prepared.file.name, label: 'ファイル1', alsoWords: got.prepared.alsoWords }])
+    assert.doesNotMatch(told, /op\.test|20261230/, told)
+  }
+  assert.deepEqual(names, ['受け取ったファイル.jpg', '受け取ったファイル2.jpg', '領収書まとめ.jpg'])
+  await run.dispose()
+})
+
+test('the card\'s row of a kept file says every site it came from and the plugin that made it', () => {
+  const origin = { hosts: ['a.test', 'b.test'], elsewhere: ['b.test'], madeBy: { plugin: 'p', label: '経費', version: '1.0.0' } }
+  const row = attachCardItem('領収書', { name: 'まとめ.pdf', bytes: new Uint8Array(9), folder: '', modified: '', kept: { origin, view: { text: '' } } })
+  assert.equal(row.value, 'まとめ.pdf\n9 バイト・「a.test」と「b.test」から受け取った物・「経費」のプログラムが作成')
+  assert.match(keptCaution('まとめ.pdf', origin)!, /「b\.test」が出した物があります。心当たりがなければ、送らないでください/)
+  assert.doesNotMatch(keptCaution('まとめ.pdf', origin)!, /a\.test/)
+  assert.equal(keptCaution('まとめ.pdf', { hosts: ['a.test'], elsewhere: [] }), null)
+})
+
+test('a kept file is shown whole: every page of a PDF, a picture, a text file\'s whole text; else nothing', async () => {
+  const page = (b: string) => ({ src: `data:image/jpeg;base64,${b}`, width: 1, height: 1 })
+  assert.deepEqual(await keptView('application/pdf', new Uint8Array([1]), async () => [page('AAAA'), page('BBBB')]),
+    { pages: [{ mediaType: 'image/jpeg', base64: 'AAAA' }, { mediaType: 'image/jpeg', base64: 'BBBB' }] })
+  assert.deepEqual(await keptView('image/jpeg', new Uint8Array(JPG), undefined), { pages: [{ mediaType: 'image/jpeg', base64: '/9j/AQ==' }] })
+  assert.ok(await keptView('image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), undefined))
+  assert.deepEqual(await keptView('text/csv', new Uint8Array([0x93, 0xfa, 0x95, 0x74]), undefined), { text: '日付' })
+  for (const [type, bytes, pages] of [
+    ['application/pdf', [1], async () => null], ['application/pdf', [1], undefined], ['application/pdf', [1], async () => [page('AAAA'), { src: 'data:text/html;base64,AAAA', width: 1, height: 1 }]],
+    ['image/jpeg', [1, 2, 3], undefined], ['text/csv', [0x61, 0x00], undefined], ['text/plain', Array<number>(200_001).fill(97), undefined], ['application/zip', [1], undefined],
+  ] as const) assert.equal(await keptView(type, new Uint8Array(bytes), pages), null, type)
+})
+
+test('a kept file the card cannot show is not sent', async () => {
+  const files: Record<string, ReturnType<typeof keptFile>> = { pdf: keptFile('20261230-101010-op.test-0123abcd.pdf', '%PDF-'), bad: keptFile(STORED, [1, 2]) }
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-unseen-'), readers: async () => [], kept: async ref => files[ref.split(':')[1]], pagesOfPdf: async () => null })
+  for (const key of ['pdf', 'bad']) assert.deepEqual(await run.prepareSend(`acb-kept:${key}`), { ok: false, why: 'not-viewable' })
+  await run.dispose()
+})
+
+test('the send\'s card is handed each kept file with what it shows, and the caution of another site', () => {
+  const file = (name: string, elsewhere: string[]) => ({ name, type: 'text/csv', bytes: new Uint8Array(1), sha256: '', folder: '', modified: '', kept: { origin: { hosts: ['b.test'], elsewhere }, view: { text: name } } })
+  const shots = pressShots([file('a.csv', []), file('b.csv', ['b.test'])])
+  assert.deepEqual(shots.map(s => [s.name, s.view, /「b\.test」/.test(s.caution ?? '')]), [['a.csv', { text: 'a.csv' }, false], ['b.csv', { text: 'b.csv' }, true]])
 })

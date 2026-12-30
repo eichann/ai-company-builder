@@ -1304,6 +1304,8 @@ lifecycle.beforeQuit(() => reminderLooks.stop())
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+// A PDF's pages as pictures: for a mail's card, and a browser send's.
+const pdfPages = createPdfPagesShell()
 // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
 const browserAttachments = (companyId: string, companyRoot: string | null) => {
   fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
@@ -1312,6 +1314,7 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
     // A file the member picked in a connected service: the server copies it with their own permission.
     picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
     kept: (ref, max) => keptFiles.read(companyId, ref, max),
+    pagesOfPdf: pdfPages,
     readers: async () => {
       const mine = await browserPrivateFolders.mine(companyId)
       return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
@@ -1324,8 +1327,6 @@ onSignOut.forget(() => memberGiven.clear())
 // What an operator still at work asks the member, and their reply (this app run's memory only).
 const operatorQuestions = createOperatorQuestions({ userId: session.userId })
 onSignOut.forget(() => operatorQuestions.clear())
-// A PDF's pages as pictures: for a mail's card, and a browser send's.
-const pdfPages = createPdfPagesShell()
 const browserWorks = wireBrowserWork({
   questions: operatorQuestions,
   reminders: reminderDesk,
@@ -1354,7 +1355,6 @@ const browserWorks = wireBrowserWork({
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
-  pagesOfPdf: pdfPages,
 })
 onSignOut.forget(() => browserWorks.clear())
 browserLoginAsk = browserWorks.loginAsk

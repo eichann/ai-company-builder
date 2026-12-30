@@ -221,7 +221,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
-        ...(deps.kept ? { keep: file => deps.kept!().keep(companyId, { ...file, host: file.from ?? host }) } : {}),
+        ...(deps.kept ? { keep: ({ from, ...file }) => deps.kept!().keep(companyId, { ...file, origin: { hosts: [from ?? host], elsewhere: from ? [from] : [] } }) } : {}),
         ...(win.rowPicture ? { shoot: at => win.rowPicture!(at) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })

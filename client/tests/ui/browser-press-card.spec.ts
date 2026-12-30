@@ -57,6 +57,19 @@ test('［やめる］ says no for the registration it shows; nothing is pressed'
   expectNoPageErrors(state)
 })
 
+test('a file only the app holds is shown whole before the press: every page, a text\'s every line, and a source to be careful of on top', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', files: '1' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card.locator('[data-sent-file] img')).toHaveCount(3)
+  await expect(card).toContainText('全3ページ')
+  await expect(card).toContainText('12/01,500')
+  await expect(card).toContainText('別のサイトが出した物があります')
+  const last = card.getByRole('img', { name: '受け取ったファイル.pdf 3ページ目' })
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport()
+  expectNoPageErrors(state)
+})
+
 const press = (page: import('@playwright/test').Page) => page.locator('[data-press-card]').getByRole('button', { name: '申請する' })
 
 test('a press right as the card comes sends nothing and says so; the same press a moment later sends once', async ({ page }) => {

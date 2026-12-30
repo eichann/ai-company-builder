@@ -12,11 +12,13 @@ import { pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
 import { readCompanyFile } from '../../company-file'
-import { isKeptRef, type KeptReader } from '../../../shared/browser-kept'
+import { isKeptRef, keptSendName, keptViewSize, KEPT_VIEW_LIMITS, type KeptReader } from '../../../shared/browser-kept'
+import type { PagesOfPdf } from '../doc-frames/pdf-pages'
+import { keptView } from './kept-view'
 import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
-export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
+export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed' | 'not-viewable'
   | PickedRefusal
 
 /**
@@ -120,7 +122,7 @@ export interface RunAttachments {
 }
 
 /** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader }): RunAttachments {
+export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader; /** Draws a kept PDF's pages for the card; absent: a kept PDF is not sent. */ pagesOfPdf?: PagesOfPdf }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
@@ -132,13 +134,27 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     return { name, type: attachContentType(name), bytes, sha256: createHash('sha256').update(bytes).digest('hex'), folder, modified, changed }
   }
 
+  /** The names kept files of this run go by, and the size of what the card will show of them. */
+  const keptNames = new Set<string>()
+  let shown = 0
+
   /** A file the app keeps (keep-received.ts). */
   async function readKept(ref: string): Promise<AttachedFile | AttachRefusal> {
     const own = await deps.kept?.(ref, BROWSER_ATTACH_LIMITS.fileBytes) ?? 'not-file'
     if (typeof own === 'string') return own
     const sha256 = createHash('sha256').update(own.bytes).digest('hex')
-    // It is in no folder of the company's: where it came from is said instead. `kept`: the send's card shows what it is.
-    return { name: own.name, type: attachContentType(own.name), bytes: own.bytes, sha256, folder: '', modified: own.modified, from: `このPCに受け取った物（${own.host === 'made' ? '受け取った物から作成' : own.host}）`, kept: true }
+    // Two of one name are told apart on the card.
+    const given = keptSendName(own)
+    let name = given
+    for (let n = 2; keptNames.has(name); n++) name = given.replace(/(\.[A-Za-z0-9]+)?$/, `${n}$1`)
+    const type = attachContentType(name)
+    // Seen whole on the card, or not sent: settled here, before anything opens.
+    const view = await keptView(type, own.bytes, deps.pagesOfPdf)
+    if (!view || shown + keptViewSize(view) > KEPT_VIEW_LIMITS.run) return 'not-viewable'
+    shown += keptViewSize(view)
+    keptNames.add(name)
+    // It is in no folder of the company's: where it came from is said instead.
+    return { name, type, bytes: own.bytes, sha256, folder: '', modified: own.modified, kept: { origin: own.origin, view } }
   }
 
   /** The private folders, asked once per run (the first file that needs them). */
@@ -172,7 +188,8 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     if (readers === null) return { ok: false, why: 'offline' }
     if (readers === 'not-listed') return { ok: false, why: 'not-listed' }
     const file: AttachedFile = readers === undefined ? read1 : { ...read1, readers }
-    return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: privateFoldersOf(read1.folder) } }
+    // A kept file's reference says its source and time: the operator is not told it (it could type it into the page).
+    return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: privateFoldersOf(read1.folder), ...(file.kept ? { alsoWords: [companyPath, companyPath.slice(companyPath.indexOf(':') + 1)] } : {}) } }
   }
 
   /** The stand-in of `file` (zeros of its size, 「添付.<ext>」), counted toward the run's limit. */

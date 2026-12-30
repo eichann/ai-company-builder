@@ -18,7 +18,7 @@ import { insideDeliverableFolder } from '../../../../shared/core/plugin-step-run
 import type { ProgramInput } from '../../../../shared/core/plugin-program-run'
 import type { PluginAiProgram } from '../../../../shared/types/plugins'
 import { readCompanyFile, type CompanyFileRefusal } from '../../company-file'
-import { isKeptRef, type KeptReader } from '../../../shared/browser-kept'
+import { isKeptRef, joinedOrigin, type KeptOrigin, type KeptReader } from '../../../shared/browser-kept'
 import { linkOnTheWay } from '../../file-guards'
 import { checkDeliverableFolder, type WriteArea } from '../../write-guard'
 import { deepestPrivateFolder } from '../../private-origin'
@@ -50,7 +50,7 @@ export interface PluginProgramsDeps {
    */
   kept?: {
     read: (companyId: string, ref: string, maxBytes: number) => ReturnType<KeptReader>
-    keep: (companyId: string, file: { host: string; ending: string; read(): Iterable<Uint8Array> }) => Promise<{ ref: string } | null>
+    keep: (companyId: string, file: { origin: KeptOrigin; ending: string; read(): Iterable<Uint8Array> }) => Promise<{ ref: string } | null>
   }
 }
 
@@ -59,6 +59,8 @@ export interface ProgramCall {
   conversationId: string
   companyRoot: string | null
   pluginId: string
+  /** The plugin's display name, said on a send's card under what its program made. */
+  pluginLabel: string
   program: PluginAiProgram
   input: Record<string, unknown>
   /** A file of a private folder is about to be read into this conversation's run (private-read-guard.ts). */
@@ -92,7 +94,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     return linked.some(l => pathKey(l) === pathKey(rel)) || (typeof area === 'string' && insideDeliverableFolder(rel, area))
   }
 
-  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string; unopened: boolean } | { error: string }> {
+  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string; origins: KeptOrigin[] } | { error: string }> {
     const values: ProgramInput['values'] = {}
     const files: ProgramInput['files'] = {}
     let privates: readonly string[] | null | undefined
@@ -100,7 +102,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     let firstFolder: string | null = null
     let count = 0
     let total = 0
-    let unopened = false
+    const origins: KeptOrigin[] = []
     for (const spec of call.program.inputs) {
       const given = call.input[spec.name]
       if (spec.kind !== 'files') { values[spec.name] = typeof given === 'string' || typeof given === 'number' || typeof given === 'boolean' ? given : null; continue }
@@ -115,8 +117,8 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
           if (typeof own === 'string') return { error: `${at}${UNREADABLE[own]}` }
           total += own.bytes.length
           if (total > PROGRAM_LIMITS.inBytes) return { error: `ファイルが合わせて ${PROGRAM_LIMITS.inBytes / 1024 / 1024} MB を超えます。` }
-          unopened = true
-          files[spec.name].push({ name: own.name, data: own.bytes })
+          origins.push(own.origin)
+          files[spec.name].push({ name: own.origin.name ?? own.stored, data: own.bytes })
           continue
         }
         privates ??= await deps.privateFolders(call.companyId).catch(() => null)
@@ -144,10 +146,10 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     }
     if (restricted.size > 1) return { error: '見られる人が違うフォルダのファイルは、まとめて使えません。' }
     // Kept files have no folder that says who may read them: nothing of a private folder goes into one.
-    if (unopened && restricted.size > 0) return { error: '非公開フォルダのファイルと、受け取ったファイルは、まとめて使えません。' }
+    if (origins.length > 0 && restricted.size > 0) return { error: '非公開フォルダのファイルと、受け取ったファイルは、まとめて使えません。' }
     const top = firstFolder?.split('/')[0] ?? ''
     // A file at the top of the company folder or in its own `.personal/`: the company folder's `.personal/`.
-    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top), unopened }
+    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top), origins }
   }
 
   /** Whether the folder of an earlier run holds exactly these files. */
@@ -204,14 +206,17 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     if (!ran.ok) {
       if (ran.reason === 'timeout') return refused('時間がかかりすぎたので止めました。ファイルを分けてください。')
       if (ran.reason === 'memory') return refused('ファイルが大きすぎて処理できませんでした。分けてください。')
-      return { ...refused('プラグインのプログラムが止まりました。'), ...(ran.message && !got.unopened ? { programSaid: ran.message } : {}) }
+      return { ...refused('プラグインのプログラムが止まりました。'), ...(ran.message && got.origins.length === 0 ? { programSaid: ran.message } : {}) }
     }
     if (call.signal?.aborted) return refused('止めました。')
-    if (got.unopened) {
+    if (got.origins.length > 0) {
       // Made of files no AI may open: kept the same way, and nothing of the program's own words (they could carry them).
       const refs: string[] = []
       for (const f of ran.files) {
-        const put = await deps.kept!.keep(call.companyId, { host: 'made', ending: path.extname(f.name).slice(1).toLowerCase(), read: () => [f.bytes] })
+        const put = await deps.kept!.keep(call.companyId, {
+          origin: { ...joinedOrigin(got.origins), madeBy: { plugin: call.pluginId, label: call.pluginLabel, version: call.program.version }, name: f.name },
+          ending: path.extname(f.name).slice(1).toLowerCase(), read: () => [f.bytes],
+        })
         if (!put) return refused('ファイルを置けませんでした。')
         refs.push(put.ref)
       }
