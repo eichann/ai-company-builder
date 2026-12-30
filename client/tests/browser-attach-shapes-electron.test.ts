@@ -134,10 +134,16 @@ test('a page that works on the content itself gets nothing to work on, or sends 
   assert.deepEqual([holdsOf('websocket'), result.product.websocket!.sockets], [[], 0])
 })
 
-test('a send parked as the app parks it sends no preflight, and its answer reaches another host\'s page only when it allows any origin or none', { skip }, () => {
-  for (const [name, row] of Object.entries(result.parked)) assert.deepEqual(row.server, [], name)
+test('a send parked as the app parks it never arrives, though its preflight, stopped at the same pause, does when let go', { skip }, () => {
+  const methods = (name: string) => (result.parked[name]!.server as Sent[]).map(s => s.method)
+  for (const name of Object.keys(result.parked)) assert.deepEqual(methods(name), name.startsWith('putPreflightSent') ? ['OPTIONS'] : [], name)
+})
+
+test('another host\'s page is told the answer of a parked send only when the answer allows it', { skip }, () => {
   const told = (name: string) => logOf(result.parked[name]!)[0]?.split(' ')[0]
-  assert.deepEqual(['sameHost', 'otherHostNoHeaders', 'otherHostWithOrigin', 'otherHostWithStar', 'otherHostWithNull'].map(told), ['answered', 'failed', 'failed', 'answered', 'answered'])
+  assert.equal(told('sameHost'), 'answered')
+  for (const name of ['putPreflightSentNoHeaders', 'postNoHeaders']) assert.equal(told(name), 'failed', name)
+  for (const name of ['putPreflightSentOrigin', 'putPreflightHereOrigin', 'putPreflightHereStar', 'postOrigin', 'postStar']) assert.equal(told(name), 'answered', name)
 })
 
 test('a send of main\'s given up half way stops there, and one given up after its body has arrived whole', { skip }, () => {

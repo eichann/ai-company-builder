@@ -277,8 +277,12 @@ async function bareWindow() {
   const contents = win.webContents
   await win.loadURL(`https://${PAGE_HOST}/s/form`)
   contents.debugger.attach('1.3')
-  /** `continue`: let go. `park`: as the app parks a held write; then answered with these headers. */
-  let mode: { kind: 'continue' } | { kind: 'park'; headers: Array<{ name: string; value: string }> } = { kind: 'continue' }
+  /**
+   * `continue`: let go. `park`: as the app parks a held write; then answered with these headers. Another host's preflight
+   * stops at the pause too: it is let go to that host, or answered here and never sent.
+   */
+  type Headers = Array<{ name: string; value: string }>
+  let mode: { kind: 'continue' } | { kind: 'park'; headers: Headers; preflight: 'sent' | 'answered-here' } = { kind: 'continue' }
   contents.debugger.on('message', (_e, method, params) => {
     if (method !== 'Fetch.requestPaused') return
     const p = params as Paused & { responseStatusCode?: number; responseErrorReason?: string }
@@ -290,6 +294,13 @@ async function bareWindow() {
     }
     if (p.request.method === 'GET') { send('Fetch.continueRequest', {}); return }
     seen.push({ at: 'fetch', ...pausedShape(p) })
+    if (mode.kind === 'park' && p.request.method === 'OPTIONS') {
+      if (mode.preflight === 'sent') send('Fetch.continueRequest', {})
+      else send('Fetch.fulfillRequest', { responseCode: 204, responseHeaders: [
+        { name: 'access-control-allow-origin', value: `https://${PAGE_HOST}` }, { name: 'access-control-allow-methods', value: 'PUT' }, { name: 'access-control-allow-headers', value: 'content-type' },
+      ] })
+      return
+    }
     if (mode.kind === 'park') send('Fetch.continueRequest', { url: PARKED, interceptResponse: true })
     else send('Fetch.continueRequest', {})
   })
@@ -335,8 +346,8 @@ async function bareWindow() {
   }
 
   /** A send parked at the pause as the app parks a held write, then answered there: what the page and the other host see. */
-  async function parked(name: string, prepared: PreparedAttach, headers: Array<{ name: string; value: string }>) {
-    mode = { kind: 'park', headers }
+  async function parked(name: string, prepared: PreparedAttach, headers: Headers, preflight: 'sent' | 'answered-here' = 'sent') {
+    mode = { kind: 'park', headers, preflight }
     const out = await one(name, prepared)
     mode = { kind: 'continue' }
     return { server: out.server, pageLog: out.pageLog }
@@ -387,13 +398,17 @@ app.whenReady().then(async () => {
     result.bare = bareOut
   }
   scene = 'bare parked'
-  const origin = { name: 'access-control-allow-origin', value: `https://${PAGE_HOST}` }
+  const allow = (value: string) => [{ name: 'access-control-allow-origin', value }]
+  const page0 = `https://${PAGE_HOST}`
   result.parked = {
     sameHost: await bare.parked('raw-put', own.prepared, []),
-    otherHostNoHeaders: await bare.parked('other-host-put', own.prepared, []),
-    otherHostWithOrigin: await bare.parked('other-host-put', own.prepared, [origin]),
-    otherHostWithStar: await bare.parked('other-host-put', own.prepared, [{ name: 'access-control-allow-origin', value: '*' }]),
-    otherHostWithNull: await bare.parked('other-host-put', own.prepared, [{ name: 'access-control-allow-origin', value: 'null' }]),
+    putPreflightSentNoHeaders: await bare.parked('other-host-put', own.prepared, []),
+    putPreflightSentOrigin: await bare.parked('other-host-put', own.prepared, allow(page0)),
+    putPreflightHereOrigin: await bare.parked('other-host-put', own.prepared, allow(page0), 'answered-here'),
+    putPreflightHereStar: await bare.parked('other-host-put', own.prepared, allow('*'), 'answered-here'),
+    postNoHeaders: await bare.parked('other-host-post', own.prepared, []),
+    postOrigin: await bare.parked('other-host-post', own.prepared, allow(page0)),
+    postStar: await bare.parked('other-host-post', own.prepared, allow('*')),
   }
   scene = 'bare new picker'
   result.newPicker = await bare.newPicker()
