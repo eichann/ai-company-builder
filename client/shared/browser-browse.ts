@@ -1297,9 +1297,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   fileLost: 'サイトのファイルは受け取れませんでした',
-  keptRows: (n: number) => `一覧の行の画像${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
+  keptRows: (n: number) => `一覧の行の画像${n}件を、このPCのアプリの中に置きました（ここからは開けません。10MB までの物は、送る作業に添付できます。7日で使えなくなります）`,
   rowAmountUnsure: '行の画像の日付や金額は、AI の読みです（アプリは言い切れません）。サイトの画面で確かめてください',
-  kept: (n: number) => `受け取ったファイル${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
+  kept: (n: number) => `受け取ったファイル${n}件を、このPCのアプリの中に置きました（ここからは開けません。10MB までの物は、送る作業に添付できます。7日で使えなくなります）`,
   /** A number the app counted in a file the site handed out. */
   countedIn: (text: string, line: string) => `${text}（${line}）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',

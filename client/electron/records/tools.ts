@@ -1365,7 +1365,7 @@ export interface RecordToolsOptions {
   /** Keeps a 業務の関数's answer for this consultation's writes, each value with its number; absent = none is carried. */
   keepAnswers?: KeepAnswers
   /** Runs a plugin's program on this PC (features/plugins/programs.ts, bound to this consultation); absent = no such tools. */
-  runProgram?: (pluginId: string, program: PluginAiProgram, input: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>
+  runProgram?: (pluginId: string, pluginLabel: string, program: PluginAiProgram, input: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>
   /** This turn can write on a site, so an answer may go there too. */
   answersToSites?: boolean
   /** What stands in front of `records_my_turn`'s answer in the member's own turn (features/inbox/decide-for-ai.ts); absent = its records alone. */
@@ -1527,9 +1527,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const { plugin, ...program } = spec.program
         // Asked again now: a plugin switched off, updated or taken out of the step since the turn began is not run.
         const now = await access.call('GET', '/plugins', undefined, signal).catch(() => null) as PluginAiTools | null
-        const still = now?.plugins?.find(p => p.id === plugin)?.programs?.find(p => p.name === program.name)
+        const owner = now?.plugins?.find(p => p.id === plugin)
+        const still = owner?.programs?.find(p => p.name === program.name)
         if (!still || still.version !== program.version) return JSON.stringify({ outcome: 'refused', error: 'このプログラムは、いまは使えません。何も作っていません。' })
-        const made = await options.runProgram!(plugin, still, parsed.data, signal) as Record<string, unknown>
+        const made = await options.runProgram!(plugin, owner!.label, still, parsed.data, signal) as Record<string, unknown>
         const { mark, said } = outsideMarks()
         const words = Object.fromEntries(['note', 'programSaid'].flatMap(k => typeof made[k] === 'string' && made[k] !== '' ? [[k, mark(made[k] as string)]] : []))
         return JSON.stringify({ ...made, ...words, ...said() })

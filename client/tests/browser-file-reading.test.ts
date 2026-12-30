@@ -288,11 +288,11 @@ test('a PDF is not read: it is kept by the app, the AI gets its name only, and a
   assert.equal(r.tables.length + r.rows.length, 0, 'no AI is shown it')
   assert.doesNotMatch(JSON.stringify([answer.words, card, r.materials, r.finished]), new RegExp(SECRET))
   assert.deepEqual(r.left(), [], 'nothing stays where it was received')
-  const attach = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-stand-in-'), readers: async () => [], kept: (name, max) => kept.files.read('company-1', name, max) })
+  const attach = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-stand-in-'), readers: async () => [], kept: (name, max) => kept.files.read('company-1', name, max), viewers: { pagesOfPdf: async () => [{ src: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 }] } })
   const prepared = await attach.prepareSend(ref)
   assert.ok(prepared.ok)
   assert.deepEqual(Buffer.from(prepared.prepared.file.bytes), PDF)
-  assert.match(prepared.prepared.file.from!, /受け取った物（op\.test）/)
+  assert.deepEqual(prepared.prepared.file.kept!.origin, { hosts: ['op.test'], elsewhere: [] })
 })
 
 test('with nowhere to keep it a PDF is not received', async () => {
@@ -429,7 +429,7 @@ test('a PDF another host handed out is kept under that host, and said to be its'
   assert.doesNotMatch(ref, /op\.test/)
   assert.match(said, /「files\.example\.com」が出した物/)
   const read = await keeps.read('company-1', ref, 1_000)
-  assert.equal(typeof read === 'object' && read.host, 'files.example.com')
+  assert.deepEqual(typeof read === 'object' && read.origin, { hosts: ['files.example.com'], elsewhere: ['files.example.com'] })
   assert.match(await cardOf(r), /「files\.example\.com」が出したものがあります/)
 })
 
@@ -448,7 +448,7 @@ test('a move that brings no file is as it was before: told as stopped, nothing a
 
 test('of a long host the kept file keeps the end, which says whose it is', async () => {
   const keeps = createKeptFiles({ root: path.join(makeTempDir('acb-kept-'), 'kept'), enclosed, mine: true, userId: () => 'u-1' })
-  const put = await keeps.keep('company-1', { host: `op.test.${'a'.repeat(90)}.example.net`, ending: 'pdf', read: () => [Buffer.from('%PDF-')] })
+  const put = await keeps.keep('company-1', { origin: { hosts: [`op.test.${'a'.repeat(90)}.example.net`], elsewhere: [] }, ending: 'pdf', read: () => [Buffer.from('%PDF-')] })
   assert.match(put!.ref, /\.example\.net-[0-9a-f]{8}\.pdf$/)
   assert.doesNotMatch(put!.ref, /op\.test/)
 })

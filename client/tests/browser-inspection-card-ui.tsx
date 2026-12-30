@@ -161,6 +161,8 @@ function drawnForm(): string {
 }
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
+  // `?files=1`: the send carries files only the app holds: a PDF of three pages from another site, and a CSV.
+  ...(params.get('files') === '1' ? { shots: [{ name: '受け取ったファイル.pdf', view: { pages: [1, 2, 3].map(() => ({ mediaType: 'image/jpeg' as const, base64: PICTURE })) }, warnings: ['受け取ったファイル.pdfには、別のサイトが出した物があります'] }, { name: '明細.csv', view: { text: '日付,金額\n12/01,500' } }, { name: '一部.pdf', view: { pages: [{ mediaType: 'image/jpeg' as const, base64: PICTURE }, null] }, warnings: ['一部.pdfの2ページ目は中身を確かめられていません'] }, { name: '開けない.pdf', view: { unseen: true as const }, warnings: ['このファイルは中身を確かめられていません（開けない.pdf・2 KB）'] }] } : {}),
   // `?unplanned=1`: a send the plan did not name.
   ...(params.get('unplanned') === '1' ? { does: '送る', address: '/api/orders/41/cancel', verb: '送る', unplanned: true as const } : {}),
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],

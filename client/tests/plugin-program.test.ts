@@ -137,7 +137,7 @@ function programs(privates: readonly string[] | null = [], area: () => string | 
 }
 
 const call = (root: string, files: string[], seen: string[] = []): ProgramCall =>
-  ({ companyId: 'c', conversationId: 'conv', companyRoot: root, pluginId: 'p', program: PROGRAM, input: { files }, onPrivateRead: f => seen.push(f) })
+  ({ companyId: 'c', conversationId: 'conv', companyRoot: root, pluginId: 'p', pluginLabel: '経費', program: PROGRAM, input: { files }, onPrivateRead: f => seen.push(f) })
 
 test('what is made goes under the .personal of the first file department, in order, and the same run again finds it', async () => {
   const c = company()
@@ -209,7 +209,7 @@ async function tools(scope: 'act' | 'read', listed: () => PluginAiProgram[]) {
     scope, agent: 'claude-code', close: async () => {},
     call: async (_method: string, url: string) => url === '/plugins' ? { plugins: [{ id: 'p', label: '見本', operations: [], programs: listed() }] } : url === '/types' ? { types: [] } : {},
   } as unknown as RecordTurnAccess
-  const made = await createRecordTools(access, undefined, { companyId: 'c', runProgram: async (_plugin, program) => { ran.push(program.name); return { outcome: 'made', files: [], note: null } } })
+  const made = await createRecordTools(access, undefined, { companyId: 'c', runProgram: async (_plugin, label, program) => { ran.push(`${label}/${program.name}`); return { outcome: 'made', files: [], note: null } } })
   return { made: made!, ran }
 }
 
@@ -224,7 +224,7 @@ test('a program is a tool only in a turn that may write, and is asked for again 
     listed = now
     assert.equal(JSON.parse(await acting.made.execute('p__run-join', { files: ['営業/a.txt'] })).outcome, 'refused')
   }
-  assert.deepEqual(acting.ran, ['join'])
+  assert.deepEqual(acting.ran, ['見本/join'])
 })
 
 test("a step's consultation writes only inside its deliverable folder; where it may write unknown, nothing runs", async () => {
@@ -390,10 +390,11 @@ test("the app's wiring counts a held run, and とまり's finishing without a pr
 
 test('files the app keeps are handed in by their name, and what is made of them is kept the same way: nowhere the AI can open', async () => {
   const c = company(); c.put('営業/a.txt', 'A')
-  const stored: Array<{ ending: string; body: string }> = []
+  const stored: Array<{ origin: unknown; ending: string; body: string }> = []
   const kept = {
-    read: async (_company: string, ref: string) => (ref === 'acb-kept:one.pdf' ? { name: 'one.pdf', bytes: new Uint8Array([66]), modified: '', host: 'op.test' } : 'not-file' as const),
-    keep: async (_company: string, f: { ending: string; read(): Iterable<Uint8Array> }) => { stored.push({ ending: f.ending, body: Buffer.concat([...f.read()]).toString() }); return { ref: 'acb-kept:made.txt' } },
+    read: async (_company: string, ref: string) => (ref === 'acb-kept:one.pdf' ? { stored: 'one.pdf', bytes: new Uint8Array([66]), modified: '', origin: { hosts: ['op.test'], elsewhere: [] } }
+      : ref === 'acb-kept:two.pdf' ? { stored: 'two.pdf', bytes: new Uint8Array([67]), modified: '', origin: { hosts: ['other.test', 'op.test'], elsewhere: ['other.test'] } } : 'not-file' as const),
+    keep: async (_company: string, f: { origin: unknown; ending: string; read(): Iterable<Uint8Array> }) => { stored.push({ origin: f.origin, ending: f.ending, body: Buffer.concat([...f.read()]).toString() }); return { ref: 'acb-kept:made.txt' } },
   }
   const wired = (more: Partial<Parameters<typeof createPluginPrograms>[0]> = {}) => createPluginPrograms({ source: async () => JOIN, privateFolders: async () => [], run, writeArea: async () => null, unattendedFiles: () => null, kept, ...more })
   // The program's own note could carry what it read: said for company files alone, never here.
@@ -402,7 +403,15 @@ test('files the app keeps are handed in by their name, and what is made of them 
   assert.equal((await wired({ source: saying })(call(open.root, ['営業/a.txt'])) as { note?: string }).note, 'read: 1')
   const got = await wired({ source: saying })(call(c.root, ['営業/a.txt', 'acb-kept:one.pdf']))
   assert.deepEqual(got, { outcome: 'made', files: ['acb-kept:made.txt'], note: null })
-  assert.deepEqual(stored, [{ ending: 'txt', body: 'AB' }])
+  const madeBy = { plugin: 'p', label: '経費', version: PROGRAM.version }
+  assert.equal(stored.length, 1)
+  const { name, ...origin } = stored[0].origin as { name: string }
+  assert.deepEqual([stored[0].ending, stored[0].body], ['txt', 'AB'])
+  assert.match(name, /\.txt$/)
+  assert.deepEqual(origin, { hosts: ['op.test'], elsewhere: [], madeBy })
+  // Every source of every file that went in stays with what is made of them.
+  await wired()(call(c.root, ['acb-kept:one.pdf', 'acb-kept:two.pdf']))
+  assert.deepEqual({ ...(stored[1].origin as object), name: undefined }, { hosts: ['op.test', 'other.test'], elsewhere: ['other.test'], madeBy, name: undefined })
   assert.equal(fs.existsSync(path.join(c.root, '営業/.personal')), false, 'nothing of it in the company folder')
   assert.equal(fs.existsSync(path.join(c.root, '.personal')), false)
   await refusedWith(wired()(call(c.root, ['acb-kept:other.pdf'])), /見つかりません/)
