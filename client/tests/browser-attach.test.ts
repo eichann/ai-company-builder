@@ -646,3 +646,10 @@ test('the card of such a send says the site may take the file at once', () => {
   assert.match(attachCardItem('添付ファイル', approvedFile, true).value, /サイトはすぐ取り込むことがあります/)
   assert.doesNotMatch(attachCardItem('契約書', approvedFile).value, /すぐ取り込む/)
 })
+
+test('a file put where there is no field name, though put twice, fills the one empty part', () => {
+  const put = new Map([['\u00001', approvedFile], ['\u00002', approvedFile]])
+  assert.ok(any(formParts('upload'), put).ok)
+  // A company Skill's declared field stays the only one filled.
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts('upload'), declared, approved: put }), { ok: false, problem: 'file' })
+})

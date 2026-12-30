@@ -334,6 +334,27 @@ test('a run started for files sends one from a field nobody declared, under the 
   }
 })
 
+test('in a company Skill\'s run a file goes only under a field the written target declares: not renamed, not to another target', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  const bodies: Uint8Array[] = []
+  const permits: unknown[] = []
+  const run = async (frames: Parameters<typeof createFrameWriter>[0]['frames'], sent: string) => {
+    const writer = createFrameWriter({
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0, frames,
+      api: { async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+      promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+      press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async () => ({ kind: 'pressed', seq: 1 }) }),
+      attachments: () => new Map([['doc', file]]),
+    })
+    return (await writer.hold(heldFile(sent, bodies))).kind
+  }
+  const declared = { confirm: 'person' as const, files: { doc: '書類' } }
+  assert.equal(await run([frame(declared)], 'renamed_by_page'), 'fail')
+  // Declared for one target of the run, sent to another.
+  assert.equal(await run([frame({ ...declared, frame: 1, path: '/other' }), frame({ frame: 2, confirm: 'person' })], 'doc'), 'fail')
+  assert.deepEqual([permits, bodies], [[], []])
+})
+
 test('a write outside the frames, with a file or past the frame\'s max is refused: never asked for, never sent', async () => {
   const site: Site = { requests: [], answer: ok201 }
   const { writer, calls } = writerWorld([frame({ max: 1, left: 1 })])
@@ -4506,13 +4527,20 @@ test('a file the window did not keep in its field is let go again, so no write i
   assert.deepEqual(files.kept, ['contract=契約書.pdf', 'undo contract'])
 })
 
-test('an attach is read only in the work, only with files, only into a file field, only a file the run has', () => {
+test('an attach is read only in the work, only with files, to an element or a point of the page, only a file the run has', () => {
   const page = snapshot('', false, true)
   const ctx = { snapshot: page, items: 0, phase: 'work' as const, adhoc: false, domain: HOST, files: 2 }
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":2}', ctx).answer, { do: 'attach', ref: 5, file: 2 })
   assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, phase: 'preview' }))
   assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, files: 0 }))
-  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx), { problem: 'ref' }, 'a text field is not a file field')
+  // Where the page takes a file is the operator's to judge: a button that opens a chooser, or a place to drop it on.
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx).answer, { do: 'attach', ref: 3, file: 1 })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":99,"file":1}', ctx), { problem: 'ref' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","file":1}', ctx), { problem: 'ref' })
+  const seen = { ...ctx, snapshot: { ...page, screen: [100, 100] as [number, number], viewport: [200, 200] as [number, number] } }
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","x":10,"y":20,"file":1}', seen).answer, { do: 'attach', x: 21, y: 41, file: 1 })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","x":100,"y":20,"file":1}', seen), { problem: 'point' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"x":1,"y":1,"file":1}', seen), { problem: 'point' })
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":3}', ctx), { problem: 'keys' })
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":1,"path":"/etc/passwd"}', ctx), { problem: 'keys' })
   // A file field is never pressed (no file chooser of this computer opens).

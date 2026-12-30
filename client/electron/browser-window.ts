@@ -650,6 +650,10 @@ export function createBrowserWindowShell(options: {
       /** The page's writes so far in this run (held or refused by the gate), and those of them carrying a file. */
       let pageWrites = 0
       let fileWrites = 0
+      /** Waiting for the chooser the app's own press opens (`attach`); null: every chooser is refused. */
+      let chooser: ((backendNodeId: number) => void) | null = null
+      /** Places a file went that have no field name: a key of each, which no declared field is. */
+      let unnamed = 0
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
@@ -763,6 +767,7 @@ export function createBrowserWindowShell(options: {
             onDialog: (kind, message, on) => answerDialog(kind, message, on, stopped),
             readAfterOk,
             onPageWrite: file => { pageWrites++; if (file) fileWrites++ },
+            onFileChooser: node => { const take = chooser; chooser = null; take?.(node); return take !== null },
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
               // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
@@ -1091,10 +1096,11 @@ export function createBrowserWindowShell(options: {
         async fieldsNow(refs) {
           return browseReady() && !pages.changed() ? readBrowserFieldsNow(await pages.inWorldNow(browseFieldsNowScript(refs), operated().contents), refs.length) : null
         },
-        // A write run's file (design 「ブラウザの添付」 12-23): only a stand-in of main's (zeros, inside its folder), only into
-        // the file field the snapshot showed (found again through DevTools by its place among the page's file fields), told
-        // to the run (`hold`) before it goes in — the page may send it at once. Checked after: the field holds exactly it.
-        async attach(ref, standIn, signal, hold) {
+        // A write run's file (design 「ブラウザの添付」 12-23): only a stand-in of main's (zeros, inside its folder), told to the
+        // run (`hold`) before it goes in — the page may send it at once. Into the file field the snapshot showed (found again
+        // through DevTools by its place among the page's file fields; checked after: the field holds exactly it), into the
+        // chooser the app's own press of another element opens, or dropped on a point.
+        async attach(target, standIn, signal, hold) {
           const no = (why: 'moved' | 'not-file' | 'failed') => ({ ok: false as const, why })
           if (!browseReady() || signal.aborted) return no('failed')
           // Files go into the window's own page only.
@@ -1105,8 +1111,48 @@ export function createBrowserWindowShell(options: {
           // The checked file's real place is what goes in (a link swapped in after the check changes nothing).
           const real = root ? await isStandIn(standIn, root) : null
           if (!real) return no('failed')
+          /** The file held for a place with no field name, then put there by `put`; let go when that was not done. */
+          const unnamedPlace = async (field: string, put: () => Promise<boolean>) => {
+            const key = field || `\u0000${++unnamed}`
+            actedOnPage = true
+            const undo = hold(key)
+            if (!(await put())) { undo(); return no('failed') }
+            await settle(signal, false)
+            return browseReady() ? { ok: true as const, field: key } : no('failed')
+          }
+          if (typeof target !== 'number') {
+            const aimed = await aimNow({ do: 'click', x: target.x, y: target.y })
+            if (!page.still()) return lost()
+            if (!aimed.ok) return no('not-file')
+            const data = { items: [], files: [real], dragOperationsMask: 1 }
+            return unnamedPlace('', async () => {
+              for (const type of ['dragEnter', 'dragOver', 'drop']) {
+                if (!(await pageDebugger.command('Input.dispatchDragEvent', { type, x: target.x, y: target.y, data }))) return false
+              }
+              return true
+            })
+          }
+          const ref = target
           const at = readBrowserFileField(await page.ask(browseFileFieldScript(ref)))
           if (!page.still()) return lost()
+          if (!at.ok && at.why === 'not-file') {
+            const point = readBrowserPressPoint(await page.ask(browsePointScript(ref)))
+            if (!point?.ok || !page.still()) return lost()
+            let done = (_node: number | null) => {}
+            const opened = new Promise<number | null>(resolve => { done = resolve })
+            chooser = done
+            state.files?.over()
+            const late = setTimeout(() => done(null), BROWSER_BROWSE_LIMITS.chooserMs)
+            actedOnPage = true
+            const node = pressAt(page, Math.round(point.x), Math.round(point.y)) ? await opened : null
+            clearTimeout(late)
+            chooser = null
+            if (node === null) return browseReady() && !signal.aborted ? no('not-file') : no('failed')
+            const about = await pageDebugger.commandAnswer('DOM.describeNode', { backendNodeId: node }) as { node?: { attributes?: unknown } } | null
+            const attributes = Array.isArray(about?.node?.attributes) ? about.node.attributes as string[] : []
+            const name = attributes.findIndex((a, i) => i % 2 === 0 && a === 'name')
+            return unnamedPlace(name === -1 ? '' : attributes[name + 1] ?? '', () => pageDebugger.command('DOM.setFileInputFiles', { files: [real], backendNodeId: node }))
+          }
           if (!at.ok) return at
           const doc = await pageDebugger.commandAnswer('DOM.getDocument', { depth: 0 }) as { root?: { nodeId?: unknown } } | null
           const docId = doc?.root?.nodeId

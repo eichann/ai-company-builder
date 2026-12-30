@@ -8,7 +8,7 @@
 // approval, the company's settings. `client/tests/architecture-boundaries.test.ts` keeps it so.
 import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, fileSourced, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
-  type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
+  type BrowserAttachTarget, type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
@@ -37,7 +37,7 @@ export interface PageOperationTurn {
 
 /** How one of the work's files goes into a file field, by its number. */
 export interface PageAttach {
-  put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  put(target: BrowserAttachTarget, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
 }
 
 /** What is asked of the operator: the words it is given for a step, and how its answer is read. */
@@ -441,20 +441,21 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       continue
     }
     if (answer.do === 'attach') {
-      // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
+      // A file into the page: it may send it at once (its own upload), so it waits like a press while a held
       // write is being sent, and a write it makes names it. Not in the stored run log (its words are the read run's).
       // The same wait as a press's (Codex review): a write an earlier action may still start is held and shown first, so
       // a second file never takes a field's place before the write that carries the first is read.
+      const at = 'ref' in answer ? { ref: answer.ref } : {}
       if (!o.task.attach || await writeFirst()) {
-        history.push({ do: 'attach', ref: answer.ref, outcome: 'refused', why: 'sending' })
+        history.push({ do: 'attach', ...at, outcome: 'refused', why: 'sending' })
         continue
       }
       if (o.going.timeLeft() <= 0) return outOfTime()
       o.writes.acting(history.length + 1)
       lastPress = { since: o.writes.heldCount(), at: performance.now() }
-      const put = await o.task.attach.put(answer.ref, answer.file, o.going.signal)
+      const put = await o.task.attach.put('ref' in answer ? answer.ref : { x: answer.x, y: answer.y }, answer.file, o.going.signal)
       acted = true
-      history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
+      history.push({ do: 'attach', ...at, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
       continue
     }
     const ready = forWindow(answer)

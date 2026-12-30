@@ -100,9 +100,16 @@ async function run(name: string, deny: boolean, i: number) {
     await win.webContents.loadURL(`https://${PAGE_HOST}/s/${name}`)
     await browse.enter(() => false, { holdWrite: held => writer.hold(held), neverRead: () => false, detached: () => {} })
     const signal = new AbortController().signal
-    const field = (await browse.snapshot())?.elements.find(e => e.role === 'file')
-    if (!field) throw new Error('no file field listed')
-    out.attach = await browse.attach!(field.ref, made.prepared.standIn, signal, f => files.keep(made.prepared, f))
+    const seen = await browse.snapshot()
+    let target: number | { x: number; y: number }
+    if (shape.to === 'drop') {
+      target = await win.webContents.executeJavaScript(`(() => { const r = document.getElementById('drop').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`) as { x: number; y: number }
+    } else {
+      const element = seen?.elements.find(e => e.role === (shape.to === 'button' ? 'button' : 'file'))
+      if (!element) throw new Error('nothing listed to put the file to')
+      target = element.ref
+    }
+    out.attach = await browse.attach!(target, made.prepared.standIn, signal, f => files.keep(made.prepared, f))
     if (shape.send === 'go') void win.webContents.executeJavaScript('go()', true).catch(() => {})
     for (const until = Date.now() + 15_000; Date.now() < until && writer.records().length === 0;) await wait(200)
     await wait(1500)

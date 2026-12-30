@@ -196,8 +196,9 @@ function withoutEmptyFileFields(text: string, boundary: string): string {
  * field (the field the window put it into). Every file element must come right after the head of a declared field that
  * has an approved file, each field at most once, and nothing but text may sit between them; otherwise the write is refused.
  * `anyField` (a run started for files, no company Skill: nobody declared a field): every field takes one. The page may
- * send it under another name than the field it went into; it is then filled only when the body has one file element and the
- * run put one file into the page, so there is nothing to choose between.
+ * send it under another name than the field it went into, and a file put through a chooser or dropped may have no field name
+ * at all; it is then filled only when the body has one file element and the run put one file into the page, so there is
+ * nothing to choose between.
  * A file the page read into memory and sent as bytes is not filled here: its part stays in `fieldsText` and the core
  * refuses it as before (`file`).
  */
@@ -213,7 +214,9 @@ export function assembleHeldParts(input: {
   if (!boundary) return { ok: false, problem: 'unreadable' }
   const declared = input.declared ?? {}
   const own = (k: string) => Object.prototype.hasOwnProperty.call(declared, k)
-  const only = input.anyField && input.approved.size === 1 && input.parts.filter(p => p.kind === 'file').length === 1 ? [...input.approved.values()][0] : undefined
+  // One file, though it may have gone in more than once (tried again, or into two places).
+  const put = new Set(input.approved.values())
+  const only = input.anyField && put.size === 1 && input.parts.filter(p => p.kind === 'file').length === 1 ? [...put][0] : undefined
   const texts = input.parts.map(p => (p.kind === 'bytes' ? latin1(p.bytes) : null))
   const send: Uint8Array[] = []
   const fields: string[] = []
