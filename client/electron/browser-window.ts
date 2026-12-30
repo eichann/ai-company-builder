@@ -35,7 +35,7 @@ import { dialog, nativeImage, screen, type BrowserWindow, type WebContents, type
 import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
-import { dragAt, insertText, pressAt, pressEditKey, pressKey } from './browser-window-input'
+import { dragAt, dropAt, insertText, pressAt, pressEditKey, pressKey } from './browser-window-input'
 import { osAbilities } from './os-abilities'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { windowShowing } from './browser-window-show'
@@ -1124,13 +1124,7 @@ export function createBrowserWindowShell(options: {
             const aimed = await aimNow({ do: 'click', x: target.x, y: target.y })
             if (!page.still()) return lost()
             if (!aimed.ok) return no('not-file')
-            const data = { items: [], files: [real], dragOperationsMask: 1 }
-            return unnamedPlace('', async () => {
-              for (const type of ['dragEnter', 'dragOver', 'drop']) {
-                if (!(await pageDebugger.command('Input.dispatchDragEvent', { type, x: target.x, y: target.y, data }))) return false
-              }
-              return true
-            })
+            return unnamedPlace('', () => dropAt(page, { x: target.x, y: target.y }, real))
           }
           const ref = target
           const at = readBrowserFileField(await page.ask(browseFileFieldScript(ref)))
@@ -1138,7 +1132,7 @@ export function createBrowserWindowShell(options: {
           if (!at.ok && at.why === 'not-file') {
             const point = readBrowserPressPoint(await page.ask(browsePointScript(ref)))
             if (!point?.ok || !page.still()) return lost()
-            let done = (_node: number | null) => {}
+            let done: (node: number | null) => void = () => {}
             const opened = new Promise<number | null>(resolve => { done = resolve })
             chooser = done
             state.files?.over()
