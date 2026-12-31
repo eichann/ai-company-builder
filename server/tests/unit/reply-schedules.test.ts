@@ -127,14 +127,14 @@ function company(id: string) {
 function mail(over: Partial<IncomingMessage> = {}): IncomingMessage {
   const k = ++n
   return {
-    channel: 'email', messageId: `<m${k}@co-labo.example>`, sourceRef: `fake:${k}`, threadRef: `thread-${k}`,
+    channel: 'email', messageId: `<m${k}@partner.example>`, sourceRef: `fake:${k}`, threadRef: `thread-${k}`,
     occurredAt: '2026-12-16T01:00:00.000Z', subject: '打ち合わせの日程',
-    from: { address: 'kitano@co-labo.example', name: '北野' }, to: [{ address: 'alice@acme.example' }], cc: [],
+    from: { address: 'mihon@partner.example', name: '見本' }, to: [{ address: 'alice@acme.example' }], cc: [],
     ...over,
   }
 }
 const sent = (first: IncomingMessage, over: Partial<IncomingMessage> = {}) => mail({
-  references: [first.messageId], threadRef: first.threadRef, from: { address: 'alice@acme.example' }, to: [{ address: 'kitano@co-labo.example' }],
+  references: [first.messageId], threadRef: first.threadRef, from: { address: 'alice@acme.example' }, to: [{ address: 'mihon@partner.example' }],
   outgoing: true, occurredAt: '2026-12-16T01:30:00.000Z', ...over,
 })
 
@@ -198,7 +198,7 @@ beforeEach(() => {
   company('a')
 })
 
-/** Alice's message from 北野, judged 「返事が要る」, and her own reply to it: the 来た連絡 is hers to check. */
+/** Alice's message from 見本, judged 「返事が要る」, and her own reply to it: the 来た連絡 is hers to check. */
 function answered(over: Partial<IncomingMessage> = {}) {
   const first = mail(over)
   inbox.receive('a', 'u-alice', first)
@@ -256,7 +256,7 @@ describe('her AI is asked for the time only when it can go on her calendar', () 
     ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' }))
     expect(inbox.receive('a', 'u-alice', replyAsIncoming({
       companyId: 'a', userId: 'u-alice', interactionId: row.id, channel: 'email', messageId: '<acb.s1@acme.example>', sourceRef: 'gmail:s1',
-      references: [first.messageId], occurredAt: '2026-12-16T01:30:00.000Z', from: 'alice@acme.example', to: ['kitano@co-labo.example'],
+      references: [first.messageId], occurredAt: '2026-12-16T01:30:00.000Z', from: 'alice@acme.example', to: ['mihon@partner.example'],
     }))).toBe('continued')
     expect(handle().inbox.schedule(row.id)?.state).toBe('reading')
     expect(ok(inbox.item(m('u-alice'), row.id)).replyCheck?.schedule).toEqual({ timeZone: 'Asia/Tokyo', ask: 1 })
@@ -284,7 +284,7 @@ describe('the card\'s forecast says what sending her reply does', () => {
   /** Handed to her, then 返事待ち (as after a reply of hers ACB could not see). */
   async function waitingOnThem(rr: string) {
     ok(await engine.act(m('u-alice'), AI('u-alice'), rr, 'hand_over', { expectedVersion: stateOf(rr).version, args: {}, note: 'お任せします' }))
-    ok(await engine.act(m('u-alice'), person('u-alice'), rr, 'await_reply', { expectedVersion: stateOf(rr).version, args: { waiting_on: '北野さんの返事' } }))
+    ok(await engine.act(m('u-alice'), person('u-alice'), rr, 'await_reply', { expectedVersion: stateOf(rr).version, args: { waiting_on: '見本さんの返事' } }))
   }
   type Case = { name: string; expect: boolean; setup?: (first: IncomingMessage, rr: string) => Promise<void> | void; to?: string }
   const cases: Case[] = [
@@ -293,7 +293,7 @@ describe('the card\'s forecast says what sending her reply does', () => {
     { name: 'her 自動で進める off', expect: false, setup: () => { autoRunOff.add('u-alice') } },
     { name: 'a reply not to the sender', expect: false, to: 'someone@else.example' },
     { name: 'a second message came in, written by someone else of theirs', expect: false, setup: first => {
-      expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:10:00.000Z', from: { address: 'sato@co-labo.example' } }))).toBe('continued')
+      expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:10:00.000Z', from: { address: 'sato@partner.example' } }))).toBe('continued')
     } },
     { name: 'a second message came in from the same writer (the newest one\'s writer is kept)', expect: true, setup: first => {
       expect(inbox.receive('a', 'u-alice', mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T01:10:00.000Z' }))).toBe('continued')
@@ -313,7 +313,7 @@ describe('the card\'s forecast says what sending her reply does', () => {
       const row = interactions().find(r => JSON.parse(stateOf(r.id).fields).message_id === first.messageId)!
       const rr = ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' })).replyRequestId!
       await c.setup?.(first, rr)
-      const to = c.to ?? 'kitano@co-labo.example'
+      const to = c.to ?? 'mihon@partner.example'
       const forecast = inbox.replyTimeWouldBePut('a', 'u-alice', row.id, [to])
       expect(forecast).toBe(c.expect)
       inbox.receive('a', 'u-alice', sent(first, { to: [{ address: to }] }))
@@ -329,10 +329,10 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
     expect(ok(await check(id, SLOT))).toMatchObject({ state: 'handled', schedule: 'pending' })
     const eventId = scheduleEventId('a', id)
     expect([...events.keys()]).toEqual([eventId])
-    expect(events.get(eventId)).toMatchObject({ userId: 'u-alice', title: '北野様 打ち合わせの日程', startMs: SLOT_START, endMs: SLOT_END })
+    expect(events.get(eventId)).toMatchObject({ userId: 'u-alice', title: '見本様 打ち合わせの日程', startMs: SLOT_START, endMs: SLOT_END })
     expect(events.get(eventId)!.description).toContain(`記録: ${id}`)
     // The counterpart's addresses are asked about (whole address and its company), never another's.
-    expect(calls.find(c => c.op === 'around')?.addresses).toEqual(['kitano@co-labo.example', '@co-labo.example'])
+    expect(calls.find(c => c.op === 'around')?.addresses).toEqual(['mihon@partner.example', '@partner.example'])
     expect(notes(id)).toEqual(['カレンダーに予定を入れました（12/23 10:00–10:30）'])
     const entry = ledger(id).find(e => e.action === 'calendar_added')!
     expect(handle().inbox.schedule(id)).toMatchObject({ state: 'created', entryVersion: entry.version })
@@ -406,7 +406,7 @@ describe('exactly one slot → one event on her own calendar, with her undo', ()
     const { id } = answered()
     createFails = ['unavailable']
     await check(id, SLOT)
-    invitations.push({ id: 'inv9', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END, people: ['kitano@co-labo.example'] })
+    invitations.push({ id: 'inv9', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END, people: ['mihon@partner.example'] })
     nowMs += REPLY_SCHEDULE_LIMITS.retryMs
     await schedules.sweep('a')
     expect(creates()).toHaveLength(1)
@@ -705,7 +705,7 @@ async function check2(id: string) {
 describe('the counterpart\'s invitation wins', () => {
   it('their invitation already over the slot: none made, a line says why', async () => {
     const { id } = answered()
-    invitations.push({ id: 'inv1', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END, people: ['secretary@co-labo.example', 'alice@acme.example'] })
+    invitations.push({ id: 'inv1', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END, people: ['secretary@partner.example', 'alice@acme.example'] })
     await check(id, SLOT)
     expect(creates()).toEqual([])
     expect(handle().inbox.schedule(id)?.state).toBe('skipped')
@@ -728,7 +728,7 @@ describe('the counterpart\'s invitation wins', () => {
     nowMs += REPLY_SCHEDULE_LIMITS.watchMs
     await schedules.sweep('a')
     expect(events.size).toBe(1)
-    invitations.push({ id: 'inv2', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END + 30 * 60_000, people: ['kitano@co-labo.example'] })
+    invitations.push({ id: 'inv2', userId: 'u-alice', startMs: SLOT_START, endMs: SLOT_END + 30 * 60_000, people: ['mihon@partner.example'] })
     nowMs += REPLY_SCHEDULE_LIMITS.watchMs
     await schedules.sweep('a')
     expect(events.size).toBe(0)
@@ -737,7 +737,7 @@ describe('the counterpart\'s invitation wins', () => {
   })
 
   it('a chat message has no address: any other person\'s event over the slot counts as theirs', async () => {
-    const sig = { companyId: 'a', userId: 'u-alice', kind: 'dm' as const, channelId: 'D1', ts: '1797382800.000100', threadTs: null, senderSlackUserId: 'U0KIT', senderName: '北野', external: true }
+    const sig = { companyId: 'a', userId: 'u-alice', kind: 'dm' as const, channelId: 'D1', ts: '1797382800.000100', threadTs: null, senderSlackUserId: 'U0KIT', senderName: '見本', external: true }
     inbox.receive('a', 'u-alice', slackSignalMessage(sig))
     const [row] = interactions()
     ok(inbox.judge(m('u-alice'), AI('u-alice'), row.id, { expectedVersion: 1, outcome: 'reply', reason: '日程の相談' }))
@@ -801,7 +801,7 @@ describe('her calendar is looked at again right before the event is made (owner 
 
 describe('a meeting time the AI chose for the reply she sent (owner decision 2026-12-16)', () => {
   const CHOSEN = { date: '2026-12-23', start: '10:00', end: '10:30' }
-  /** Alice's message from 北野, judged 「返事が要る」, and the reply ACB sent for her carrying `schedule`. */
+  /** Alice's message from 見本, judged 「返事が要る」, and the reply ACB sent for her carrying `schedule`. */
   function sentFromAcb(schedule: typeof CHOSEN | null, over: Partial<IncomingMessage> = {}, by = 'u-alice') {
     const first = mail()
     inbox.receive('a', 'u-alice', first)
@@ -956,7 +956,7 @@ describe('their pick of the times her reply proposed', () => {
 
   it('the confirmation carrying the picked time: the card promises it, one event goes on her calendar', async () => {
     const { first, pick, id } = await picked()
-    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(true)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['mihon@partner.example'])).toBe(true)
     inbox.receiveOwnReply('a', 'u-alice', confirmation(first, pick), PICKED)
     await schedules.whenIdle()
     expect(creates()).toHaveLength(1)
@@ -981,7 +981,7 @@ describe('their pick of the times her reply proposed', () => {
     const again = mail({ references: [pick.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T03:00:00.000Z' })
     inbox.receive('a', 'u-alice', again)
     ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'reply', reason: '再調整' }))
-    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['mihon@partner.example'])).toBe(false)
     inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [again.messageId], occurredAt: '2026-12-16T03:30:00.000Z', sentFromAcb: true } as never), { ...PICKED, start: '15:00', end: '15:30' })
     await schedules.whenIdle()
     expect(creates()).toHaveLength(1)
@@ -1034,20 +1034,20 @@ describe('their pick of the times her reply proposed', () => {
   it('someone else of theirs picks: the card promises only for a reply to both the first writer and the picker, as is then seen', async () => {
     const { first, id } = answered()
     ok(await check(id, { outcome: 'proposed', ask: 1 }))
-    const pick = mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z', from: { address: 'sato@co-labo.example' } })
+    const pick = mail({ references: [first.messageId], threadRef: first.threadRef, occurredAt: '2026-12-16T02:00:00.000Z', from: { address: 'sato@partner.example' } })
     inbox.receive('a', 'u-alice', pick)
     ok(inbox.judge(m('u-alice'), AI('u-alice'), id, { expectedVersion: stateOf(id).version, outcome: 'reply', reason: '日程の確定' }))
-    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['sato@co-labo.example'])).toBe(false)
-    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example'])).toBe(false)
-    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['kitano@co-labo.example', 'sato@co-labo.example'])).toBe(true)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['sato@partner.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['mihon@partner.example'])).toBe(false)
+    expect(inbox.replyTimeWouldBePut('a', 'u-alice', id, ['mihon@partner.example', 'sato@partner.example'])).toBe(true)
     // Each writer is kept as a digest, never the address (the inbox's tables hold pointers and times only).
     const kept = handle().inbox.messagesOf(id).filter(x => x.direction === 'in').map(x => x.fromDigest)
     expect(kept).toHaveLength(2)
     expect(new Set(kept).size).toBe(2)
     for (const k of kept) expect(k).toMatch(/^sha256:[0-9a-f]{64}$/)
-    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'sato@co-labo.example' }], occurredAt: '2026-12-16T02:30:00.000Z', sentFromAcb: true } as never), PICKED)
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'sato@partner.example' }], occurredAt: '2026-12-16T02:30:00.000Z', sentFromAcb: true } as never), PICKED)
     expect(handle().inbox.schedule(id)?.state).toBe('proposed')
-    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'kitano@co-labo.example' }, { address: 'sato@co-labo.example' }], occurredAt: '2026-12-16T02:40:00.000Z', sentFromAcb: true } as never), PICKED)
+    inbox.receiveOwnReply('a', 'u-alice', sent(first, { references: [pick.messageId], to: [{ address: 'mihon@partner.example' }, { address: 'sato@partner.example' }], occurredAt: '2026-12-16T02:40:00.000Z', sentFromAcb: true } as never), PICKED)
     await schedules.whenIdle()
     expect(creates()).toHaveLength(1)
   })
