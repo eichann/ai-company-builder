@@ -27,7 +27,8 @@
  *   POST /browser-frame-runs/:runId/report      { write, result: done | not_sent | unknown | refused, reason?, created?,
  *                                               checked? }
  *   POST /browser-frame-runs/:runId/confirm     { write, answer: done | not_done }: the person's answer about a write in
- *                                               doubt, from the card (this PC's key; it never moves the write or the run)
+ *                                               doubt, from the card (the key of any of the member's PCs; it never moves the
+ *                                               write or the run)
  *   POST /browser-frame-runs/:runId/end         { stop? } the run ends; its unused frames vanish (a run under test keeps how it stopped)
  *   POST /browser-frame-runs/:runId/trial-check { frame, request, check? }: 事前テスト — the first write of a run under test
  *                                               that fits a frame, judged as a permit would be, never permitted; the run ends

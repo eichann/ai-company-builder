@@ -735,6 +735,11 @@ export interface PluginStepCommon {
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
    */
   browserSkills?: string[]
+  /**
+   * `many_sends: true` (a step with `browser_skills`): one record sends to the same destination again and again. Absent:
+   * once per record and destination, until a person moves the record back (server `step-sends.ts`).
+   */
+  manySends?: true
   /** What a run of the step reads on a site with nobody there (`site_reads`, a `when` step's only: step-site-reads.ts). Absent = nothing. */
   siteReads?: StepSiteRead[]
   /** `opens_on` (a `for` step with `start: ai_turn` only): what makes the step's record by itself. Absent = nothing does. */

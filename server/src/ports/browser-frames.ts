@@ -182,6 +182,12 @@ export interface BrowserFrameRepository {
   setRunStepResult(runId: string, result: BrowserResultWord): void
   /** Every run marked for a record's step, whoever's, in the order they began. */
   worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]
+  /**
+   * When the latest write to this destination that went in, or may have, was permitted, among the works of consultations
+   * started from this very record's step (anyone's), leaving out `exceptRun`'s; null: none. Not counted: `not_sent`, a
+   * refused write read again and found unchanged, one its person answered was not done.
+   */
+  lastSendForStep(of: { recordId: string; pluginId: string; step: string }, host: string, target: string, exceptRun: string): string | null
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

@@ -101,6 +101,14 @@ import { isBrowserSkillDraftId, type BrowserSkillDraftService } from './browser-
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { logCode, logError, logId, safeLog, type SafeLog } from '../lib/error-log'
 
+/** What the company's business steps say about sending (services/plugins/step-sends.ts holds the rules). */
+export interface BrowserSendRules {
+  /** A company Skill that a business step names, asked for outside a consultation started from such a step. */
+  onlyFromItsStep(member: Member, conversationId: string | null, skill: string): boolean
+  /** Another work of the same record's step already sent to this destination, or may have (asked inside the permit's transaction). */
+  sentBefore(member: Member, run: { id: string; conversationId: string | null; host: string }, target: string): boolean
+}
+
 export interface BrowserFrameDeps {
   companyData: CompanyDataSource
   transactions: Transactions
@@ -125,6 +133,8 @@ export interface BrowserFrameDeps {
   operatorRunOn?: (companyId: string, host: string) => { until: number } | null
   /** Which wait of which plugin step work with `skill` for `recordId` in the member's consultation is (plugin-steps.ts `siteWorkFor`), or null. */
   stepWorkOf?: (member: Member, conversationId: string, recordId: string, skill: string) => (Omit<FrameRunStep, 'list'> & { title: string }) | null
+  /** Absent: the company has no business steps (tests of the frames alone). */
+  sendRules?: BrowserSendRules
   /**
    * Whether the run's one work run (its `skill` operator run, services/browser-runs.ts `workRunOver`) was started and is
    * over — finished, refused, or past its lease or hard end. An open Skill run whose work is over and that has no write in
@@ -192,6 +202,8 @@ export const BROWSER_FRAME_WORDS = {
   confirmNotUnknown: 'この書き込みは、届いたか分からないものではありません',
   confirmTooEarly: 'まだ送られるかもしれないため、少し待ってから確かめてください',
   confirmDone: 'この書き込みについては、もう答えてあります',
+  stepOnly: 'この Skill は会社の手順で使うものです。ふつうの相談からは送れません。その仕事の画面で、手順を始めてから頼んでください',
+  sentBefore: 'この件は、同じ送り先にもう送っています。届いていないときは、この件を送る前の状態に自分で戻してから、もう一度頼んでください',
   inDoubt: '前にこの送り先へ送った書き込みの結果が分からないままです。済んでいたかどうかを答えてから、もう一度頼んでください',
   promiseBroken: 'この書き込みは、この作業で約束した値と違うので送りません',
   promiseAsk: 'この書き込みには、この作業の約束にないものがあります。カードで本人に確かめてください',
@@ -907,6 +919,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (f.source === 'skill' && !deps.skills.stillApproved(member, f.skill as string, f.declarationHash as string, f.approval as number)) {
           return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
         }
+        // A test run sends nothing, so it is asked for from anywhere.
+        if (f.source === 'skill' && !trial && deps.sendRules?.onlyFromItsStep(member, (body.conversationId as string | undefined) ?? null, f.skill as string)) {
+          return refuse('conflict', W.stepOnly, { code: 'BROWSER_SKILL_STEP_ONLY' })
+        }
         const now = clock.nowMs()
         const r = repo(member.companyId)
         // At most one waiting run per member (a partial unique index too): the older card is replaced, its domain freed.
@@ -1063,6 +1079,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (r.ledgerDoubts(run.host, ledgerAccountOf(run.userId), target, run.id).some(d => d.target === target)) {
           return refuse('conflict', W.inDoubt, { code: 'BROWSER_WRITE_IN_DOUBT' })
         }
+        // Once per record, step and destination, whoever sends (another work's: this run's own count is its frame's `max`).
+        // Here, beside the ledger row's insert, so two works cannot both pass. Nothing is taken and the run goes on.
+        if (deps.sendRules?.sentBefore(member, run, target)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
         // the person first (the app does it on the card). Nothing is taken either way. A run whose frames declare what a write
@@ -1271,7 +1290,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     /**
      * `PersonConfirms` — POST /browser-frame-runs/:runId/confirm { write, answer: done | not_done } with this PC's key
      * header (agent-browser.md "Recovering from a failed write"): the person's answer about a write in doubt, from the
-     * card. Bound like a sure report — the member's own run and **its own PC** — and only for an `unknown` write, only past
+     * card. The member's own run, from any of **their registered PCs** (the one that sent may be gone or broken; a sure
+     * report stays bound to the run's own PC) — and only for an `unknown` write, only past
      * its permit + 5 s + 30 s on both clocks (it may still be on its way before), once (another answer after it:
      * `BROWSER_FRAME_CONFIRMED`; the same answer again — a lost answer of ours — is answered as kept, nothing written). Kept
      * with who and when; it **never moves the write or the run**: a locked run stays locked whatever the answer, and
@@ -1284,7 +1304,6 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         || !(CONFIRM_ANSWERS as readonly unknown[]).includes(body.answer)) return bad()
       const pc = deps.devices.check(member, deviceKey, null)
       if (!pc.ok) return pc
-      if (pc.value.deviceId !== found.deviceId) return refuse('conflict', BROWSER_DEVICE_WORDS.refusals.BROWSER_DEVICE_ELSEWHERE, { code: 'BROWSER_DEVICE_ELSEWHERE' })
       const seq = body.write as number
       const given = body.answer as BrowserFrameConfirmAnswer
       return transactions.run((): Outcome<BrowserFrameRunView> => {

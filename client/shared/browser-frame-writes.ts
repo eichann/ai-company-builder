@@ -1189,6 +1189,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'other-host': '操作するサイトの外への書き込みでした',
   'run-over': '作業が終わったか止められていたので送っていません',
   'no-permit': '許可が出なかったか、作業が止まったので送っていません',
+  'sent-before': 'この件はもう送っているので、送っていません。届いていないときは、［届いていなかった］などのボタンで、この件を送る前の状態に自分で戻してから、もう一度頼んでください',
   'stopped-before-send': '送る直前の確かめで止めました（送っていません）',
   'outside-promise': 'この作業で約束した値と違う書き込みでした（送っていません）',
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
@@ -1433,6 +1434,8 @@ export const BROWSER_WORK_WORDS = {
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
   /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
   skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。browser_site_ask があれば、ユーザーが管理者に頼むカードを出してください。無ければ、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらうよう伝えてください。どちらでも、そのあと管理者に「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
+  /** A Skill a business step names, asked for from an ordinary consultation (`BROWSER_SKILL_STEP_ONLY`). */
+  skillStepOnly: 'その Skill は会社の手順で使うものなので、ふつうの相談からは送れません。サイトには何も書いていません。ほかの方法で同じサイトに送らないでください。ユーザーに、その仕事の画面で手順を始めてから頼むよう伝えてください。',
   /** The Skill (or its newest version) is not approved yet. */
   skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
   /** A draft run's start refused: the member's own draft changed, gone or past its days (the AI reads it again). */
@@ -1578,6 +1581,7 @@ export function workRefusedWords(a: { kind: 'no-answer' } | { kind: 'refused'; c
   // What the person does next, when the server says which (trial 12/23: the reason was only on the admin's screen).
   if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return WW.skillSiteNotRegistered
   if (code === 'BROWSER_SKILL_NOT_APPROVED') return WW.skillNotApproved
+  if (code === 'BROWSER_SKILL_STEP_ONLY') return WW.skillStepOnly
   if (code === 'BROWSER_DRAFT_QUERY_OPEN') return WW.draftQueryOpen
   if (code === 'BROWSER_SKILL_DRAFT_DECLINED') return WW.draftDeclined
   if (code === 'BROWSER_SKILL_DRAFT_REVOKED') return WW.draftRevoked
