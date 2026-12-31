@@ -45,7 +45,7 @@ import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
 import type { PressShot } from '../../../shared/browser-line-writes'
-import { assembleHeldParts, ATTACH_FIELD_HEADING, attachCardItem, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
+import { assembleHeldParts, ATTACH_FIELD_HEADING, ATTACH_NONE_LINE, attachCardItem, attachMovedLine, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
 import { allKeptBack, type AccountStop, type WriterHalt } from '../../../shared/browser-work-outcome'
 
 /** The server's frames routes as one write uses them (the member's session; the permit and a sure report carry this PC's key). */
@@ -640,14 +640,19 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         const declared = frame.files && own(frame.files, name) ? frame.files[name] : headings?.get(name)?.heading
         return declared && pressValueShowable(declared) ? declared : ATTACH_FIELD_HEADING
       }
-      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem(fieldHeading(f.field), f.file, frame.anyFile) : null))
+      const moved = (f: { field: string; putAt?: string }) => (f.putAt === undefined ? undefined : attachMovedLine(f.field.length <= 60 && pressValueShowable(f.field) ? f.field : null, f.putAt))
+      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem(fieldHeading(f.field), f.file, frame.anyFile, moved(f)) : null))
       const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       attached = fileRows.flatMap(x => (x === null ? [] : [x]))
       // Nobody approved an added target's address: its card claims no action (the method does not say what the site does
       // there), shows nothing but this write's own content and opens the address.
       const unplanned = asked.has(frame.frame)
       const verb = unplanned ? CW.pressUnplannedVerb : frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
-      const items = rows === null ? null : unplanned ? pressAlone(rows) : frame.showAll ? pressWithEarlier(rows, lastSent) : rows
+      const shown = rows === null ? null : unplanned ? pressAlone(rows) : frame.showAll ? pressWithEarlier(rows, lastSent) : rows
+      // A work that carries files, and nothing of them in this send (a drop the page ignored, a file it turned into text):
+      // said, so the press is not taken for one that attaches it. First, so it is not read as part of what was sent
+      // before (which may name the file); added after the rows are composed: it is no field of the page's.
+      const items = shown && deps.attachments && attached.length === 0 ? [{ label: ATTACH_FIELD_HEADING, value: ATTACH_NONE_LINE, byAi: false }, ...shown] : shown
       // Nothing to show, or a value the person would not see: never pressed.
       if (rows !== null && (items === null || pressHidesValue(items))) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: items === null ? 'nothing-to-show' : 'not-all-shown' }, 'refused')

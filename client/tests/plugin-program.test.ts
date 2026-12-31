@@ -21,6 +21,7 @@ import { runProgram, type ProgramInput } from '../../shared/core/plugin-program-
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core'
 import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
 import type { PluginAiProgram } from '../../shared/types/plugins'
+import { joinedOrigin, keptOriginFacts, readKeptOrigin } from '../shared/browser-kept'
 
 const CHILD = fileURLToPath(new URL('../electron/program-child.ts', import.meta.url))
 const wasm = async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm'))
@@ -408,13 +409,18 @@ test('files the app keeps are handed in by their name, and what is made of them 
   const { name, ...origin } = stored[0].origin as { name: string }
   assert.deepEqual([stored[0].ending, stored[0].body], ['txt', 'AB'])
   assert.match(name, /\.txt$/)
-  assert.deepEqual(origin, { hosts: ['op.test'], elsewhere: [], madeBy })
+  assert.deepEqual(origin, { hosts: ['op.test'], elsewhere: [], company: ['a.txt'], madeBy })
+  // The company folder's files handed in with a kept one are named on the send's card, and stay with what is made of it again.
+  const facts = keptOriginFacts(readKeptOrigin(stored[0].origin)!)
+  assert.ok(facts.includes('会社のフォルダの「a.txt」も使用'), facts.join('・'))
+  assert.deepEqual(joinedOrigin([readKeptOrigin(stored[0].origin)!], ['b.txt']).company, ['a.txt', 'b.txt'])
   // Every source of every file that went in stays with what is made of them.
   await wired()(call(c.root, ['acb-kept:one.pdf', 'acb-kept:two.pdf']))
   assert.deepEqual({ ...(stored[1].origin as object), name: undefined }, { hosts: ['op.test', 'other.test'], elsewhere: ['other.test'], madeBy, name: undefined })
   assert.equal(fs.existsSync(path.join(c.root, '営業/.personal')), false, 'nothing of it in the company folder')
   assert.equal(fs.existsSync(path.join(c.root, '.personal')), false)
   await refusedWith(wired()(call(c.root, ['acb-kept:other.pdf'])), /見つかりません/)
+  await refusedWith(wired({ kept: { ...kept, read: async () => 'no-origin' as const } })(call(c.root, ['acb-kept:old.pdf'])), /どこから受け取ったかの記録がない/)
   await refusedWith(wired({ unattendedFiles: () => ['acb-kept:one.pdf'] })(call(c.root, ['acb-kept:one.pdf'])), /人がいない回/)
   c.checkout('営業/限り'); c.put('営業/限り/p.txt')
   await refusedWith(wired({ privateFolders: async () => ['営業/限り'] })(call(c.root, ['営業/限り/p.txt', 'acb-kept:one.pdf'])), /まとめて使えません/)

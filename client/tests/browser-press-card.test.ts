@@ -13,6 +13,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 import { readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
 import { readBrowserCard } from '../shared/browser-inspection'
+import { ATTACH_NONE_LINE } from '../shared/browser-attach'
 
 const HOST = 'kounyu.example.test'
 const FORM = 'application/x-www-form-urlencoded'
@@ -513,8 +514,10 @@ test('the last send after one that carried a file: its card names that file too,
   await writer.hold({ ...held([], '_token=b2'), url: `https://${HOST}/apply/submit` })
   const file = asked[0].items.find(i => i.label === '契約書')
   assert.ok(file?.value.includes(COPY.name))
-  assert.deepEqual(asked[1].items.map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
-  assert.equal(asked[1].items[2].value, file.value)
+  // This send holds no file, said first: the one named below went before.
+  assert.equal(asked[1].items[0].value, ATTACH_NONE_LINE)
+  assert.deepEqual(asked[1].items.slice(1).map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
+  assert.equal(asked[1].items[3].value, file.value)
 })
 
 test('a field left empty though a value of its name was given is marked, declared or not; one nobody gave a value for is not', () => {

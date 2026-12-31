@@ -120,6 +120,20 @@ test('where it came from is written by the app beside the file; without it, or w
     assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file', bad)
   }
   fs.rmSync(beside)
-  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file')
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'no-origin')
   assert.equal(await s.files.keep('c1', { ...one(Buffer.from('a')), origin: { hosts: [], elsewhere: [] } }), null)
+})
+
+test('a file with no record of where it came from (kept before the app wrote one) is not read, and is not called missing', async () => {
+  const s = store()
+  const kept = await s.files.keep('c1', one(Buffer.from('a')))
+  const record = s.all().find(n => n.endsWith('.from'))!
+  fs.rmSync(path.join(s.root, record))
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'no-origin')
+  // A record that is there and does not read is not this case.
+  fs.writeFileSync(path.join(s.root, record), 'not json')
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file')
+  fs.rmSync(path.join(s.root, record))
+  s.state.ahead = KEPT_DAYS * DAY
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file')
 })
