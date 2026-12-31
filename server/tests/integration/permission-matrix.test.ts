@@ -548,6 +548,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/records/topics', w => ({ path: `${C(w)}/records/topics`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/records/my-turn', w => ({ path: `${C(w)}/records/my-turn` }), MEMBERS),
   r('POST /api/companies/:companyId/records/item', w => ({ path: `${C(w)}/records/item`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
+  // 「承認を追いかける」: any member, for a row that is theirs alone; no object id (tests/unit/record-chase.test.ts).
+  r('POST /api/companies/:companyId/records/chase', w => ({ path: `${C(w)}/records/chase`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   // 「AI の番」 and decisions (milestone 4): any member; no object id in the URL (a linked record id
   // in the body is looked up behind the company handle: tests/unit/record-service-types.test.ts).
   r('GET /api/companies/:companyId/records/ai-turn', w => ({ path: `${C(w)}/records/ai-turn` }), MEMBERS),
