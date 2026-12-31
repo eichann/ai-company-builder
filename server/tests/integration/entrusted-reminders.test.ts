@@ -210,6 +210,20 @@ describe('見に行った答えで送る', () => {
     expect(sent()).toEqual([['U0KASHIWAGI', 'kashiwagiさん、返却をお願いします。'], ['U0MORISHITA', 'morishitaさん、点検をお願いします。']])
   })
 
+  it('読み方を固定した催促は、同じ読み方を名乗る見に行きと答えだけが通る', async () => {
+    const reading = `sha256:${'c'.repeat(64)}`
+    const id = await entrust(planOf(task('er-sakura'), { reading }))
+    vi.setSystemTime(NOW + H)
+    const begin = (body?: Json) => call('er-sakura', 'POST', `/entrusted-reminders/${id}/looks`, body)
+    // As an app that knows no reading asks.
+    for (const body of [undefined, {}]) expect((await begin(body)).json.code).toBe('REMINDER_OTHER_READING')
+    const lookId = (await begin({ reading })).json.data.lookId
+    const answer = (body: Json) => call('er-sakura', 'POST', `/entrusted-reminders/${id}/looks/${lookId}/answer`, body)
+    expect((await answer(seen('返却', '柏木 みのり'))).json.code).toBe('REMINDER_OTHER_READING')
+    expect(sent()).toEqual([])
+    expect((await answer({ ...seen('返却', '柏木 みのり'), reading })).json.data.is).toBe('sends')
+  })
+
   it('済んだ・差し戻しと分かれば、送らずに終わる', async () => {
     for (const is of ['done', 'cannot_go_on']) {
       vi.setSystemTime(NOW)

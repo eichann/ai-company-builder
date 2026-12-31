@@ -59,6 +59,11 @@ export interface ReminderContent {
   /** The record's field that keeps that number, when it has one: corrected there, the number shown here is no longer trusted. */
   subjectIn: string | null
   /**
+   * The fingerprint (`sha256:…`) of the way of reading the person confirmed, where no business type says how (watch-reading.ts);
+   * left out: the record's type says it. A look read any other way says nothing (`sameReading`).
+   */
+  reading?: string
+  /**
    * Whoever it goes through, in their order: each step by its place on the page (`number`: 1…, those passed over counted too;
    * null for all of them when the page does not show it) and as the site names it, its people as members and as the site
    * writes them (`seenAs`, which the member confirmed with the same press). One may stand in several steps, and steps may
@@ -102,6 +107,8 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 export function reminderCanonical(c: ReminderContent): string {
   return canonicalJson({
     v: 1, kind: 'entrusted_reminder', title: c.title, recordId: c.recordId, subject: c.subject, subjectIn: c.subjectIn,
+    // Only where there is one: a content without it keeps its hash.
+    ...(c.reading === undefined ? {} : { reading: c.reading }),
     steps: c.steps.map(s => ({ number: s.number, name: s.name, asks: s.asks, chosen: s.chosen, people: s.people.map(p => ({ member: p.member, seenAs: p.seenAs })) })),
     people: c.people.map(r => ({ member: r.member, name: r.name, destination: r.destination })), onlyOne: c.onlyOne, watched: c.watched, timeZone: c.timeZone,
     times: c.times.map(r => ({ from: r.from, until: r.until })), texts: c.texts.map(canonicalMailText), waitHours: c.waitHours,
@@ -115,6 +122,9 @@ export function reminderContentOf(canonical: string | null): ReminderContent | n
     return c?.v === 1 && c.kind === 'entrusted_reminder' && Array.isArray(c.steps) && Array.isArray(c.people) && Array.isArray(c.times) && Array.isArray(c.texts) ? c as ReminderContent : null
   } catch { return null }
 }
+
+/** Whether a look was read the way that was entrusted; one that names none (an app that knows none) only where none was. */
+export const sameReading = (c: Pick<ReminderContent, 'reading'>, looked: string | undefined): boolean => c.reading === looked
 
 /** The instant of a round's shown time; NaN when it is no time of that zone. */
 export function reminderTimeMs(local: unknown, timeZone: string): number {
@@ -180,6 +190,7 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
   const L = REMINDER_LIMITS
   if (!line(c.title, L.title)) return `何についての催促かを、${L.title} 文字までで書いてください。`
   if (c.subject !== null && !isReminderSubject(c.subject)) return 'どの申し込みや品物についてかを、確かめられませんでした。'
+  if (c.reading !== undefined && !/^sha256:[0-9a-f]{64}$/.test(c.reading)) return '画面の読み方を確かめられませんでした。'
   if (c.steps.length === 0 || c.steps.length > L.steps) return `催促する順番は、1段から ${L.steps} 段までです。`
   if (c.people.length === 0 || c.people.length > L.people || c.steps.some(s => s.people.length > L.people)) return `催促する相手は、合わせて1人から ${L.people} 人までです。`
   if (!c.steps.every(s => line(s.name, L.name) && s.people.every(p => line(p.seenAs, L.name)))) return `段の名前とサイトでの名前は、それぞれ ${L.name} 文字までで書いてください。`
@@ -247,6 +258,7 @@ export const REMINDER_REFUSALS = {
   subject_fixed: '催促する物は、任せたあとで別の物に変えられません。',
   sending: 'いま催促を送っているところです。少し待ってから、もう一度確かめてください。',
   look_over: 'この確かめは、もう新しいものに替わっています。',
+  other_reading: '任せた時と画面の読み方が違うため、催促は送っていません。もう一度、任せ直してください。',
 } as const
 
 /** Why nothing more is sent. A word this build does not know is an end all the same. */
