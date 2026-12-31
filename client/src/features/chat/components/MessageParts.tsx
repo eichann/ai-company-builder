@@ -20,6 +20,8 @@ import { SecondOpinionQuote } from './SecondOpinionQuote'
 import { SECOND_OPINION_PART_TYPE, readSecondOpinionRecord, type SecondOpinionRecord } from '../../../../shared/agents/second-opinion'
 import { BrokerKeyNeededCard } from './BrokerKeyNeededCard'
 import { GoogleGrantNeededCard } from './GoogleGrantNeededCard'
+import { ConsentNeededCard } from './ConsentNeededCard'
+import { consentNeedsOf } from '../../../../shared/consent-need'
 import { brokerKeyNeedsOf, googleGrantNeedsOf } from '../relayNeeds'
 import { hasThinkingWords, planParts } from '../toolRows'
 import { turnSummaryOf, type TurnSummary } from '../turnSummary'
@@ -144,6 +146,8 @@ export function AssistantMessageParts({ parts, isStreaming, markdown, foldNotes,
   // Searched once the reply has ended (not per streamed chunk): a "no key" answer → a 「自分の鍵」 card.
   const keyNeeds = useMemo(() => (isStreaming ? [] : brokerKeyNeedsOf(parts)), [parts, isStreaming])
   const grantNeeds = useMemo(() => (isStreaming ? [] : googleGrantNeedsOf(parts)), [parts, isStreaming])
+  // A call refused for a permission of the member's own: the consent offered here.
+  const consentNeeds = useMemo(() => (isStreaming ? [] : consentNeedsOf(parts)), [parts, isStreaming])
   // 「Codex の答えを全部見る」: after the reply's text, where the AI has summed the answer up.
   const secondOpinions = useMemo(() => parts.flatMap(part => {
     if (part.type !== SECOND_OPINION_PART_TYPE) return []
@@ -220,6 +224,7 @@ export function AssistantMessageParts({ parts, isStreaming, markdown, foldNotes,
       {secondOpinions.map((record: SecondOpinionRecord) => <SecondOpinionQuote key={`second-opinion:${record.id}`} record={record} />)}
       {keyNeeds.map(service => <BrokerKeyNeededCard key={`key-needed:${service}`} service={service} />)}
       {grantNeeds.map(service => <GoogleGrantNeededCard key={`google-grant:${service}`} service={service} />)}
+      {consentNeeds.map(need => <ConsentNeededCard key={`consent:${need.provider}:${need.feature}`} {...need} />)}
     </>
   )
 }

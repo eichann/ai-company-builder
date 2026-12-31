@@ -149,6 +149,8 @@ import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
+import { consentProvider, registerConsentIpc } from './features/consent/ipc'
+import { MAIL_CONSENTS } from '../shared/outbound-mail'
 import { createRemindersHttp } from './features/reminders/api'
 import { createReminderDesk } from './features/reminders/desk'
 import { registerRemindersIpc } from './features/reminders/ipc'
@@ -895,6 +897,11 @@ registerAiTurnsIpc(ipc, {
 // or `wire<Feature>(ipc, { … })` from features/<feature>/, right under your lane's ▼.
 // lane A ▼
 const slackApi = registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
+// The consent the chat's 「許可が要ります」 card starts: each service's own request, for the permissions a refusal names.
+registerConsentIpc(ipc, {
+  google: consentProvider([...MAIL_CONSENTS, 'drive'], googleApi.connect),
+  slack: consentProvider(['reply'], slackApi.connect),
+})
 registerCloudRunnerIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
