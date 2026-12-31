@@ -8,9 +8,9 @@
  *   GET  /entrusted-reminders                their own: in force, and ended lately
  *   POST /entrusted-reminders/:id/subject    { subject }: what is looked at outside, known only after the press; once
  *   POST /entrusted-reminders/:id/stop       止める
- *   POST /entrusted-reminders/:id/looks      the member's PC begins to look at the thing → { lookId }
- *   POST /entrusted-reminders/:id/looks/:lookId/answer   { subject, standing }: what it saw; the server decides whether
- *                                            anything leaves, and sends it
+ *   POST /entrusted-reminders/:id/looks      { reading? }: the member's PC begins to look at the thing → { lookId }
+ *   POST /entrusted-reminders/:id/looks/:lookId/answer   { subject, standing, reading? }: what it saw; the server decides
+ *                                            whether anything leaves, and sends it. `reading` must be the entrusted one
  */
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
@@ -25,7 +25,9 @@ const { entrustedReminders } = services
 const id = z.string().min(1).max(200)
 const name = z.string().max(L.name * 2)
 // Sizes only: whether it can be entrusted, and why not, is the service's (it says so in the member's words).
+const reading = z.string().max(80).optional()
 const Plan = z.object({
+  reading,
   title: z.string().max(L.title * 2), recordId: id, subject: z.string().max(L.subject * 2).nullable(),
   subjectIn: id.nullable(), watched: z.array(id).max(L.watched * 2), onlyOne: z.boolean(), waitHours: z.number(),
   steps: z.array(z.object({
@@ -39,6 +41,7 @@ const Press = z.object({ plan: Plan, shownHash: z.string().max(200), pressId: z.
 const said = z.string().max(200).optional()
 // Exactly what a PC may say it saw. More than it can name of whose turn it is: `unread`, never some of them.
 const Seen = z.object({
+  reading,
   subject: z.string().max(L.subject * 2),
   standing: z.discriminatedUnion('is', [
     z.object({
@@ -58,6 +61,7 @@ const Seen = z.object({
     z.object({ is: z.literal('unsure') }).strict(),
   ]),
 }).strict()
+const Look = z.object({ reading }).strict().nullable()
 const Subject = z.object({ subject: z.string().max(L.subject * 2) }).strict()
 
 type Refusal = Extract<ReturnType<typeof entrustedReminders.stop>, { ok: false }>
@@ -75,5 +79,5 @@ entrustedRemindersRoute.post('/entrusted-reminders', companyMember, body(Press),
 entrustedRemindersRoute.get('/entrusted-reminders', companyMember, c => answer(c, { ok: true, value: { reminders: entrustedReminders.listOwn(c.var.member) } }))
 entrustedRemindersRoute.post('/entrusted-reminders/:id/subject', companyMember, body(Subject), c => answer(c, entrustedReminders.setSubject(c.var.member, c.req.param('id'), c.var.body.subject)))
 entrustedRemindersRoute.post('/entrusted-reminders/:id/stop', companyMember, c => answer(c, entrustedReminders.stop(c.var.member, c.req.param('id'))))
-entrustedRemindersRoute.post('/entrusted-reminders/:id/looks', companyMember, c => answer(c, entrustedReminders.startLook(c.var.member, c.req.param('id'))))
+entrustedRemindersRoute.post('/entrusted-reminders/:id/looks', companyMember, body(Look), c => answer(c, entrustedReminders.startLook(c.var.member, c.req.param('id'), c.var.body?.reading)))
 entrustedRemindersRoute.post('/entrusted-reminders/:id/looks/:lookId/answer', companyMember, body(Seen), async c => answer(c, await entrustedReminders.answer(c.var.member, c.req.param('id'), c.req.param('lookId'), c.var.body)))

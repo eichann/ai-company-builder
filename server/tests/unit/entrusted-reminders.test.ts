@@ -174,6 +174,43 @@ describe.each(SUBJECTS)('%s', (_, plan) => {
   })
 })
 
+describe.each(SUBJECTS)('画面の読み方を固定した催促（%s）', (_, subject) => {
+  const read = `sha256:${'a'.repeat(64)}`
+  const other = `sha256:${'b'.repeat(64)}`
+  const plan = { ...subject, reading: read }
+  const seen = { subject: subject.subject!, standing: waitingOn('u-kashiwagi') }
+
+  it('任せた時と違う読み方（読み方を知らないアプリも）は見に行きを始められず、同じ読み方の見に行きはそのまま送れる', async () => {
+    const id = await made(plan)
+    now = ms(plan.times[0].from)
+    const lookId = value(svc.startLook(sakura, id, read)).lookId
+    for (const reading of [other, undefined]) expect(code(svc.startLook(sakura, id, reading))).toBe('other_reading')
+    expect(value(await svc.answer(sakura, id, lookId, { ...seen, reading: read }))).toEqual(went('sent'))
+  })
+
+  it('答えの読み方が違えば何も送らず、終わりにもせず、その見に行きは使われない', async () => {
+    const id = await made(plan)
+    now = ms(plan.times[0].from)
+    const lookId = value(svc.startLook(sakura, id, read)).lookId
+    for (const reading of [other, undefined]) {
+      expect(code(await svc.answer(sakura, id, lookId, { ...seen, reading }))).toBe('other_reading')
+      expect(code(await svc.answer(sakura, id, lookId, { subject: seen.subject, standing: { is: 'done' }, reading }))).toBe('other_reading')
+    }
+    expect([posted, row(id).endedAt]).toEqual([[], null])
+    expect(value(await svc.answer(sakura, id, lookId, { ...seen, reading: read }))).toEqual(went('sent'))
+  })
+
+  it('読み方は押した中身の一部。読み方の無い催促は中身も見に行きもこれまでと同じ', async () => {
+    const shown = value(await svc.show(sakura, plan)).hash
+    expect(code(await svc.entrust(sakura, subject, { shownHash: shown, pressId: 'press-0001' }))).toBe('changed')
+    expect(code(await svc.show(sakura, { ...subject, reading: 'sha256:short' }))).toBe('bad_plan')
+    const id = await made(subject)
+    expect(row(id).content).not.toContain('"reading"')
+    expect(code(svc.startLook(sakura, id, read))).toBe('other_reading')
+    expect(code(svc.startLook(sakura, id))).toBe('ok')
+  })
+})
+
 describe('任せる', () => {
   it('見せた中身と1つでも違えば任されない。名前が変わった時も、もう一度見せる', async () => {
     const shown = value(await svc.show(sakura, PLAN)).hash

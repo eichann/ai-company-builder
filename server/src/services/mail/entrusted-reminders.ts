@@ -17,7 +17,7 @@
  * How a message travels is `ReminderSender`'s. Never logged: texts, names, what was seen.
  */
 import {
-  judgeLook, judgePerson, ownerStop, reminderCanonical, reminderContentOf, reminderContentProblem, isReminderSubject, reminderWatched, reminderSaid, reminderTimeMs,
+  judgeLook, judgePerson, ownerStop, sameReading, reminderCanonical, reminderContentOf, reminderContentProblem, isReminderSubject, reminderWatched, reminderSaid, reminderTimeMs,
   remindedOf, renderedReminders, sameSubject, REMINDER_PERSON_ENDS, reminderNoticeText, REMINDER_CALM_HOLDS, REMINDER_LIMITS, REMINDER_REFUSALS,
   type ReminderContent, type ReminderEndReason, type ReminderHold, type ReminderNotice, type ReminderOwnerNow, type ReminderPerson, type ReminderPersonEnd, type ReminderVerdict, type Standing,
 } from '../../../shared/core/entrusted-reminders'
@@ -60,7 +60,7 @@ export interface EntrustedReminderDeps {
 /** The member, from their own session. */
 export interface ReminderOwner { companyId: string; userId: string }
 
-export interface ReminderPlan extends Pick<ReminderContent, 'title' | 'recordId' | 'subject' | 'subjectIn' | 'steps' | 'onlyOne' | 'times' | 'texts' | 'waitHours'> {
+export interface ReminderPlan extends Pick<ReminderContent, 'title' | 'recordId' | 'subject' | 'subjectIn' | 'reading' | 'steps' | 'onlyOne' | 'times' | 'texts' | 'waitHours'> {
   /** The names of the record's fields the texts were written from; their values are read here, never given. */
   watched: string[]
 }
@@ -207,9 +207,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     const watched = reminderWatched(plan.watched, record.fields)
     if (!watched || (plan.subjectIn !== null && !reminderWatched([plan.subjectIn], record.fields))) return no('no_such_field')
     if (plan.subject !== null && otherInRecord(who, plan.recordId, plan.subjectIn, plan.subject)) return no('other_subject')
-    const { title, recordId, subject, subjectIn, steps, onlyOne, times, texts, waitHours } = plan
+    const { title, recordId, subject, subjectIn, reading, steps, onlyOne, times, texts, waitHours } = plan
     const given: ReminderContent = {
-      title, recordId, subject, subjectIn, steps, onlyOne, times, texts, waitHours, timeZone: deps.timeZoneOf(who.companyId),
+      title, recordId, subject, subjectIn, ...(reading === undefined ? {} : { reading }), steps, onlyOne, times, texts, waitHours, timeZone: deps.timeZoneOf(who.companyId),
       people: [...new Set(remindedOf(steps).map(p => p.member))].map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), watched,
     }
     const problem = reminderContentProblem(given, deps.clock.nowMs(), deps.holidaysOf(who.companyId))
@@ -243,6 +243,11 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       nowMs: deps.clock.nowMs(), content: c, entrustedAt: r.entrustedAt, isMember: isMember(companyId, to), since: person.since ?? deps.clock.now(), quiet: person.quietAt !== null, had,
       lately: repo(companyId).remindedSince({ recordId: r.recordId, subject: r.subject }, to, new Date(deps.clock.nowMs() - REMINDER_LIMITS.gapMs).toISOString(), own ? { id: r.id, round } : undefined),
     })
+  }
+  /** Read otherwise than entrusted. Texts cleared after the end say nothing either way: the end answers. */
+  const readOtherwise = (r: EntrustedReminderRow, reading: string | undefined): boolean => {
+    const content = reminderContentOf(r.content)
+    return content !== null && !sameReading(content, reading)
   }
   const openRound = (companyId: string, id: string): ReminderRoundRow | null => {
     const now = deps.clock.nowMs()
@@ -412,8 +417,11 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     },
 
     /** A look at the thing begins now, by the server's clock. The newest look is the one whose answer counts. */
-    startLook(who: ReminderOwner, id: string): ReminderAnswer<{ lookId: string }> {
-      if (!own(who, id)) return no('not_found')
+    startLook(who: ReminderOwner, id: string, reading?: string): ReminderAnswer<{ lookId: string }> {
+      const r = own(who, id)
+      if (!r) return no('not_found')
+      // Before the look is kept: a PC that reads another way does not end the look of one that reads this way.
+      if (readOtherwise(r, reading)) return no('other_reading')
       // Nothing newer is seen while one is on its way: it goes by the look that let it.
       if (repo(who.companyId).sends(id).some(t => t.state === 'sending')) return no('sending')
       const lookId = deps.ids.newId()
@@ -421,11 +429,13 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     },
 
     /** What the look saw. Taken once; it may send, in the round whose time it is, to each whose turn it is. */
-    async answer(who: ReminderOwner, id: string, lookId: string, seen: { subject: string; standing: Standing }): Promise<ReminderAnswer<AnswerResult>> {
+    async answer(who: ReminderOwner, id: string, lookId: string, seen: { subject: string; standing: Standing; reading?: string }): Promise<ReminderAnswer<AnswerResult>> {
       const { companyId } = who
       const first = deps.transactions.run((): ReminderAnswer<Step & { look: Look }> => {
         const r = own(who, id)
         if (!r) return no('not_found')
+        // Before it is taken: the look stays for the answer that is read the right way.
+        if (readOtherwise(r, seen.reading)) return no('other_reading')
         if (r.lookStartedAt === null || !repo(companyId).takeAnswer(id, lookId)) return no('look_over')
         // A copy: what was judged is what is judged again.
         const look: Look = { id: lookId, startedAt: r.lookStartedAt, subject: seen.subject, standing: structuredClone(seen.standing) }
