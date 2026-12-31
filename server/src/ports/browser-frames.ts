@@ -175,10 +175,13 @@ export interface FrameRunStepWork extends FrameRunStep {
 
 /** What the company's business steps say about sending, asked by the frames service (the rules: services/plugins/step-sends.ts). */
 export interface BrowserSendRules {
-  /** A company Skill that a business step names, asked for outside a consultation started from such a step. */
-  onlyFromItsStep(member: { companyId: string; userId: string }, conversationId: string | null, skill: string): boolean
-  /** Another work of the same record's step already sent to this destination, or may have (asked inside the permit's transaction). */
-  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string): boolean
+  /** The company Skills the business steps name: `own`, those of the step this consultation was started from; `others`, the rest. */
+  stepSkills(member: { companyId: string; userId: string }, conversationId: string | null): { own: string[]; others: string[] }
+  /**
+   * Another work of the same record's step already sent to this destination, or may have (asked inside the permit's
+   * transaction). `listRow`: the application this write is a list's row of — earlier rows of that list are the same work.
+   */
+  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): boolean
 }
 
 export interface BrowserFrameRepository {
@@ -191,11 +194,12 @@ export interface BrowserFrameRepository {
   /** Every run marked for a record's step, whoever's, in the order they began. */
   worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]
   /**
-   * When the latest write to this destination that went in, or may have, was permitted, among the works of consultations
-   * started from this very record's step (anyone's), leaving out `exceptRun`'s; null: none. Not counted: `not_sent`, a
-   * refused write read again and found unchanged, one its person answered was not done.
+   * The writes to this destination that went in, or may have, among the works of consultations started from this very
+   * record's step (anyone's), leaving out `exceptRun`'s. Not counted: `not_sent`, a refused write read again and found
+   * unchanged, one its person answered was not done; and, with `exceptListOf`, the rows of the same list as that member's
+   * application (the same `origin`).
    */
-  lastSendForStep(of: { recordId: string; pluginId: string; step: string }, host: string, target: string, exceptRun: string): string | null
+  sendsForStep(of: { recordId: string; pluginId: string; step: string }, host: string, target: string, exceptRun: string, exceptListOf: { userId: string; applicationId: string } | null): Array<{ permittedAt: string; settledAt: string | null }>
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

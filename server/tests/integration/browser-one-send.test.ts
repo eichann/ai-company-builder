@@ -28,11 +28,13 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const CO = 'os-co', BASE = `/api/companies/${CO}`, HOST = 'request.example.test'
-const PLUGIN = 'sample-goods', SKILL = 'goods-apply', OTHER_SKILL = 'goods-look', MANY_SKILL = 'goods-rows'
+const PLUGIN = 'sample-goods', SKILL = 'goods-apply', OTHER_SKILL = 'goods-look', MANY_SKILL = 'goods-rows', PRESS_SKILL = 'goods-order'
 const member = (userId: string, role = 'member') => ({ companyId: CO, userId, role: role as 'member' })
 /** Two members of their own for each test: a member's write in doubt holds that site's target for them on every record. */
 let sato = member('os-sato'), mori = member('os-mori')
 const keys: Record<string, string> = {}
+/** A write its member sends themselves (`confirm: person`), to a place of its own. */
+const PRESS_YAML = `domain: ${HOST}\nwrites:\n  - { method: POST, path: /orders, max: 1, confirm: person, show: all }\n`
 const newKey = () => `v1.${randomBytes(32).toString('base64url')}`
 
 const YAML = `domain: ${HOST}\nwrites:\n  - { method: POST, path: /requests, max: 2 }\n  - { method: POST, path: "/requests/{n}/file", max: 2 }\n`
@@ -59,6 +61,13 @@ steps:
     tools: [records]
     browser_skills: [${MANY_SKILL}]
     many_sends: true
+  order:
+    label: 注文を送る
+    for: { type: supply, state: preparing }
+    start: person
+    procedure: { default: steps/apply.md }
+    tools: [records]
+    browser_skills: [${PRESS_SKILL}]
   note:
     label: 覚え書きを作る
     for: { type: supply, state: preparing }
@@ -81,6 +90,7 @@ actions:
   start_sending: { label: サイトに入れ始める, from: [preparing], to: confirming, who: [assignee, ai] }
   not_arrived: { label: 届いていなかった, from: [confirming], to: preparing, who: [assignee], ai_on_request: [assignee] }
   put_back: { label: 準備に戻す, from: [confirming], to: preparing, who: [assignee, ai] }
+  memo: { label: 覚え書き, from: [preparing], to: preparing, who: [assignee] }
 ---
 # 備品の申請
 `
@@ -159,9 +169,9 @@ beforeAll(async () => {
   const bare = join(process.env.REPOS_DIR!, `${CO}.git`), clone = join(work, 'clone')
   git(['init', '-q', '--bare', '--initial-branch=main', bare], work)
   git(['init', '-q', '--initial-branch=main', clone], work)
-  for (const name of [SKILL, OTHER_SKILL, MANY_SKILL]) {
+  for (const name of [SKILL, OTHER_SKILL, MANY_SKILL, PRESS_SKILL]) {
     put(clone, `.claude/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: 見本\n---\n申請する\n`)
-    put(clone, `.claude/skills/${name}/browser.yaml`, YAML)
+    put(clone, `.claude/skills/${name}/browser.yaml`, name === PRESS_SKILL ? PRESS_YAML : YAML)
   }
   git(['add', '-A'], clone)
   git(['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--no-verify', '-m', 'skills'], clone)
@@ -219,25 +229,25 @@ async function act(id: string, action: string, by: 'person' | 'ai' | 'site-resul
   later(10)
 }
 
-interface Run { user: string; id: string; send: (path?: string) => Promise<{ code: string; write: number }>; report: (write: number, result: string, more?: object) => Promise<unknown>; end: () => Promise<unknown> }
+interface Run { user: string; id: string; send: (path?: string, application?: object) => Promise<{ code: string; write: number }>; report: (write: number, result: string, more?: object) => Promise<unknown>; end: () => Promise<unknown> }
 /** Runs of the test under way: ended after it, so one failure does not hold the site's one lock for the next. */
 const started: Array<[string, string]> = []
 afterEach(async () => {
   for (const [user, id] of started.splice(0)) await call(user, 'POST', `/browser-frame-runs/${id}/end`, {})
   later(40_000) // A write left on its way holds the site until its time is past.
 })
-/** A frames run of `skill` in `conversationId`, or the start's refusal code. */
-async function start(user: string, conversationId: string | undefined, skill = SKILL, more: object = {}): Promise<Run | string> {
-  const r = await call(user, 'POST', '/browser-frame-runs', { skill, ...(conversationId ? { conversationId } : {}), ...more })
+/** A frames run of `skill` (null: what `more` says instead, a one-off plan) in `conversationId`, or the start's refusal code. */
+async function start(user: string, conversationId: string | undefined, skill: string | null = SKILL, more: object = {}): Promise<Run | string> {
+  const r = await call(user, 'POST', '/browser-frame-runs', { ...(skill ? { skill } : {}), ...(conversationId ? { conversationId } : {}), ...more })
   if (r.status !== 201) return r.code ?? `${r.status} ${JSON.stringify(r.json)}`
   const id = r.data.runId as string
   started.push([user, id])
   if (r.data.state === 'waiting') await ok(user, 'POST', `/browser-frame-runs/${id}/approve`, { planHash: r.data.planHash, approvalToken: r.data.approvalToken })
   return {
     user, id,
-    send: async (path = '/requests') => {
-      const frame = path === '/requests' ? 1 : 2
-      const p = await call(user, 'POST', `/browser-frame-runs/${id}/permit`, { frame, request: { method: 'POST', path, fields: {} } })
+    send: async (path = '/requests', application?: object) => {
+      const frame = path === '/requests' || skill === null ? 1 : 2
+      const p = await call(user, 'POST', `/browser-frame-runs/${id}/permit`, { frame, request: { method: 'POST', path, fields: {} }, ...(application ? { application } : {}) })
       return { code: p.status < 300 ? 'ok' : p.code!, write: p.data?.write as number }
     },
     report: (write, result, extra = {}) => ok(user, 'POST', `/browser-frame-runs/${id}/report`, { write, result, ...extra }),
@@ -248,6 +258,25 @@ const run = async (user: string, conversationId: string, skill = SKILL): Promise
   const r = await start(user, conversationId, skill)
   expect(typeof r, String(r)).toBe('object')
   return r as Run
+}
+const plan = (path: string) => ({ plan: { domain: HOST, writes: [{ method: 'POST', path, max: 1 }] } })
+/** A list's row as the app sends it: its digests drafted under the list's `origin`, pressed by the member, admitted to the run. */
+async function row(who: typeof sato, conv: string, origin: string, item: string, report = true): Promise<string> {
+  const part = `hmac:${randomBytes(32).toString('hex')}`
+  const drafted = await ok(who.userId, 'POST', '/browser-requests', { origin, capability: 'list-row', item, host: HOST, pages: 1, payload: part, parts: [part] })
+  const requests = [{ id: drafted.id, version: drafted.version }]
+  const card = await ok(who.userId, 'POST', '/browser-request-presses', { requests })
+  await ok(who.userId, 'POST', '/browser-request-presses/press', { pressToken: card.pressToken, requests })
+  const r = await run(who.userId, conv)
+  await ok(who.userId, 'POST', `/browser-frame-runs/${r.id}/requests/${drafted.id}/admit`, {})
+  const sent = await r.send('/requests', { id: drafted.id, page: 1, part })
+  if (sent.code === 'ok' && report) {
+    await r.report(sent.write, 'done')
+    // What the app tells once the site's page was read again: the application is done, and no longer in doubt.
+    await ok(who.userId, 'POST', `/browser-requests/${drafted.id}/settle`, { result: 'done' })
+  }
+  await r.end()
+  return sent.code
 }
 /** One whole work: start, send once, report, end. Answers the permit's code. */
 async function work(who: typeof sato, conv: string, result = 'done', path = '/requests', skill = SKILL, more: object = {}): Promise<string> {
@@ -282,7 +311,7 @@ describe('one record, one step, one destination: one work sends', () => {
     // While it is on its way (the site's one lock keeps another work's permit from meeting it: the ledger says it all the same).
     const repo = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).browserFrames
     const target = db.prepare('SELECT target FROM browser_write_ledger WHERE company_id = ? AND run_id = ?').get(CO, r.id).target
-    expect(repo.lastSendForStep({ recordId: id, pluginId: PLUGIN, step: 'apply' }, HOST, target, 'bf_another')).not.toBeNull()
+    expect(repo.sendsForStep({ recordId: id, pluginId: PLUGIN, step: 'apply' }, HOST, target, 'bf_another', null)).toHaveLength(1)
     await r.end()
     later(60_000)
     expect(await work(mori, b)).toBe('BROWSER_ALREADY_SENT')
@@ -348,6 +377,76 @@ describe('one record, one step, one destination: one work sends', () => {
     }
   })
 
+  it('each row of a list is sent, one run a row; another list, and a send that is no row, are closed by them', async () => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    expect(await row(sato, a, 'list-1', 'row-1')).toBe('ok')
+    expect(await row(sato, a, 'list-1', 'row-2')).toBe('ok')
+    expect(await row(sato, a, 'list-2', 'row-3')).toBe('BROWSER_ALREADY_SENT')
+    expect(await row(mori, b, 'list-1', 'row-9')).toBe('BROWSER_ALREADY_SENT')
+    expect(await work(sato, a)).toBe('BROWSER_ALREADY_SENT')
+  })
+
+  it('a list after a send that was no row is closed by it', async () => {
+    const id = record(), a = await begun(sato, id)
+    expect(await work(sato, a)).toBe('ok')
+    expect(await row(sato, a, 'list-3', 'row-1')).toBe('BROWSER_ALREADY_SENT')
+  })
+
+  it('a move made while the write may still be leaving opens nothing', async () => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    await act(id, 'start_sending', 'ai')
+    const r = await run(sato.userId, a)
+    const sent = await r.send()
+    await act(id, 'not_arrived', 'person')
+    await r.report(sent.write, 'done')
+    await r.end()
+    expect(await work(mori, b)).toBe('BROWSER_ALREADY_SENT')
+  })
+
+  it.each([['to another state', 'start_sending'], ['within the step\'s state', 'memo']])('a person\'s move %s is no move back', async (_name, action) => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    expect(await work(sato, a)).toBe('ok')
+    await act(id, action, 'person')
+    expect(await work(mori, b)).toBe('BROWSER_ALREADY_SENT')
+  })
+
+  it('a step whose installed files changed keeps what was sent closed, whatever they now say', async () => {
+    const id = record(), a = await begun(sato, id, 'rows'), b = await begun(mori, id, 'rows')
+    expect(await work(sato, a, 'done', '/requests', MANY_SKILL)).toBe('ok')
+    const was = db.prepare('SELECT fingerprint FROM plugin_installs WHERE company_id = ?').get(CO).fingerprint
+    const set = (v: string) => db.prepare('UPDATE plugin_installs SET fingerprint = ? WHERE company_id = ?').run(v, CO)
+    set('0'.repeat(was.length))
+    try {
+      expect(await work(mori, b, 'done', '/requests', MANY_SKILL)).toBe('BROWSER_ALREADY_SENT')
+      // The Skill is still its steps'.
+      expect(await start(sato.userId, 'conv-ordinary')).toBe('BROWSER_SKILL_STEP_ONLY')
+    } finally {
+      set(was)
+    }
+  })
+
+  it('a test run of the step says it would be refused, and no card for the person\'s press is made', async () => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    expect(await work(sato, a)).toBe('ok')
+    const trial = await start(mori.userId, b, SKILL, { trial: 1 }) as Run
+    const said = await ok(mori.userId, 'POST', `/browser-frame-runs/${trial.id}/trial-check`, { frame: 1, request: { method: 'POST', path: '/requests', fields: {} } })
+    expect([said.outcome, said.code]).toEqual(['refused', 'BROWSER_ALREADY_SENT'])
+
+    const c = await begun(sato, id, 'order'), d = await begun(mori, id, 'order')
+    const press = (r: Run) => call(r.user, 'POST', `/browser-frame-runs/${r.id}/presses`, { frame: 1, fingerprint: 'a'.repeat(64) })
+    const first = await start(sato.userId, c, PRESS_SKILL, { press: 2 }) as Run
+    await ok(sato.userId, 'POST', `/browser-frame-runs/${first.id}/promise`, { values: [], binds: [], decisions: [] })
+    const registered = await press(first)
+    expect(registered.status).toBeLessThan(300)
+    await ok(sato.userId, 'POST', `/browser-frame-runs/${first.id}/presses/${registered.data.press}/press`, { pressToken: registered.data.pressToken, fingerprint: 'a'.repeat(64) })
+    const sent = await call(sato.userId, 'POST', `/browser-frame-runs/${first.id}/permit`, { frame: 1, request: { method: 'POST', path: '/orders', fields: {} }, press: { seq: registered.data.press, fingerprint: 'a'.repeat(64) }, check: { fields: {}, segments: [null] } })
+    expect(sent.status, JSON.stringify(sent.json)).toBeLessThan(300)
+    await first.report(sent.data.write, 'done')
+    await first.end()
+    const second = await start(mori.userId, d, PRESS_SKILL, { press: 2 }) as Run
+    expect((await press(second)).code).toBe('BROWSER_ALREADY_SENT')
+  })
+
   it('a step that says `many_sends` sends again and again', async () => {
     const id = record(), a = await begun(sato, id, 'rows'), b = await begun(mori, id, 'rows')
     expect(await work(sato, a, 'done', '/requests', MANY_SKILL)).toBe('ok')
@@ -366,6 +465,36 @@ describe('a Skill a step names sends only from that step\'s consultation', () =>
     const theirs = await begun(mori, id)
     expect(await start(sato.userId, theirs)).toBe('BROWSER_SKILL_STEP_ONLY')
     await (await run(sato.userId, await begun(sato, id))).end()
+  })
+
+  it('refuses a one-off plan that may write where such a Skill writes, from an ordinary consultation; elsewhere as before', async () => {
+    for (const path of ['/requests', '/Requests/', '/requests/7/file']) {
+      expect(await start(sato.userId, 'conv-ordinary', null, plan(path)), path).toBe('BROWSER_SKILL_STEP_ONLY')
+      expect(await start(sato.userId, undefined, null, plan(path)), path).toBe('BROWSER_SKILL_STEP_ONLY')
+    }
+    await (await start(sato.userId, 'conv-ordinary', null, plan('/comments')) as Run).end()
+  })
+
+  it('a step\'s own consultation writes where its Skill does, not where only another step\'s does', async () => {
+    const id = record()
+    const apply = await begun(sato, id)
+    expect(await start(sato.userId, apply, null, plan('/orders'))).toBe('BROWSER_SKILL_STEP_ONLY')
+    await (await start(sato.userId, apply, null, plan('/requests')) as Run).end()
+    expect(await start(sato.userId, await begun(sato, id, 'note'), null, plan('/requests'))).toBe('BROWSER_SKILL_STEP_ONLY')
+  })
+
+  it('a one-off plan already open when a step comes to name the destination sends nothing', async () => {
+    const boss = member('os-owner', 'owner')
+    const enabled = (on: boolean) => services.plugins.setEnabled(boss, PLUGIN, { enabled: on })
+    expect((await enabled(false)).ok).toBe(true)
+    let r: Run
+    try {
+      r = await start(sato.userId, 'conv-ordinary', null, plan('/requests')) as Run
+    } finally {
+      expect((await enabled(true)).ok).toBe(true)
+    }
+    expect((await r.send()).code).toBe('BROWSER_SKILL_STEP_ONLY')
+    await r.end()
   })
 
   it('leaves a Skill no step names, and a test run (which sends nothing), as they were', async () => {

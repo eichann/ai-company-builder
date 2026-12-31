@@ -36,8 +36,7 @@
 import {
   browserSendMarkable, BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
   browserConfirmDropped, parseBrowserSkillDeclaration, parseBrowserSkillPath,
-  type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
-} from '../../shared/core/browser-skill'
+  type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { browserSkillStepsSeal, browserSkillStepsText, type BrowserSkillStepFile, type BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
 import { isValidFolderName, isValidSkillName } from '../../shared/core/names'
@@ -511,6 +510,22 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     readsSkill(member: Member, skill: string): Outcome<string> {
       const place = browserSkillPlaceOf(skill)
       return place !== null && mayUse(member, place) ? ok(place.path) : notFound()
+    },
+
+    /**
+     * Where the company's Skills of these names say they write, as the server reads them now — whoever may use them and
+     * approved or not: asked only to refuse a send (services/plugins/step-sends.ts), and never answered to a caller.
+     */
+    async declaredWrites(companyId: string, names: readonly string[]): Promise<Array<{ domain: string; writes: readonly BrowserSkillWrite[] }>> {
+      const declared: Array<{ domain: string; writes: readonly BrowserSkillWrite[] }> = []
+      for (const name of names) {
+        for (const path of (await deps.source.withName(companyId, name)).paths) {
+          const place = parseBrowserSkillPath(path)
+          const read = place?.name === name ? await readJudged(companyId, place) : null
+          if (read?.declaration) declared.push({ domain: read.declaration.domain, writes: read.declaration.writes })
+        }
+      }
+      return declared
     },
 
     /**

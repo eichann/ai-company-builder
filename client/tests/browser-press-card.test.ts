@@ -107,6 +107,13 @@ test('a permit refused because this record was already sent is told as that, not
   assert.deepEqual(writer.records().map(r => r.why), ['sent-before'])
 })
 
+test('a permit refused because the send belongs to a step is told as that', async () => {
+  const sent: string[] = []
+  const { writer } = world({ press: { sha256Hex: sha, ask: async () => ({ kind: 'pressed', seq: 1 }) }, permit: () => ({ kind: 'refused', code: 'BROWSER_SKILL_STEP_ONLY' }) })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual(writer.records().map(r => r.why), ['step-only'])
+})
+
 test('a start refused because the Skill belongs to a step says to begin from the step', () => {
   assert.match(workRefusedWords({ kind: 'refused', code: 'BROWSER_SKILL_STEP_ONLY' }, 0), /その仕事の画面で手順を始めてから/)
 })

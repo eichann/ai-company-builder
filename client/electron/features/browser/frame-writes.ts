@@ -725,7 +725,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     /** The account kept it back inside `ready`, before any permit. */
     let keptBack: AccountStop | null = null
     /** The server refused the permit: this record's work already sent here. */
-    let sentBefore = false
+    /** The refusals of a permit that have words of their own. */
+    let refusedAs: 'sent-before' | 'step-only' | null = null
     /** The words and values of its choices were not the same any more, or did not answer. */
     let choicesDiffer = false
     const sameChoices = async (): Promise<boolean> => {
@@ -755,7 +756,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}), ...(press ? { press } : {}), ...(files ? { files } : {}), ...(application ? { application } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind === 'refused' && a.code && RUN_OVER.has(a.code)) over = true
-        sentBefore = a.kind === 'refused' && a.code === 'BROWSER_ALREADY_SENT'
+        refusedAs = a.kind !== 'refused' ? null : a.code === 'BROWSER_ALREADY_SENT' ? 'sent-before' : a.code === 'BROWSER_SKILL_STEP_ONLY' ? 'step-only' : null
         // A pressed write whose permit answer was lost: the press may be used up by a permit this app never saw. Nothing
         // more is sent in this run (never a second press for the same thing); the server's time makes its write unknown.
         if (press && a.kind === 'no-answer') halt('in-doubt')
@@ -790,7 +791,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (permitted && !(await report(permitted.write, 'not_sent', 'permit-late'))) halt('in-doubt')
       const why = keptBack as AccountStop | null
       if (why) keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
-      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: choicesDiffer ? 'choices-differ' : permitted ? 'stopped-before-send' : sentBefore ? 'sent-before' : 'no-permit' }, 'not-sent')
+      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: choicesDiffer ? 'choices-differ' : permitted ? 'stopped-before-send' : refusedAs ?? 'no-permit' }, 'not-sent')
       return fail
     }
     const write = (permitted as BrowserFramePermit | null)?.write ?? 0
