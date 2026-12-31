@@ -76,7 +76,13 @@
     {"id": "forced-cast", "how": "grep", "pattern": "\\bas (unknown|any|never) as\\b|\\bas any\\b", "paths": [":(glob)**/*.ts", ":(glob)**/*.tsx", ":(glob)**/*.mjs", ":(glob)**/*.js", ":(glob)**/*.cjs", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/*.test.*", ":(exclude)shared/guardrails"]},
     {"id": "app-chat-model-places", "how": "literal", "file": "client/tests/chat-place.test.ts", "const": "KNOWN"},
     {"id": "kit-type-readers", "how": "literal", "file": "plugin-kit/tests/boundary.test.ts", "const": "KNOWN"},
-    {"id": "app-after-meeting-doors", "how": "literal", "file": "client/tests/after-meeting-removable.test.ts", "const": "PLACES"}
+    {"id": "app-after-meeting-doors", "how": "literal", "file": "client/tests/after-meeting-removable.test.ts", "const": "PLACES"},
+    {"id": "server-entrances.app-direct", "how": "literal", "file": "server/tests/unit/entrances.test.ts", "const": "APP_DIRECT_ALLOWED"},
+    {"id": "server-outward.OUTWARD_ALLOWED", "how": "literal", "file": "server/tests/security/outward-doors.test.ts", "const": "OUTWARD_ALLOWED"},
+    {"id": "server-outward.INERT_BUILTINS", "how": "literal", "file": "server/tests/security/outward-doors.test.ts", "const": "INERT_BUILTINS"},
+    {"id": "server-outward.INERT_PACKAGES", "how": "literal", "file": "server/tests/security/outward-doors.test.ts", "const": "INERT_PACKAGES"},
+    {"id": "server-outward.PROGRAMS", "how": "literal", "file": "server/tests/security/outward-doors.test.ts", "const": "PROGRAMS"},
+    {"id": "test-skips", "how": "grep", "pattern": "\\b(it|test|describe|suite)(\\.\\w+)*\\.(skip|only|todo|skipIf|runIf|fails|fixme)\\b|\\bx(it|test|describe)\\(|\\b(t|ctx|context)\\.(skip|todo)\\(|\\b(it|test|describe|suite)\\(.*\\{\\s*(skip|todo|only)\\s*:", "paths": [":(glob)**/tests/**/*.ts", ":(glob)**/tests/**/*.tsx", ":(glob)**/tests/**/*.mjs", ":(glob)**/*.test.ts", ":(glob)**/*.test.tsx", ":(glob)**/*.test.mjs", ":(glob)**/*.spec.ts", ":(glob)**/*.spec.tsx", ":(glob)shared/guardrails/*-checks.mjs"]}
   ],
   "notExceptions": [
     {"file": "server/tests/unit/log-lines.test.ts", "const": "REVIEWED", "why": "values a person looked at before they are logged: grows with every new log line"},
@@ -86,5 +92,9 @@
     {"file": "server/tests/fakes/google/fake-google.ts", "const": "KNOWN_SCOPES", "why": "what the fake Google knows"},
     {"file": "server/tests/fixtures/edu-company/students.ts", "const": "EDU_EXCEPTIONS", "why": "kinds of irregular students in sample data"},
     {"file": "server/tests/integration/manual-admin.test.ts", "const": "ALLOWED", "why": "the roles a test case tries"}
+  ],
+  "kept": [
+    {"id": "guard-tests", "pattern": "^\\s*(it|test)(\\.(each|concurrent|sequential|for))?\\s*[(`]", "paths": ["server/tests/security", "server/tests/unit/layering.test.ts", "server/tests/unit/entrances.test.ts", "server/tests/unit/company-scoped-sql.test.ts", "server/tests/unit/concepts.test.ts", "server/tests/unit/service-areas.test.ts", "server/tests/unit/runtime-imports.test.ts", "server/tests/unit/core-purity.test.ts", "server/tests/unit/no-service-names.test.ts", "server/tests/unit/vendor-in-services.test.ts", "server/tests/unit/ai-stop-paths.test.ts", "server/tests/unit/record-write-doors.test.ts", "server/tests/unit/manager-reach-inventory.test.ts", "server/tests/unit/log-lines.test.ts", "server/tests/unit/connector-boundary.test.ts", "server/tests/unit/readable-row.test.ts", "server/tests/unit/record-access-default-deny.test.ts", "server/tests/unit/record-ledger-append-only.test.ts", "server/tests/unit/external-writer-reach.test.ts", "server/tests/integration/permission-matrix.test.ts", "server/tests/integration/app-version-gate.test.ts", "client/tests/architecture-boundaries.test.ts", "client/tests/no-service-names.test.ts", "client/tests/ipc-path-guard.test.ts", "client/tests/member-words.test.ts", "client/tests/thing-words.test.ts", "client/tests/sync-notice-text.test.ts", "client/tests/screen-paths.test.ts", "client/tests/sign-out-parts.test.ts", "client/tests/real-windows.test.ts", "client/tests/rule-parity-names.test.ts", "client/tests/rule-parity-write-access.test.ts", "client/tests/write-guard.test.ts", "client/tests/private-read-guard.test.ts", "client/tests/manual-ui-names.test.ts", "client/tests/design-lint.test.ts", "admin/tests/folder-cycles.test.ts", "plugin-kit/tests/boundary.test.ts", ":(glob)shared/guardrails/*-checks.mjs"]},
+    {"id": "checked-types", "pattern": "'[A-Z][A-Za-z0-9]*'", "paths": [":(glob)shared/guardrails/gates/*.mjs"]}
   ]
 }

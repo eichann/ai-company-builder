@@ -73,6 +73,47 @@ test('オーナーのラベルは、最後の push より後に付けた時だ�
   assert.equal(stands([APPROVAL_LABEL], [labeled('2026-12-31T11:00:00Z', 'someone-else')]), false)
 })
 
+test('守りの試験と確かめた型は、ファイルごとに減ると落ちる（消す・名前を変える・一覧から外す・別のファイルで足す、でも）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-'))
+  try {
+    const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, stdio: 'pipe' })
+    const write = (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text) }
+    const [guards, types] = ['guard-tests', 'checked-types'].map(id => registry.kept.find(k => k.id === id))
+    const file = 'server/tests/security/x.test.ts'
+    const gate = 'shared/guardrails/gates/x.mjs'
+    const one = "it('a', f)\n"
+    git('init', '-q')
+    write(REGISTRY, JSON.stringify({ lists: [], notExceptions: [], kept: [guards, types] }))
+    write(file, one + "  test.each([1])('b', f)\n")
+    write(gate, "types: ['A', 'B']\n")
+    git('add', '.'); git('commit', '-qm', 'base')
+    const fell = () => grownBetween(gitTree(dir, 'HEAD'), gitTree(dir), ROOT).map(g => `${g.id} ${g.before}→${g.after}`)
+    assert.deepEqual(fell(), [])
+    write(file, one)
+    write('server/tests/security/y.test.ts', one + one)
+    git('add', '.')
+    assert.deepEqual(fell(), [`guard-tests:${file} 2→1`])
+    write(REGISTRY, JSON.stringify({ lists: [], notExceptions: [] }))
+    write(gate, "types: ['A']\n")
+    fs.rmSync(path.join(dir, file))
+    assert.deepEqual(fell(), [`guard-tests:${file} 2→0`, `checked-types:${gate} 2→1`])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('試験を止める書き方は、どれも数える', () => {
+  const skips = registry.lists.find(l => l.id === 'test-skips')
+  const found = new RegExp(skips.pattern)
+  // Put together here so these lines are not counted as skips themselves.
+  for (const [call, how] of [['it', 'skip'], ['describe', 'only'], ['test', 'todo'], ['it', 'skipIf'], ['test.describe', 'skip'], ['test', 'fixme'], ['t', 'skip']]) {
+    assert.match(`${call}.${how}('x', f)`, found)
+  }
+  assert.match(`test('x', { ${'skip'}: true }, f)`, found)
+  assert.match(`x${'it'}('x', f)`, found)
+  assert.doesNotMatch("it('skips a file', f)", found)
+})
+
 test('実際の git で、例外を1行足した変更は CLI が落とし、基準が読めない時も落ちる', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exceptions-'))
   try {

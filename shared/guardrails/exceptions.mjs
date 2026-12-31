@@ -9,7 +9,10 @@
 //   node shared/guardrails/exceptions.mjs --base <ref>                 # also fail when one grew against <ref>
 //   node shared/guardrails/exceptions.mjs --base <ref> --root <dir>    # CI: the base's copy of this script, run on <dir>
 //
-// Shrinking or removing is always allowed. An id is counted at the places the base AND the head registry name,
+// The registry's `kept` entries are the other way round (guard tests, checked types): what each file of the base
+// holds may not fall, a deleted or renamed file counting as none.
+//
+// Shrinking or removing an exception is always allowed. An id is counted at the places the base AND the head registry name,
 // so moving a list is free, while pointing an id elsewhere or dropping it does not hide what stayed behind.
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -41,6 +44,20 @@ export function gitTree(root, rev) {
         return git(root, ['grep', '-hoIP', '-e', pattern, ...(rev ? [rev] : []), '--', ...paths]).split('\n').filter(Boolean).length
       } catch (e) {
         if (e.status === 1) return 0 // nothing found
+        throw e
+      }
+    },
+    grepFiles(pattern, paths) {
+      try {
+        // One line per match: "<rev>:<path>\0<match>".
+        const counts = {}
+        for (const line of git(root, ['grep', '-ozIP', '-e', pattern, ...(rev ? [rev] : []), '--', ...paths]).split('\n').filter(Boolean)) {
+          const file = line.slice(rev ? rev.length + 1 : 0, line.indexOf('\0'))
+          counts[file] = (counts[file] ?? 0) + 1
+        }
+        return counts
+      } catch (e) {
+        if (e.status === 1) return {}
         throw e
       }
     },
@@ -171,6 +188,13 @@ export function grownBetween(base, head, root = HERE) {
       else if (!kept.has(id) && n > 0) grown.push({ id: `${name}（一覧は残っているのに数える対象から外した）`, before: was, after: n })
     }
   }
+  // Read with the base's entries, so dropping or narrowing one in the same change does not hide what left.
+  for (const entry of baseRegistry?.kept ?? []) {
+    const after = head.grepFiles(entry.pattern, entry.paths)
+    for (const [file, n] of Object.entries(base.grepFiles(entry.pattern, entry.paths))) {
+      if ((after[file] ?? 0) < n) grown.push({ id: `${entry.id}:${file}`, before: n, after: after[file] ?? 0, fell: true })
+    }
+  }
   // A list declared "not an exception" is no longer counted, so declaring one is itself an exception.
   if (baseRegistry) {
     const before = baseRegistry.notExceptions.length
@@ -218,13 +242,13 @@ function main(argv) {
     console.log('exceptions: none grew')
     return 0
   }
-  const lines = grown.map(g => `${g.id}: ${g.before} → ${g.after}`)
+  const lines = grown.map(g => `${g.fell ? '守りが減りました ' : '例外が増えました '}${g.id}: ${g.before} → ${g.after}`)
   if (approvedOnGitHub(process.env)) {
-    console.log(`exceptions grew, approved by the label ${APPROVAL_LABEL}:\n${lines.join('\n')}`)
+    console.log(`guards weakened, approved by the label ${APPROVAL_LABEL}:\n${lines.join('\n')}`)
     return 0
   }
-  for (const l of lines) console.error(`::error::例外が増えました ${l}`)
-  console.error(`例外を減らすか、直してください。増やすのはオーナーが決めます：オーナーが PR にラベル ${APPROVAL_LABEL} を付けて「Re-run failed jobs」を押します（push の後に付けた物だけ有効。係はこのラベルを付けません）。`)
+  for (const l of lines) console.error(`::error::${l}`)
+  console.error(`例外は増やさず、守りの試験は減らさずに直してください。それでも要る時はオーナーが決めます：オーナーが PR にラベル ${APPROVAL_LABEL} を付けて「Re-run failed jobs」を押します（push の後に付けた物だけ有効。係はこのラベルを付けません）。`)
   return 1
 }
 
