@@ -42,6 +42,9 @@ test('同じ基準の書き換えでは、種類ごとに数える。丸ごと�
   const kv = { id: 'k', how: 'kv', file: 'b.txt' }
   const base = tree({ [REGISTRY]: reg([kv]), 'b.txt': '# c=9\nf.ts x=2 y=1\n' })
   assert.deepEqual(grown(base, tree({ [REGISTRY]: reg([kv]), 'b.txt': 'f.ts x=1 y=2\n' })), ['k:y 1→2'])
+  const areas = registry.lists.find(l => l.id === 'service-area-allowances')
+  const allowed = n => tree({ [REGISTRY]: reg([areas]), [areas.file]: `edge a→b +${n}  # 理由: +9 x\nentry a b#c  # 理由: x\n` })
+  assert.deepEqual(grown(allowed(1), allowed(100)), ['service-area-allowances 2→101'])
   const whole = registry.lists.find(l => l.id === 'browser-middle-not-counted.whole-files')
   const count = text => countAt(tree({ [whole.file]: text }), whole)['']
   assert.equal(count('a.ts#one | why\n'), 0)

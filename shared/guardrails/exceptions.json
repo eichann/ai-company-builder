@@ -61,7 +61,7 @@
     {"id": "service-names", "how": "kv", "file": "shared/testing/service-names-baseline.txt"},
     {"id": "browser-middle-not-counted", "how": "lines", "file": "shared/guardrails/browser-middle-not-counted.txt"},
     {"id": "browser-middle-not-counted.whole-files", "how": "lines", "file": "shared/guardrails/browser-middle-not-counted.txt", "match": "^[^#|]+\\|"},
-    {"id": "service-area-allowances", "how": "lines", "file": "server/tests/unit/service-areas-allowances.txt"},
+    {"id": "service-area-allowances", "how": "lines", "file": "server/tests/unit/service-areas-allowances.txt", "amount": "^[^#]*\\+(\\d+)\\s*#"},
     {"id": "concepts-found", "how": "json", "file": "server/tests/unit/concepts-found.json"},
     {"id": "windows-not-passing", "how": "json", "file": ".github/scripts/windows-parity.json"},
     {"id": "manual-names", "how": "json", "file": "manual/ui-names-allowlist.json"},

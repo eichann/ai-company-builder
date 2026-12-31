@@ -102,7 +102,11 @@ export function countAt(tree, spec, root = HERE) {
   const text = tree.read(spec.file)
   if (text === undefined) return {}
   switch (spec.how) {
-    case 'lines': return { '': dataLines(text).filter(l => !spec.match || new RegExp(spec.match).test(l)).length }
+    case 'lines': {
+      // With `amount`, a line that grants a number (`+100`) weighs that much.
+      const grants = line => Number(spec.amount && new RegExp(spec.amount).exec(line)?.[1] || 1)
+      return { '': dataLines(text).filter(l => !spec.match || new RegExp(spec.match).test(l)).reduce((n, l) => n + grants(l), 0) }
+    }
     case 'kv': {
       const out = {}
       for (const line of dataLines(text)) {
