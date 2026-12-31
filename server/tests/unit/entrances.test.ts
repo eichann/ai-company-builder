@@ -19,7 +19,7 @@
  */
 import { describe, it, expect, vi, beforeAll } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
-import { join, relative } from 'path'
+import { dirname, join, relative, resolve } from 'path'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -31,6 +31,8 @@ vi.mock('../../src/lib/auth', () => ({
 }))
 
 import { Hono } from 'hono'
+import ts from 'typescript'
+import { importsIn } from '../../../shared/testing/module-imports'
 import { guardKind, type GuardKind } from '../../src/routes/guard-tags'
 import { KNOWN_ENTRANCES, type EntranceKind } from './entrances.known'
 
@@ -71,7 +73,66 @@ const CONTENT_PORTS: Record<string, readonly string[]> = {
   upstream: ['composition.ts', 'composition/connectors.ts', 'composition/google.ts', 'services/broker-key-check.ts', 'services/broker-relay.ts', 'services/google-client.ts', 'services/plugins/plugin-connector.ts', 'services/slack-client.ts'],
 }
 
+/**
+ * Everything app.ts registers itself, in order (what `app.route` mounts is listed by the first test). A new line
+ * here answers requests without a route file, so without a sign-in guard the list above would see.
+ */
+const APP_DIRECT_ALLOWED = [
+  "use '*' requestLog()",
+  "use '*' cors()",
+  "use '/api/*' (inline)",
+  "use '/api/*' clientActivityMiddleware",
+  "use '/api/*' appVersionGate",
+  'onError',
+  'notFound',
+  "get '/'",
+  "get '/api/config'",
+  "on ['GET','POST'] '/api/auth/**'",
+  "use '/api/slack/events/*' addressLimit()",
+  "use '/api/webhooks/*' addressLimit()",
+]
+
+/** app.ts read as code: what it registers itself, what it mounts, and every use of `app` that is neither. */
+function appCalls(source: string): { direct: string[]; mounted: string[]; other: string[] } {
+  const file = ts.createSourceFile('app.ts', source, ts.ScriptTarget.Latest, true)
+  const out = { direct: [] as string[], mounted: [] as string[], other: [] as string[] }
+  const written = (node: ts.Node | undefined): string | undefined => {
+    if (node && ts.isStringLiteral(node)) return `'${node.text}'`
+    if (node && ts.isArrayLiteralExpression(node) && node.elements.every(ts.isStringLiteral)) return `[${node.elements.map(written).join(',')}]`
+    return undefined
+  }
+  const handler = (node: ts.Expression | undefined) => !node ? '' : ts.isIdentifier(node) ? node.text
+    : ts.isCallExpression(node) && ts.isIdentifier(node.expression) ? `${node.expression.text}()` : '(inline)'
+  const read = (name: string, args: ts.NodeArray<ts.Expression>): boolean => {
+    if (name === 'onError' || name === 'notFound') return out.direct.push(name) > 0
+    if (name === 'on') {
+      const [method, path] = [written(args[0]), written(args[1])]
+      return !!method && !!path && out.direct.push(`on ${method} ${path}`) > 0
+    }
+    const path = written(args[0])
+    if (!path) return false
+    if (name === 'route') return args.length === 2 && ts.isIdentifier(args[1]) && out.mounted.push(args[1].text) > 0
+    if (name === 'use') return args.length === 2 && out.direct.push(`use ${path} ${handler(args[1])}`) > 0
+    return /^(get|post|put|patch|delete)$/.test(name) && out.direct.push(`${name} ${path}`) > 0
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.text === 'app' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+      const access = node.parent
+      const call = access.parent
+      const declared = ts.isVariableDeclaration(access) && access.name === node
+      const registered = ts.isPropertyAccessExpression(access) && ts.isCallExpression(call) && call.expression === access
+        && ts.isExpressionStatement(call.parent) && ts.isSourceFile(call.parent.parent) && read(access.name.text, call.arguments)
+      if (!declared && !registered) out.other.push(access.getText().slice(0, 80))
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return out
+}
+
 const found: Array<{ entry: string; endpoint: string; guard: GuardKind | null }> = []
+/** Registrations of a router in routes/ that answer every method (`.use`, `.mount`, `.all`): the list cannot name them. */
+const wildcards: string[] = []
 
 beforeAll(async () => {
   (await import('../../src/db')).initDatabase()
@@ -82,8 +143,11 @@ beforeAll(async () => {
       // Per export: a session route and an AI route of one file may share a path.
       const seen = new Set<string>()
       for (const r of value.routes) {
-        // `.all` / `.use`: middleware. A handler registered for every method would slip past, so none may be: below.
-        if (r.method === 'ALL') continue
+        // `.all` / `.use` / `.mount`: a handler for every method would slip past, so none may be: below.
+        if (r.method === 'ALL') {
+          wildcards.push(`${file} ${exported} ${r.path}`)
+          continue
+        }
         // `get(path, guard, …, handler)` lists one entry per handler: the first is the guard.
         const endpoint = `${r.method} ${r.path}`
         if (seen.has(endpoint)) continue
@@ -138,19 +202,45 @@ describe('共通の口の外に、新しい入口は作れない（一覧は減�
     expect(offenders).toEqual([])
   })
 
-  it('routes/ の外の入口も数える：app.ts に直に書く入口は一覧の3つだけ、つなぐ部品は routes/ の物だけ、routes/ に下のフォルダは無い（4原則の点検 2回目 #9）', () => {
-    // Line comments dropped only (`strip` would take '/api/auth/**' for the start of a block comment).
-    const app = readFileSync(join(SRC, 'app.ts'), 'utf8').split('\n').filter(l => !/^\s*(\/\/|\*)/.test(l)).join('\n')
-    // Only these three answer without a route file: the health check, the public config, and sign-in (Better Auth).
-    const direct = [...app.matchAll(/\bapp\.(get|post|put|patch|delete|on|all|mount)\(\s*(\[[^\]]*\]\s*,\s*)?(['"`][^'"`]*['"`])/g)].map(m => `${m[1]} ${m[2] ? m[2].replace(/\s+/g, '').replace(/,$/, '') + ' ' : ''}${m[3]}`)
-    expect(direct).toEqual(["get '/'", "get '/api/config'", "on ['GET','POST'] '/api/auth/**'"])
+  it('routes/ の外の入口も数える：app.ts に書けるのは文字で書いた住所の呼び出しだけで、直の物は一覧どおり、つなぐ部品は routes/ の物だけ、routes/ に下のフォルダは無い', () => {
+    const app = readFileSync(join(SRC, 'app.ts'), 'utf8')
+    const { direct, mounted, other } = appCalls(app)
+    expect(other, 'app.ts uses `app` only as `app.<route|use|get|on|onError|notFound>(…)` statements of the file itself, with written paths').toEqual([])
+    expect(direct).toEqual(APP_DIRECT_ALLOWED)
     // Every app.route mounts a route imported from routes/ (the ones the first test reads), never one made elsewhere.
     const fromRoutes = new Set([...app.matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/routes\/[^']+'/g)].flatMap(m => m[1].split(',').map(x => x.trim().split(/\s+as\s+/).pop()!)))
-    const mounted = [...app.matchAll(/\bapp\.route\(\s*['"`][^'"`]*['"`]\s*,\s*([A-Za-z0-9_$]+)\s*\)/g)].map(m => m[1])
     expect(mounted.length).toBeGreaterThan(10)
     expect(mounted.filter(n => !fromRoutes.has(n))).toEqual([])
     // The first test reads routes/*.ts only: a file in a folder below would not be read.
     expect(readdirSync(ROUTES_DIR).filter(f => statSync(join(ROUTES_DIR, f)).isDirectory())).toEqual([])
+  })
+
+  it('app を受け取るのは index.ts だけで、index.ts は app.fetch を渡すだけ', () => {
+    const importers = filesUnder(SRC).filter(f => importsIn(readFileSync(f, 'utf8'), f)
+      .some(i => !i.typeOnly && i.spec.startsWith('.') && resolve(dirname(f), i.spec).replace(/\.ts$/, '') === join(SRC, 'app')))
+      .map(f => relative(SRC, f))
+    expect(importers).toEqual(['index.ts'])
+    const uses: string[] = []
+    const visit = (node: ts.Node): void => {
+      const isName = ts.isPropertyAccessExpression(node.parent ?? node) && (node.parent as ts.PropertyAccessExpression).name === node
+      if (ts.isIdentifier(node) && node.text === 'app' && !isName) uses.push(ts.isImportSpecifier(node.parent) ? 'import' : node.parent.getText())
+      ts.forEachChild(node, visit)
+    }
+    visit(ts.createSourceFile('index.ts', readFileSync(join(SRC, 'index.ts'), 'utf8'), ts.ScriptTarget.Latest, true))
+    expect(uses).toEqual(['import', 'app.fetch'])
+  })
+
+  it('routes/ の中に、住所の下を丸ごと受ける部品（.use・.mount・.all）は無い：一覧が数えない答え方は作れない', () => {
+    expect(wildcards).toEqual([])
+  })
+
+  it('app.ts の読み方は、変数の住所・別名・くり返し・条件つきの登録を通さない（自分の確かめ）', () => {
+    for (const code of [
+      "app.get(PATH, h)", "app.use(`/api/${x}/*`, h)", "const a = app", "register(app)", "if (x) app.get('/a', h)",
+      "for (const p of ps) app.get(p, h)", "app['get']('/a', h)", "app.get('/a', h).post('/b', h)", "app.mount('/a', h)",
+      "app.all('/a', h)", "export default app", "app.route(prefix, meRoute)",
+    ]) expect(appCalls(`export const app = new Hono()\n${code}\n`).other, code).not.toEqual([])
+    expect(appCalls("export const app = new Hono()\napp.use('/api/*', async c => c.json({}))\n").direct).toEqual(["use '/api/*' (inline)"])
   })
 
   it('外の中身（メール・チャット・予定・会議・Drive・外の仕組み）に届く port を使うのは、一覧のサービスと口の道具だけ', () => {

@@ -27,6 +27,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
+import ts from 'typescript'
 import { withoutComments, writes } from '../helpers/concepts'
 
 const SRC = resolve(__dirname, '../../src')
@@ -212,29 +213,88 @@ function tsFiles(dir: string): string[] {
   })
 }
 
-/** Every string literal that is a DML statement, whitespace normalized. */
-function statements(source: string): string[] {
+/** Every string literal of a source, as written between its quotes (read by the parser: a `/*` inside a string hides nothing). */
+function literals(source: string): string[] {
   const found: string[] = []
-  for (const m of withoutComments(source).matchAll(/`([^`]*)`|'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"/g)) {
-    const text = (m[1] ?? m[2] ?? m[3]).replace(/\s+/g, ' ').trim()
-    if (/^(SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE)\b/i.test(text)) found.push(text)
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) found.push(node.getText().slice(1, -1).replace(/^\s*--.*$/gm, '').replace(/\s+/g, ' ').trim())
+    ts.forEachChild(node, visit)
   }
+  visit(ts.createSourceFile('sql.ts', source, ts.ScriptTarget.Latest, true))
   return found
 }
+
+const STATEMENT = /^(SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE)\b/i
+/** A schema change: it reads no company's rows to anyone. Only db/ writes them. */
+const DDL = /^(CREATE|ALTER|DROP)\b/
+
+/** Every string literal that is a DML statement, whitespace normalized. */
+const statements = (source: string) => literals(source).filter(t => STATEMENT.test(t))
 
 const tablesOf = (sql: string) => [...sql.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+(?!SET\b)([A-Za-z_]+)/gi)].map(m => m[1])
 /** The table an INSERT / UPDATE / DELETE writes. */
 const writtenTable = (sql: string) => /^(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+"?([A-Za-z_]+)/i.exec(sql)?.[1]
 
 /**
+ * Whether an OR beside the condition at `at` lets rows through without it: looked for in the clause the condition is
+ * in, and in the clause of every parenthesis around it.
+ */
+function orAround(sql: string, at: number): boolean {
+  const text = sql.replace(/'(?:[^']|'')*'/g, q => ' '.repeat(q.length)).replace(/\b(INSERT|UPDATE) OR\b/gi, m => ' '.repeat(m.length))
+  const depth: number[] = []
+  let d = 0
+  for (const ch of text) {
+    if (ch === ')') d--
+    depth.push(d)
+    if (ch === '(') d++
+  }
+  for (let level = depth[at]; level >= 0; level--) {
+    let from = at
+    while (from > 0 && depth[from - 1] >= level) from--
+    let to = at
+    while (to < text.length - 1 && depth[to + 1] >= level) to++
+    const own = [...text.slice(from, to + 1)].map((ch, i) => depth[from + i] === level ? ch : '_').join('')
+    let start = 0
+    let end = own.length
+    for (const m of own.matchAll(/\b(SELECT|FROM|WHERE|ON|SET|GROUP BY|ORDER BY|HAVING|LIMIT|UNION|RETURNING)\b/gi)) {
+      if (m.index <= at - from) start = m.index
+      else { end = m.index; break }
+    }
+    if (/\bOR\b/i.test(own.slice(start, end))) return true
+  }
+  return false
+}
+
+/** Some match of `condition` that no OR goes around. */
+const holds = (sql: string, condition: RegExp) => [...sql.matchAll(condition)].some(m => !orAround(sql, m.index))
+
+/**
  * A bound company: `company_id = ?` or `company_id IN (…)`, also inside a
- * subquery (`scope_id = (SELECT id FROM scopes WHERE id = ? AND company_id = ?)`).
+ * subquery (`scope_id = (SELECT id FROM scopes WHERE id = ? AND company_id = ?)`),
+ * with no OR going around it (`company_id = ? OR id = ?` binds nothing).
  * A join condition such as `i.company_id = c.id` binds nothing and does not count.
  * An INSERT names company_id (as a column, or in the SELECT it inserts from).
  */
 function hasCompanyCondition(sql: string): boolean {
-  if (/^(INSERT|REPLACE)\b/i.test(sql)) return /\bcompany_id\b/.test(sql)
-  return /\bcompany_id\s*=\s*\?|\bcompany_id\s+IN\s*\(/i.test(sql)
+  const bound = /\bcompany_id\s*=\s*\?|\bcompany_id\s+IN\s*\(/gi
+  if (/^(INSERT|REPLACE)\b/i.test(sql)) return /\bcompany_id\b/.test(sql) && (![...sql.matchAll(bound)].length || holds(sql, bound))
+  return holds(sql, bound)
+}
+
+/**
+ * A piece of SQL that starts with no verb of its own (its head is a variable, or it is added to another string) may
+ * also take the company from the row around it (`p.company_id = l.company_id`). A piece that opens with `(` or
+ * `CASE` is one value or test its statement puts in its place: an OR inside it widens nothing outside.
+ */
+function pieceHasCompany(sql: string): boolean {
+  const named = /\bcompany_id\s*=\s*(?:\?|(?:(?:\w+|\$\{\w+\})\.)?company_id\b)|\bcompany_id\s+IN\s*\(|\w+\.company_id\s*=\s*NEW\.company_id/gi
+  return /^(\(|CASE\b)/.test(sql) ? [...sql.matchAll(named)].length > 0 : holds(sql, named)
+}
+
+/** The pieces of `source` that read or write a company's table and name no company. */
+function loosePieces(source: string, file: string, ofCompany: ReadonlySet<string>): string[] {
+  return literals(source).filter(t => !STATEMENT.test(t) && !(file.startsWith('db/') && DDL.test(t))
+    && [...t.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+([A-Za-z_]+)/g)].some(m => ofCompany.has(m[1])) && !pieceHasCompany(t))
 }
 
 /** The application schema: table → its columns (CREATE TABLE in db/index.ts and db/schema/*.ts, plus ALTER TABLE … ADD COLUMN). */
@@ -252,6 +312,7 @@ function schema(): Map<string, Set<string>> {
 const tables = schema()
 const companyTables = new Set([...tables.keys()].filter(t => !(t in CONTROL_PLANE_TABLES)))
 const allStatements = tsFiles(SRC).map(file => ({ file: relative(SRC, file), sql: statements(readFileSync(file, 'utf8')) }))
+const allPieces = tsFiles(SRC).flatMap(file => loosePieces(readFileSync(file, 'utf8'), relative(SRC, file), companyTables).map(sql => `${relative(SRC, file)}: ${sql}`))
 
 /** Table → the files that write it: a statement anywhere in the running code (concepts.ts), and one a literal starts with (db/ too). */
 function writers(): Map<string, string[]> {
@@ -308,7 +369,7 @@ describe('company-scoped SQL (案 A)', () => {
   })
 
   it('table names chosen at run time only in the listed modules', () => {
-    const found = allStatements.filter(f => f.sql.some(s => /\b(?:FROM|JOIN|INTO|UPDATE)\s+\$\{/i.test(s))).map(f => f.file).sort()
+    const found = allStatements.filter(f => f.sql.some(s => /\b(?:FROM|JOIN|INTO|UPDATE)\s+\$\{/i.test(s) || /^[A-Z]+ (?:.* )?(?:FROM|JOIN|INTO|UPDATE)$/.test(s))).map(f => f.file).sort()
     expect(found).toEqual(Object.keys(DYNAMIC_TABLE_SQL).sort())
   })
 
@@ -321,6 +382,30 @@ describe('company-scoped SQL (案 A)', () => {
     const allowed = Object.fromEntries(Object.entries(UNSCOPED).map(([file, list]) => [file, list.map(([s]) => s).sort()]))
     // A new statement here: give it its company (or a handle). A statement that left: remove its entry.
     expect(found).toEqual(allowed)
+  })
+
+  it('a piece of SQL that starts with no verb names its company too', () => {
+    // Write the statement as one string that starts with its verb, or give the piece its company condition.
+    expect(allPieces).toEqual([])
+  })
+
+  it('the reading catches a variable head, an added piece and an OR around the company (self-test)', () => {
+    const ofCompany = new Set(['record_state'])
+    for (const code of [
+      'db.prepare(`${COLUMNS} FROM record_state WHERE record_id = ?`)',
+      "db.prepare('SELECT state ' + 'FROM record_state WHERE record_id = ?')",
+      "// /api/*\nconst where = 'JOIN record_state s ON s.record_id = r.id'",
+    ]) expect(loosePieces(code, 'adapters/x.ts', ofCompany), code).toHaveLength(1)
+    for (const sql of [
+      'SELECT state FROM record_state WHERE company_id = ? OR record_id = ?',
+      'SELECT state FROM record_state WHERE company_id = ? AND record_id = ? OR 1',
+      'SELECT state FROM record_state WHERE (company_id = ? AND record_id = ?) OR record_id = ?',
+      'SELECT state FROM record_state WHERE record_id = ? OR id IN (SELECT record_id FROM record_state WHERE company_id = ?)',
+    ]) expect(hasCompanyCondition(sql), sql).toBe(false)
+    for (const sql of [
+      'SELECT state FROM record_state WHERE company_id = ? AND (record_id = ? OR state = ?)',
+      'UPDATE record_state SET state = ? WHERE company_id = ? AND (? IS NULL OR record_id = ?)',
+    ]) expect(hasCompanyCondition(sql), sql).toBe(true)
   })
 
   it('a table is written by one file; the others are listed with all their writers and the reason', () => {
