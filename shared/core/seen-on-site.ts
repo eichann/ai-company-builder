@@ -120,7 +120,7 @@ const same = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
 
 const listed = (v: YamlValue | undefined): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= L.words && v.every(w => typeof w === 'string' && same(w) !== '' && w.length <= L.chars)
 /** The site of an address that opens a page by itself (nobody's name in it, no page kept behind a `#`), or null. */
-const siteOf = (v: YamlValue): string | null => {
+export const siteOf = (v: YamlValue): string | null => {
   const m = typeof v === 'string' && v.length <= L.address ? /^https:\/\/([a-z0-9.-]+)\/[^\s#]*$/.exec(v) : null
   return m && m[1]
 }
