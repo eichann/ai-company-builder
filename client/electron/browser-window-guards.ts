@@ -713,8 +713,11 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     }
   }
 
-  /** The view ACB's own layer over a site's page is drawn in while the AI has it (browser-window-watch.ts): no preload, its own memory session, nothing of the site's. */
-  const cover = () => new WebContentsView({ webPreferences: { partition: 'acb-watch-layer', sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  /**
+   * The view ACB's own layer over a site's page is drawn in while the AI has it (browser-window-watch.ts): no preload, its own memory session, nothing of the site's.
+   * Painted wherever the window is, as the page under it (`sitePreferences`): it is mostly made in a window that lies behind the others.
+   */
+  const cover = () => new WebContentsView({ webPreferences: { partition: 'acb-watch-layer', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
 
   function site(partition: string): SiteGuards {
     const { ses, state } = guarded(partition)
