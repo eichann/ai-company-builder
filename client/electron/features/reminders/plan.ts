@@ -10,6 +10,10 @@ import { mayStillGo, type ReminderChange, type ReminderOffer, type ReminderOnRec
 export interface PlanStep { number: number | null; name: string; asks: 'all' | 'one' | 'nobody'; chosen: string | null; people: Array<{ member: string | null; seenAs: string }> }
 export interface ReminderPlan {
   title: string; recordId: string; subject: string | null; subjectIn: string | null; watched: string[]; onlyOne: boolean
+  /** The fingerprint of the member's own way of reading (watch.yaml); left out where the record's type says how. */
+  reading?: string
+  /** With `reading`: the site's host. With `subject` it says which application it is. */
+  site?: string
   steps: PlanStep[]; times: ReminderTime[]; texts: string[]; waitHours: number
 }
 /** What the server answers with: the plan with the names of now. */
@@ -143,8 +147,8 @@ export function changedPlan(plan: ReminderPlan, change: ReminderChange): Reminde
 
 /** What is left of one that stopped, to be entrusted again: the same people and texts, at times still to come. */
 export function planAgain(c: ShownContent, subject: string | null, today: string, holidays: readonly string[]): ReminderPlan {
-  const { title, recordId, subjectIn, watched, onlyOne, steps, texts, waitHours } = c
-  return { title, recordId, subject, subjectIn, watched, onlyOne, steps, texts, waitHours, times: firstTimes(steps, today, holidays) }
+  const { title, recordId, subjectIn, watched, onlyOne, steps, texts, waitHours, reading, site } = c
+  return { ...(reading === undefined ? {} : { reading }), ...(site === undefined ? {} : { site }), title, recordId, subject, subjectIn, watched, onlyOne, steps, texts, waitHours, times: firstTimes(steps, today, holidays) }
 }
 
 /** An instant as the company's local `YYYY-MM-DDTHH:MM`. */

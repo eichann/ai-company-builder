@@ -1312,7 +1312,7 @@ export function createBrowserWindowShell(options: {
         // A look's window has none, as `BrowserWindowHandle` says; the harness alone reads this narrower type, and opens no look with it.
         browse: (spec.look ? undefined : browse) as BrowserBrowseSurface,
         ...(spec.look ? { look } : {}),
-        leftOver: () => spec.openedBy === 'ai' && finished && !touched && !onScreen && !closed() && state.mode === 'human' && !contents.isLoading()
+        leftOver: seenToo => spec.openedBy === 'ai' && finished && !touched && (seenToo === true || !onScreen) && !closed() && state.mode === 'human' && !contents.isLoading()
           && state.sending.size === 0 && !pageDebugger.record.active(),
         person: since => (since === undefined ? spec.openedBy === 'person' || touched : touchedAt >= since),
         // A run that opened the window again waits for its page before entering it (agent-browser.md "The window a run needs").

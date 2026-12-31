@@ -60,7 +60,7 @@ export interface EntrustedReminderDeps {
 /** The member, from their own session. */
 export interface ReminderOwner { companyId: string; userId: string }
 
-export interface ReminderPlan extends Pick<ReminderContent, 'title' | 'recordId' | 'subject' | 'subjectIn' | 'reading' | 'steps' | 'onlyOne' | 'times' | 'texts' | 'waitHours'> {
+export interface ReminderPlan extends Pick<ReminderContent, 'title' | 'recordId' | 'subject' | 'subjectIn' | 'reading' | 'site' | 'steps' | 'onlyOne' | 'times' | 'texts' | 'waitHours'> {
   /** The names of the record's fields the texts were written from; their values are read here, never given. */
   watched: string[]
 }
@@ -207,9 +207,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     const watched = reminderWatched(plan.watched, record.fields)
     if (!watched || (plan.subjectIn !== null && !reminderWatched([plan.subjectIn], record.fields))) return no('no_such_field')
     if (plan.subject !== null && otherInRecord(who, plan.recordId, plan.subjectIn, plan.subject)) return no('other_subject')
-    const { title, recordId, subject, subjectIn, reading, steps, onlyOne, times, texts, waitHours } = plan
+    const { title, recordId, subject, subjectIn, reading, site, steps, onlyOne, times, texts, waitHours } = plan
     const given: ReminderContent = {
-      title, recordId, subject, subjectIn, ...(reading === undefined ? {} : { reading }), steps, onlyOne, times, texts, waitHours, timeZone: deps.timeZoneOf(who.companyId),
+      title, recordId, subject, subjectIn, ...(reading === undefined ? {} : { reading }), ...(site === undefined ? {} : { site }), steps, onlyOne, times, texts, waitHours, timeZone: deps.timeZoneOf(who.companyId),
       people: [...new Set(remindedOf(steps).map(p => p.member))].map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), watched,
     }
     const problem = reminderContentProblem(given, deps.clock.nowMs(), deps.holidaysOf(who.companyId))
@@ -351,7 +351,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         // The sender was asked in between: nothing it was made from may have ended or changed.
         if (!stillStands(who, c.value.content)) return no('changed')
         if (c.value.hash !== press.shownHash) return no('changed')
-        const { recordId, subject, timeZone } = c.value.content
+        const { recordId, subject, site, timeZone } = c.value.content
+        // Their own only: the same thing on two records of theirs (a second device makes its own やること).
+        if (site !== undefined && r.liveOf(who.userId).some(x => x.subject === subject && reminderContentOf(x.content)?.site === site)) return no('same_thing')
         const at = (local: string) => new Date(reminderTimeMs(local, timeZone)).toISOString()
         const rounds = c.value.content.times.map(t => ({ from: at(t.from), until: at(t.until) }))
         const id = deps.ids.newId()

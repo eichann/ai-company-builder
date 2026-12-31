@@ -25,6 +25,8 @@ export type BrowserLookDeps = Omit<BrowserBrowseDeps, 'busyWindows' | 'log' | 'w
   openPage(companyId: string, host: string, path: string, signal: AbortSignal): Promise<LookPage | 'need-login' | 'window-open' | null>
   /** The site's own window is there now: it was opened during the look, which ends the look. */
   windowOpen(companyId: string, host: string): boolean
+  /** Closes the site's window the AI is done with and the member never touched (`BrowserController.closeDone`). */
+  closeDone(companyId: string, host: string): void
   pause?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
@@ -90,6 +92,7 @@ export function createBrowserLook(deps: BrowserLookDeps) {
     if (deps.stopped(companyId)) return notRead('interrupted')
     const key = `${companyId}\0${host}`
     if (deps.busyWindows.has(key)) return notRead('busy')
+    if (q.asked) deps.closeDone(companyId, host)
     if (deps.windowOpen(companyId, host)) return notRead('window-open')
 
     deps.busyWindows.add(key)

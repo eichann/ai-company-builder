@@ -177,7 +177,7 @@ describe.each(SUBJECTS)('%s', (_, plan) => {
 describe.each(SUBJECTS)('画面の読み方を固定した催促（%s）', (_, subject) => {
   const read = `sha256:${'a'.repeat(64)}`
   const other = `sha256:${'b'.repeat(64)}`
-  const plan = { ...subject, reading: read }
+  const plan = { ...subject, reading: read, site: 'site.example' }
   const seen = { subject: subject.subject!, standing: waitingOn('u-kashiwagi') }
 
   it('任せた時と違う読み方（読み方を知らないアプリも）は見に行きを始められず、同じ読み方の見に行きはそのまま送れる', async () => {
@@ -208,6 +208,48 @@ describe.each(SUBJECTS)('画面の読み方を固定した催促（%s）', (_, s
     expect(row(id).content).not.toContain('"reading"')
     expect(code(svc.startLook(sakura, id, read))).toBe('other_reading')
     expect(code(svc.startLook(sakura, id))).toBe('ok')
+  })
+})
+
+describe('画面の読み方で任せる催促は、本人の同じ申請に1本', () => {
+  const plan = { ...PLAN, reading: `sha256:${'a'.repeat(64)}`, site: 'site.example' }
+  // Another device made its own record and wrote its own way of reading.
+  const second = { ...plan, recordId: 'request-cccccc', reading: `sha256:${'b'.repeat(64)}` }
+
+  it('別の記録・別の読み方でも2本目は断り、次にすることを言う。止めた後は任せられる', async () => {
+    const id = await made(plan)
+    const again = await entrust(second, sakura, 'press-0002')
+    expect(again).toMatchObject({ ok: false, refused: 'same_thing' })
+    expect(again.ok ? '' : again.say).toContain('任せた催促を見せて')
+    value(svc.stop(sakura, id))
+    expect(code(await entrust(second, sakura, 'press-0003'))).toBe('ok')
+  })
+
+  it('同時に押しても1本', async () => {
+    const shown = async (p: ReminderPlan) => value(await svc.show(sakura, p)).hash
+    const [a, b] = [await shown(plan), await shown(second)]
+    const both = await Promise.all([svc.entrust(sakura, plan, { shownHash: a, pressId: 'press-0001' }), svc.entrust(sakura, second, { shownHash: b, pressId: 'press-0002' })])
+    expect(both.map(code).sort()).toEqual(['ok', 'same_thing'])
+  })
+
+  it('ほかの人の同じ番号、別のサイトの同じ番号は、任せられる', async () => {
+    await made(plan)
+    expect(code(await entrust(second, hayashi, 'press-0002'))).toBe('ok')
+    expect(code(await entrust({ ...second, recordId: 'request-dddddd', site: 'other.example' }, sakura, 'press-0003'))).toBe('ok')
+  })
+
+  it('サイトや番号の無い読み方の催促、読み方の無いサイトは受けない', async () => {
+    const { site, reading, ...plain } = plan
+    for (const bad of [{ ...plain, reading }, { ...plain, site }, { ...plan, subject: null }, { ...plan, site: 'Site.example/' }]) expect(code(await svc.show(sakura, bad))).toBe('bad_plan')
+  })
+
+  it('DB も2本目を持てない（確かめを通らない書き込みでも）', async () => {
+    const id = await made(plan)
+    const kept = row(id)
+    const put = () => data.forCompany(CO).entrustedReminders.insert({
+      id: 'id-x', userId: kept.userId, pressId: 'press-0009', recordId: 'request-eeeeee', hash: kept.hash, subject: kept.subject, entrustedAt: kept.entrustedAt, content: kept.content!, texts: 1,
+    }, [{ from: iso(T0), until: iso(T0 + H) }], [])
+    expect(put).toThrow(/UNIQUE/)
   })
 })
 

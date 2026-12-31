@@ -1201,3 +1201,15 @@ void test('a press is put where the page has the point, whatever the zoom of the
   assert.deepEqual(w.contents.inputs.map(i => [i.type, i.x, i.y]), ['mouseMove', 'mouseDown', 'mouseUp'].map(type => [type, Math.round(POINT.x * 1.25), Math.round(POINT.y * 1.25)]))
   await w.window.browse.leave()
 })
+
+void test('seen on the screen, a window the AI is done with is left over only when that is let pass; one the person touched never is', async () => {
+  for (const wheel of [false, true]) {
+    const w = await operated(undefined, {}, { openedBy: 'ai' })
+    if (wheel) w.contents.emit('input-event', {}, { type: 'mouseWheel' })
+    await w.window.browse.leave()
+    w.window.browse.finished?.()
+    assert.equal(w.window.leftOver?.(), false)
+    assert.equal(w.window.leftOver?.(true), !wheel)
+    w.window.close()
+  }
+})

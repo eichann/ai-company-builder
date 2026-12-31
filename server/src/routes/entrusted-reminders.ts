@@ -28,6 +28,7 @@ const name = z.string().max(L.name * 2)
 const reading = z.string().max(80).optional()
 const Plan = z.object({
   reading,
+  site: z.string().max(253).optional(),
   title: z.string().max(L.title * 2), recordId: id, subject: z.string().max(L.subject * 2).nullable(),
   subjectIn: id.nullable(), watched: z.array(id).max(L.watched * 2), onlyOne: z.boolean(), waitHours: z.number(),
   steps: z.array(z.object({
