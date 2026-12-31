@@ -11,6 +11,9 @@ import type { PluginBridgeAnswer } from '../shared/plugin-bridge-ops'
 import { parseRunEvent, runEventsProblems, type RunEvent } from '../../shared/core/run-events'
 import type { OutboundMailState } from '../../shared/core/outbound-words'
 import { appCardPart } from '../shared/app-card'
+import { createToolEventTracker } from '../shared/agent-events'
+import { recordToolEnd } from '../electron/agents/claude-tool-events'
+import { recordCodexItem } from '../electron/agents/codex-tool-events'
 import { MAIL_DRAFT_CARD } from '../shared/outbound-mail'
 
 const CO = 'co1'
@@ -108,7 +111,7 @@ test('a run from the screen: its tools in fixed words, the question, the person\
   const { runId, message } = await started(w)
   assert.match(message!, /手順書の本文/)
   // The tool's input (what it read) never reaches the screen: only the tool's fixed words.
-  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed', input: { file_path: '/秘密/顧客.md' } } as never)
+  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed', outcome: 'ok', input: { file_path: '/秘密/顧客.md' } } as never)
   const asked = w.ask('conv-1', QUESTION)
   let seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'waiting')
@@ -177,7 +180,7 @@ test('the AI never goes on without the person: its own choice tool is no answer,
   const { runId } = await started(w)
   const asked = w.ask('conv-1', QUESTION)
   // The AI's call of its own choice tool is not an answer and not a line.
-  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'AskUserQuestion', decision: 'auto-allowed' })
+  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'AskUserQuestion', decision: 'auto-allowed', outcome: 'ok' })
   assert.equal((await eventsOf(w, runId)).state, 'waiting')
   w.cancelOpen({ cancelled: true, reason: 'timeout' })
   assert.deepEqual(await asked, { cancelled: true, reason: 'timeout' })
@@ -193,7 +196,7 @@ test('the AI never goes on without the person: its own choice tool is no answer,
 test('a step that reads mail is sealed: the screen sees the start and the end, not the question, and cannot answer it', async () => {
   const w = world({ roles: ['mail.read'] })
   const { runId } = await started(w)
-  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed' })
+  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed', outcome: 'ok' })
   void w.ask('conv-1', QUESTION)
   const seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'waiting')
@@ -281,7 +284,7 @@ test('signed out while its consultation was bound: nothing is sent', async () =>
 test("a busy AI's many lines never crowd out its question or the end", async () => {
   const w = world()
   const { runId } = await started(w)
-  for (let i = 0; i < 600; i++) w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed' })
+  for (let i = 0; i < 600; i++) w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed', outcome: 'ok' })
   void w.ask('conv-1', QUESTION)
   const seen = await eventsOf(w, runId)
   assert.ok(seen.events.length <= 500)
@@ -317,7 +320,7 @@ test('a draft the run\'s AI made opens one confirm; the run waits for the person
   // The AI's turn ends: not done while the person has not sent it.
   turnOver(w)
   // The AI says nothing on the screen while the person is asked (the contract).
-  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed' })
+  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed', outcome: 'ok' })
   let seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'waiting')
   const [confirm] = confirmOf(seen.events)
@@ -704,7 +707,7 @@ test('a draft the AI shows while it is still at work is asked about once its tur
   await w.call('runs.answer', { runId, waitId: ask.waitId, choice: ask.choices[0].id })
   await asked
   owner.status({ state: 'working' })
-  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Write', decision: 'auto-allowed' })
+  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Write', decision: 'auto-allowed', outcome: 'ok' })
   let seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'running')
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'ask', 'answered', 'activity'])
@@ -743,4 +746,23 @@ test('a turn that fails after it made a draft waits for that mail and says it fa
 
 test('the screen is told a run\'s turn is over only after its made files were sent to the server', () => {
   assert.ok(DONE_GRACE_MS > AGENT_EVENTS_TURN_END_DELAY_MS)
+})
+
+test('a refused, failed or cut-off call never reads as done on the screen', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  // The agents' own reports, through the action log's tracker, into the run: the path a real call takes.
+  const tracker = createToolEventTracker({ agent: 'claude-code', conversationId: 'conv-1' }, event => w.runs.toolEvent(event))
+  const tool = 'mcp__acb_records__mail_draft_create'
+  const answer = (text: string) => [{ type: 'text', text }]
+  const refusal = answer(JSON.stringify({ error: 'Slack の許可が要ります。', code: 'SLACK_CONSENT_NEEDED' }))
+  // Claude Code hands a refusal to PostToolUse, as MCP content (seen with the real CLI).
+  recordToolEnd(tracker, { hook_event_name: 'PostToolUse', tool_use_id: 't1', tool_name: tool, tool_input: {}, tool_response: refusal })
+  recordToolEnd(tracker, { hook_event_name: 'PostToolUseFailure', tool_use_id: 't2', tool_name: tool, tool_input: {}, error: 'boom' })
+  recordCodexItem(tracker, 'item/completed', { id: 't3', type: 'mcpToolCall', server: 'acb_records', tool: 'mail_draft_create', status: 'completed', result: { content: refusal } } as never)
+  tracker.start('t4', { tool, input: {} })
+  tracker.close()
+  recordToolEnd(tracker, { hook_event_name: 'PostToolUse', tool_use_id: 't5', tool_name: tool, tool_input: {}, tool_response: answer('{"id":"msg-1"}') })
+  const texts = (await eventsOf(w, runId)).events.flatMap(e => e.kind === 'activity' ? [e.text] : [])
+  assert.deepEqual(texts, ['できませんでした', 'できませんでした', 'できませんでした', 'メールの下書きを作りました'], 'the cut-off call says nothing')
 })

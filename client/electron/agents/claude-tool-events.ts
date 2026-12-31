@@ -4,7 +4,7 @@
 // and pairs the PostToolUse / PostToolUseFailure / PermissionDenied hooks by
 // `tool_use_id`.
 
-import type { GuardReason, ToolCall, ToolDecision, ToolEventTracker } from '../../shared/agent-events'
+import { outcomeOfAnswer, type GuardReason, type ToolCall, type ToolDecision, type ToolEventTracker } from '../../shared/agent-events'
 import { parseSandboxViolation } from '../../shared/agents/sandbox-policy'
 import { inputAsToolReads } from '../../shared/agents/claude-tool-input'
 
@@ -49,7 +49,7 @@ export function recordToolEnd(tracker: ToolEventTracker | undefined, input: Hook
   if (!tracker || typeof input?.tool_use_id !== 'string') return
   const call = claudeToolCall(input)
   const duration = typeof input.duration_ms === 'number' ? input.duration_ms : undefined
-  if (input.hook_event_name === 'PostToolUse') tracker.finish(input.tool_use_id, 'ok', call, duration)
+  if (input.hook_event_name === 'PostToolUse') tracker.finish(input.tool_use_id, outcomeOfAnswer(input.tool_response), call, duration)
   // A failed command's error carries the sandbox's `<sandbox_violations>` (enforce).
   else if (input.hook_event_name === 'PostToolUseFailure') tracker.finish(input.tool_use_id, 'error', call, duration, parseSandboxViolation(input.error))
   else if (input.hook_event_name === 'PermissionDenied') tracker.decide(input.tool_use_id, call, 'policy-denied')
