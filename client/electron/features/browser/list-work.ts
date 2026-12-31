@@ -19,11 +19,11 @@ import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../sh
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listRowCounted, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
 import { aside, accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, seenIn, sending, skipped, startList, stopped, takeBefore, toSee, waits, type ListRun } from '../../../shared/browser-list-run'
-import { listBeside, listDiffers, listExpected, listHolds, listLacks, type ListLacks, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { listBeside, listDiffers, listExpected, listHolds, listLacks, type ListLacks, listPart, listUnplaced, listSame, listSent, listShown, type ListPlace, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import type { ChoiceMatch } from '../../../shared/browser-choice-match'
-import { choiceValue, type FieldChoices, type PageChoices } from '../../../shared/browser-choices'
+import { choiceValue, sameWords, type FieldChoices, type PageChoices } from '../../../shared/browser-choices'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered } from '../../../shared/browser-frame-writes'
 import { doubtNow, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
@@ -346,6 +346,54 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const v = label === null || values[label] === undefined ? null : choiceValue(of, values[label])
     return v && 'value' in v ? [[key.replace(/^field:/, ''), v.value]] : []
   }))
+  /** The write's places known of a row: this app run's latest one first; a first row kept with the list where this run has none. */
+  const sentEntriesOf = (l: Live, row: number): Array<[string, ListPlace]> => Object.entries((l.went.get(row) ?? l.kept.seen[row]?.sent ?? {}) as ListSent)
+  /** Every heading a place of a row's write may have held, where the Skill names none. */
+  const heldLabelsOfPlace = (l: Live, row: number, key: string, p: ListPlace): readonly string[] => {
+    if (p.label !== null) return [p.label]
+    const firsts = Object.values(l.kept.seen)
+    const places = firsts.map(s => s.sent[key])
+    if (firsts.length > 0 && places.every(x => x !== undefined)) {
+      return l.kept.task.columns.flatMap((c) => {
+        const every = firsts.every((s, i) => {
+          const [at, v] = [places[i], s.row[c.label]]
+          return at !== undefined && v !== undefined && v !== '' && listHolds(at, v)
+        })
+        return every ? [c.label] : []
+      })
+    }
+    // An older list has no first rows to read it by: only this row's exact explanations.
+    const values = l.kept.seen[row]?.row ?? rowOf(l, row)
+    return l.kept.task.columns.flatMap((c) => {
+      const v = values[c.label]
+      return v !== undefined && v !== '' && listHolds(p, v) ? [c.label] : []
+    })
+  }
+  /** The heading a place of a row's write held, where the Skill names none: the one column it held in every first row, never a guess of two. */
+  const labelsOfPlace = (l: Live, row: number, key: string, p: ListPlace): readonly string[] => {
+    const held = heldLabelsOfPlace(l, row, key, p)
+    return held.length === 1 ? held : []
+  }
+  /** The heading a choice field's place is known to have held; a null one that cannot be told is no heading's. */
+  const labelsOfChoice = (l: Live, key: string): readonly string[] => {
+    const c = l.kept.choices?.[key]
+    if (!c) return []
+    if (c.label !== null) return [c.label]
+    const held = new Set<string>()
+    for (const row of l.kept.run.table.rows.keys()) for (const [k, p] of sentEntriesOf(l, row)) if (k === key) for (const label of labelsOfPlace(l, row, k, p)) held.add(label)
+    return held.size === 1 ? [...held] : []
+  }
+  /** What the site was sent for a row, by heading; two places that disagree for one heading say nothing of it. */
+  const sentValuesOf = (l: Live, row: number): Readonly<Record<string, string>> => {
+    const byLabel = new Map<string, string | null>()
+    const put = (label: string, value: string) => {
+      if (!byLabel.has(label)) byLabel.set(label, value)
+      else if (byLabel.get(label) !== value) byLabel.set(label, null)
+    }
+    for (const [label, value] of Object.entries(l.kept.went?.[row] ?? {})) put(label, value)
+    for (const [key, p] of sentEntriesOf(l, row)) if (p.values.length === 1) for (const label of labelsOfPlace(l, row, key, p)) put(label, p.values[0])
+    return Object.fromEntries([...byLabel].flatMap(([label, value]) => (value === null ? [] : [[label, value] as const])))
+  }
   /**
    * Rows of `table` this list has too (`all`), those it sent or may have sent, and of them those it knew to be in (`known`: by the values that went, never by the file's from before the member's fix): by every value the site got, as the file
    * or the member's fix has it. Headings only one of the two has (the Skill changed between them) are not compared.
@@ -353,22 +401,92 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[]; known: number[] } {
     const { run, task } = l.kept
     const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
-    // By its words, or by what the site is sent for them (a row that went: what it was sent): 「初級」 and the number it stands for there are one row.
-    const keys = (row: readonly string[], cols: readonly ListColumn[], went: Readonly<Record<string, string>> = {}) => {
-      const said = both.map(label => row[cols.findIndex(c => c.label === label)] ?? '')
-      return [said.map(sameSpelling), said.map((v, i) => went[both[i]] ?? Object.values(sentFor(l, { [both[i]]: v }))[0] ?? sameSpelling(v))].map(k => JSON.stringify(k))
+    const choiceLabels = new Set([
+      ...Object.keys(l.kept.choices ?? {}).flatMap(key => labelsOfChoice(l, key)),
+      ...Object.values(l.kept.went ?? {}).flatMap(wentRow => Object.keys(wentRow)),
+    ])
+    // A value itself may name the row only where no choice of its page reads as that value; what the Skill's headings were sent is kept over a restart.
+    const directValues = new Map<string, string[]>()
+    const putDirect = (label: string, value: string) => { if (!directValues.get(label)?.includes(value)) directValues.set(label, [...(directValues.get(label) ?? []), value]) }
+    run.table.rows.forEach((_, row) => {
+      if (!['done', 'unknown', 'sending'].includes(run.states[row]?.state ?? 'todo')) return
+      for (const [label, value] of Object.entries(l.kept.went?.[row] ?? {})) putDirect(label, value)
+      for (const [key, p] of sentEntriesOf(l, row)) {
+        if (p.values.length !== 1 || (p.words !== undefined && p.byValue !== true)) continue
+        for (const label of labelsOfPlace(l, row, key, p)) putDirect(label, p.values[0])
+      }
+    })
+    // A choice place whose column cannot be told: its value may belong to any column it held, and never says a row is in.
+    const unclearValues = new Map<string, readonly string[]>()
+    const unclearValuesByRow = new Map<number, Map<string, readonly string[]>>()
+    const putUnclear = (into: Map<string, readonly string[]>, label: string, value: string) => { if (!into.get(label)?.includes(value)) into.set(label, [...(into.get(label) ?? []), value]) }
+    run.table.rows.forEach((_, row) => {
+      if (!['done', 'unknown', 'sending'].includes(run.states[row]?.state ?? 'todo')) return
+      for (const [key, p] of sentEntriesOf(l, row)) {
+        const held = p.values.length === 1 && p.words !== undefined ? heldLabelsOfPlace(l, row, key, p) : []
+        if (held.length <= 1) continue
+        const ofRow = unclearValuesByRow.get(row) ?? new Map<string, readonly string[]>()
+        unclearValuesByRow.set(row, ofRow)
+        for (const label of held) {
+          putUnclear(unclearValues, label, p.values[0])
+          putUnclear(ofRow, label, p.values[0])
+        }
+      }
+    })
+    const noUnclear: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>()
+    const offersOf = (label: string) => Object.entries(l.kept.choices ?? {}).flatMap(([key, c]) => (labelsOfChoice(l, key).includes(label) ? [c.of] : []))
+    const directValue = (label: string, v: string) => {
+      if (offersOf(label).some(of => of.some(c => sameWords(c[0], v)))) return undefined
+      return directValues.get(label)?.find(x => listSame([x], [v]))
     }
-    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ keys: keys(r, task.columns, l.kept.went?.[i]), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
-    const among = (of: Set<string>) => table.rows.flatMap((r, i) => (keys(r, columns).some(k => of.has(k)) ? [i] : []))
+    const sentChoice = (label: string, v: string) => {
+      for (const of of offersOf(label)) {
+        const x = choiceValue(of, v)
+        if ('value' in x) return x.value
+      }
+      return undefined
+    }
+    // By its words, or by what the site is sent for them (a row that went: what it was sent): 「初級」 and the number it stands for there are one row.
+    // `keys` keeps apart what may only be alike; `sure` is only what may count a row as known to be in.
+    const keys = (row: readonly string[], cols: readonly ListColumn[], went: Readonly<Record<string, string>> = {}, unclearOf: ReadonlyMap<string, readonly string[]> = unclearValues, unclearSent = false): { keys: string[]; sure: string[] } => {
+      const cell = (label: string) => row[cols.findIndex(c => c.label === label)] ?? ''
+      const said = both.map(cell)
+      // Words are compared with words, values sent to the site with values: the same string in the other kind is another thing.
+      const read = said.map((v, i): { sent: unknown; sure: string | undefined } => {
+        const label = both[i]
+        if (!choiceLabels.has(label)) {
+          const x = sameSpelling(v)
+          return { sent: x, sure: x }
+        }
+        const direct = went[label] ?? directValue(label, v)
+        // Where the field's choices depend on its row, no one set of them says what this word meant. A value itself still means itself.
+        if ((l.kept.varies ?? []).includes(label)) return { sent: { unclearChoice: label }, sure: direct }
+        const sent = direct ?? sentChoice(label, v)
+        return { sent: sent ?? { unresolved: sameSpelling(v) }, sure: sent }
+      })
+      const words = JSON.stringify(['words', said.map(sameSpelling)])
+      const values = JSON.stringify(['values', read.map(x => x.sent)])
+      // One more key for every column the value may have gone through; never one `sure` counts by.
+      const possible = both.flatMap((label, i) => (unclearOf.get(label) ?? []).flatMap((value) => {
+        if (!unclearSent && !listSame([cell(label)], [value])) return []
+        return [JSON.stringify(['possible-choice-value', read.map((x, k) => (k === i ? value : x.sent))])]
+      }))
+      return {
+        keys: [words, values, ...possible],
+        sure: [words, ...(read.every(x => x.sure !== undefined) ? [JSON.stringify(['values', read.map(x => x.sure!)])] : [])],
+      }
+    }
+    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ keys: keys(r, task.columns, sentValuesOf(l, i), unclearValuesByRow.get(i) ?? noUnclear, true).keys, sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
+    const among = (of: Set<string>) => table.rows.flatMap((r, i) => (keys(r, columns).keys.some(k => of.has(k)) ? [i] : []))
     // Two rows alike and one of them in: one is known to be.
-    const known = (of: string[][]) => table.rows.flatMap((r, i) => { const mine = keys(r, columns); const at = of.findIndex(o => o.some(k => mine.includes(k))); return at < 0 ? [] : (of.splice(at, 1), [i]) })
+    const known = (of: string[][]) => table.rows.flatMap((r, i) => { const mine = keys(r, columns).sure; const at = of.findIndex(o => o.some(k => mine.includes(k))); return at < 0 ? [] : (of.splice(at, 1), [i]) })
     const went = listEdited(run.table, run.edits)
     // Known only where every column went: what the other list never sent is not known to be in.
     const whole = both.length === columns.length && both.length === task.columns.length
     // Nor what the page or the task put in beside the table (another month): it may be another thing this time.
     const seen = Object.values(l.kept.seen)
     const beside = seen.length === 0 || listBeside(seen, seen[0].sent).some(b => 'value' in b.from)
-    const inThere = !whole || beside ? [] : went.rows.flatMap((r, i) => (run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is) ? [keys(r, task.columns, l.kept.went?.[i])] : []))
+    const inThere = !whole || beside ? [] : went.rows.flatMap((r, i) => (run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is) ? [keys(r, task.columns, sentValuesOf(l, i)).sure] : []))
     return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.flatMap(r => r.keys))), sent: among(new Set(rows.flatMap(r => (r.sent ? r.keys : [])))), known: known(inThere) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
@@ -671,7 +789,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
           waits: l.inVain < IN_VAIN_ROWS,
           ended: (e, inVain = false, choices) => {
             got.ended = e
-            offered ??= choices
+            // Choices read where the run ended are never this row's when its end stops the list.
+            if (rowAfter({ row, let: going.let, halted: halted(), ...got, words }).stop === null) offered ??= choices
             if (e.reached) l.inVain = inVain ? l.inVain + 1 : 0
           },
         },
@@ -685,14 +804,17 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       // What ended the run for the whole list (a login) ends it here too.
       if (other !== undefined && rowAfter({ row, let: false, halted: false, ...got, words }).stop === null) return { now: null, stop: null, aside: W.ownOffers(other) }
     }
-    const lacks = going.let ? [] : lacksOf(offered)
+    // Once the row's end stops the whole list, what the ending page offered is used neither for matching nor for what is kept.
+    const stopsList = rowAfter({ row, let: going.let, halted: halted(), ...got, words }).stop !== null
+    const usable = stopsList ? undefined : offered
+    const lacks = going.let ? [] : lacksOf(usable)
     /** The site's choices were seen on the row's own page, and it is known that none is meant. */
     let notThere = false
-    if ((lacks.length > 0 || (asks && retold())) && !got.stop && first && l.kept.run.phase === phase && (asks || !halted())) {
+    if (!stopsList && (lacks.length > 0 || (asks && retold())) && !got.stop && first && l.kept.run.phase === phase && (asks || !halted())) {
       // The member's stop ends this too.
       going.cut = new AbortController()
-      noteVarying(l, bind, offered)
-      const known = await matchWords(l, row, bind, offered, going.cut.signal)
+      noteVarying(l, bind, usable)
+      const known = await matchWords(l, row, bind, usable, going.cut.signal)
       // It is known now what the row's word means: the row starts again with it. Not known: the row says what can be chosen.
       if (!halted() && retold()) return { now: null, stop: null, respell: { edits: l.kept.run.edits } }
       notThere = lacks.length > 0 && known && !halted()
@@ -701,7 +823,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     // Ended here to ask: how its run ended says nothing.
     const after = lacks.length > 0 && asks && !got.stop && !halted() ? { now: { state: 'not-sent' as const, why: W.noChoice(lacks[0]) }, stop: null } : rowAfter({ row, let: going.let, halted: halted(), ...got, words })
     if (missed && after.now?.state === 'done') after.now = { ...after.now, unseen: true }
-    if (notThere && after.now?.state === 'not-sent' && !after.stop) return { ...after, notThere: Object.fromEntries(Object.entries(bind).flatMap(([field, label]) => { const of = offered?.get(field); return of ? [[`field:${field}`, { label, of }]] : [] })) }
+    if (notThere && after.now?.state === 'not-sent' && !after.stop) return { ...after, notThere: Object.fromEntries(Object.entries(bind).flatMap(([field, label]) => { const of = usable?.get(field); return of ? [[`field:${field}`, { label, of }]] : [] })) }
     return { ...after, respell: respelling, ...(got.ended?.onRecord ? { recorded: true as const } : {}) }
   }
 
@@ -807,7 +929,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const said = (p: (typeof places)[number]): string => (typeof p.words === 'string' ? p.words : p.values[0])
     return l.kept.task.columns.map((c, i) => {
       const named = places.filter(p => p.label === c.label)
-      const own = named.length > 0 ? named : places.filter(p => listSame(p.values, [cells[i]]))
+      const own = named.length > 0 ? named : places.filter(p => listHolds(p, cells[i]))
       if (own.some(p => typeof p.words === 'string')) chosen.add(i)
       return own.length > 0 && own.every(p => p.values.length === 1 && listSame([said(p)], [said(own[0])])) && (said(own[0]).trim() !== '' || cells[i].trim() === '') ? said(own[0]) : null
     })
