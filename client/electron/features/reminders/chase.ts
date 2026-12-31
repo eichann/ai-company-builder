@@ -23,13 +23,14 @@ import { sameDomainPath } from '../../../shared/browser-browse'
 import { readSeenAndTurn, type Turn } from '../../../shared/browser-seen-turn'
 import { seenItem, type Seen } from '../../../shared/browser-seen-state'
 import type { ChaseCardState } from '../../../shared/chase-card'
-import type { ReminderChange, ReminderOffer } from '../../../shared/reminder-views'
+import type { ReminderChange, ReminderNeed, ReminderOffer } from '../../../shared/reminder-views'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 import { logCode, logWarn } from '../../app-log'
 import type { PageLook, PageLooked } from '../browser/seen'
 import type { RemindersHttp } from './api'
 import type { ChasedStore } from './chased-store'
-import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, planSteps, type Preview, type ReadStep, type ReminderPlan } from './plan'
+import type { ReminderDeskDeps } from './desk'
+import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, needOf, offerOf, planSteps, type Preview, type ReadStep, type ReminderPlan } from './plan'
 
 export const CHASE_DESK_WORDS = {
   noReading: '画面の読み方が見つからないか、書き方が違うため、確かめられませんでした。',
@@ -59,12 +60,13 @@ export interface ChaseDeskDeps {
   /** The look every other look is made by (features/browser/look.ts): read only, one hidden window. */
   look(ask: PageLook): Promise<PageLooked<string>>
   userId(): string | null
-  via: string
+  /** The service it goes through: its display name, and the page where the member allows it (desk.ts's own). */
+  service: Pick<ReminderDeskDeps['service'], 'name' | 'allow'>
   changed(companyId: string): void
   now?: () => number
 }
 
-interface Held { userId: string; companyId: string; ask: ChaseAsk; number: string; stateLabel: string; pictures: string[]; plan: ReminderPlan; preview: Preview; members: Array<{ id: string; name: string }>; pressId: string; recordId: string | null }
+interface Held { userId: string; companyId: string; ask: ChaseAsk; number: string; stateLabel: string; pictures: string[]; plan: ReminderPlan; preview: Preview; members: Array<{ id: string; name: string }>; pressId: string; recordId: string | null; needs: ReminderNeed | null }
 
 const digest = (s: string) => `sha256:${createHash('sha256').update(s).digest('hex')}`
 type Read = { seen: Extract<Seen, { kind: 'seen' }>; turn: Turn | null; pictures: string[] | null }
@@ -152,7 +154,7 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       const id = `chase-${randomUUID()}`
       held.set(id, {
         userId: me, companyId, ask, number: got.seen.number, stateLabel: own.reading.words[got.seen.value]?.[0] ?? '', pictures: got.pictures,
-        plan, preview: localPreview(plan, everybody), members: everybody.filter(m => m.id !== me), pressId: randomUUID(), recordId: null,
+        plan, preview: localPreview(plan, everybody), members: everybody.filter(m => m.id !== me), pressId: randomUUID(), recordId: null, needs: null,
       })
       return { id, say: W.shown }
     },
@@ -161,8 +163,8 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       const h = held.get(id)
       if (!h || h.companyId !== companyId || h.userId !== deps.userId()) return null
       if (h.recordId) return { is: 'done', recordId: h.recordId }
-      const offer: ReminderOffer = offerOf(h.preview, { via: deps.via, on: true, members: h.members, ownTexts: true, namesNoOne: false })
-      return { is: 'offer', number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer }
+      const offer: ReminderOffer = offerOf(h.preview, { via: deps.service.name, on: true, members: h.members, ownTexts: true, namesNoOne: false })
+      return { is: 'offer', number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer, ...(h.needs ? { needs: h.needs } : {}) }
     },
 
     revise(companyId: string, id: string, hash: string, change: ReminderChange): string | null {
@@ -173,6 +175,12 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       h.plan = next
       h.preview = localPreview(next, [...h.members])
       return null
+    },
+
+    /** Opens the page where the member allows what a press was refused for. */
+    async permit(companyId: string, id: string, needs: ReminderNeed): Promise<string | null> {
+      const h = held.get(id)
+      return h && h.companyId === companyId && h.userId === deps.userId() ? deps.service.allow(companyId, needs) : W.gone
     },
 
     /** The member's one press: the row is kept, and what stood on the screen is entrusted. Safe to press again. */
@@ -186,6 +194,7 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       if ('already' in row.value) return W.already
       const plan = { ...h.plan, recordId: row.value.recordId }
       const a = await deps.http.preview(companyId, plan)
+      h.needs = a.ok ? null : needOf(a.code)
       if (!a.ok) return a.say ?? W.failed
       if (!mine() || h.preview.hash !== hash) return W.gone
       if (shownAs(a.value) !== shownAs(h.preview)) {
@@ -196,6 +205,7 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       const press = { plan, shownHash: a.value.hash, pressId: h.pressId }
       const first = await deps.http.entrust(companyId, press)
       const got = !first.ok && first.code === null ? await deps.http.entrust(companyId, press) : first
+      h.needs = got.ok ? null : needOf(got.code)
       if (!got.ok) return got.say ?? W.failed
       h.recordId = plan.recordId
       deps.changed(companyId)

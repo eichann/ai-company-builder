@@ -3,7 +3,7 @@
  * card holds its id alone, so a stored conversation keeps no number, no name and no picture. Pure.
  */
 import { appCardKind } from './app-card'
-import type { ReminderOffer } from './reminder-views'
+import type { ReminderNeed, ReminderOffer } from './reminder-views'
 
 export interface ChaseCardRef { id: string; companyId: string }
 
@@ -14,9 +14,9 @@ export function readChaseCardRef(data: unknown): ChaseCardRef | undefined {
   return isId(d.id) && isId(d.companyId) ? { id: d.id, companyId: d.companyId } : undefined
 }
 
-/** `offer`: waits for the member's press. `done`: entrusted, drawn from the row's own reminders from then on. */
+/** `offer`: waits for the member's press; `needs`: what they must allow before it can count. `done`: entrusted, drawn from the row's own reminders from then on. */
 export type ChaseCardState =
-  | { is: 'offer'; number: string; stateLabel: string; pictures: string[]; offer: ReminderOffer }
+  | { is: 'offer'; number: string; stateLabel: string; pictures: string[]; offer: ReminderOffer; needs?: ReminderNeed }
   | { is: 'done'; recordId: string }
 
 export const CHASE_CARD = appCardKind({ partType: 'data-chase', idPrefix: 'chase', field: 'chaseCards', read: readChaseCardRef })

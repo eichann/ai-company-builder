@@ -1283,15 +1283,16 @@ registerSeenOnSiteIpc(ipc, {
 // 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
 // the member, through the one chat service there is; the permission is asked for in its own page.
 let remindersChanged: (companyId: string) => void = () => {}
+const reminderService: Parameters<typeof createReminderDesk>[0]['service'] = {
+  name: 'Slack',
+  offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
+  // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
+  allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
+}
 const reminderDesk = createReminderDesk({
   http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
   userId: session.userId,
-  service: {
-    name: 'Slack',
-    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
-    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
-    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
-  },
+  service: reminderService,
   changed: companyId => remindersChanged(companyId),
 })
 onSignOut.forget(() => reminderDesk.clear())
@@ -1306,7 +1307,7 @@ const chaseDesk = createChaseDesk({
   },
   look: pageLook,
   userId: session.userId,
-  via: 'Slack',
+  service: reminderService,
   changed: companyId => remindersChanged(companyId),
 })
 onSignOut.forget(() => chaseDesk.clear())

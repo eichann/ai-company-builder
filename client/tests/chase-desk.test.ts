@@ -24,8 +24,9 @@ function world(entrusted: ReminderPlan[] = []) {
   } as unknown as RemindersHttp
   let rendered: unknown[] = []
   const asked: boolean[] = []
+  const allowed: string[] = []
   const desk = createChaseDesk({
-    http, store: chasedInReminders(http, () => 'me'), userId: () => 'me', via: '連絡', changed: () => {},
+    http, store: chasedInReminders(http, () => 'me'), userId: () => 'me', service: { name: '連絡', allow: async (_c, needs) => { allowed.push(needs); return null } }, changed: () => {},
     readingTexts: async () => [{ name: 'apply', text: watch }],
     look: async ask => {
       asked.push(ask.asked === true)
@@ -43,7 +44,7 @@ function world(entrusted: ReminderPlan[] = []) {
     rendered = card.offer.letters.map(l => ({ step: l.step, member: 'boss', texts: l.texts }))
     return { id: got.id, card }
   }
-  return { desk, offer, http, asked, made, entrusted, setWatch: (t: string) => { watch = t }, setState: (s: string) => { state = s } }
+  return { desk, offer, http, asked, allowed, made, entrusted, setWatch: (t: string) => { watch = t }, setState: (s: string) => { state = s } }
 }
 
 test('an offer keeps and entrusts nothing until a press names what was shown, and one application is entrusted once', async () => {
@@ -110,4 +111,21 @@ test('with no way of reading of their own there is nothing to offer', async () =
     w.setWatch(text)
     assert.equal(await w.desk.ready('co'), false)
   }
+})
+
+test('refused for something the member has not allowed: the card offers to allow it, and the same press then counts', async () => {
+  const w = world()
+  const a = await w.offer()
+  const preview = w.http.preview
+  w.http.preview = async () => ({ ok: false, code: 'REMINDER_NOT_ALLOWED', say: '許可がまだありません。' })
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), '許可がまだありません。')
+  const refused = w.desk.card('co', a.id)
+  assert.ok(refused?.is === 'offer')
+  assert.equal(refused.needs, 'send')
+  assert.equal(await w.desk.permit('co', a.id, 'send'), null)
+  assert.notEqual(await w.desk.permit('other', a.id, 'send'), null)
+  assert.deepEqual(w.allowed, ['send'])
+  w.http.preview = preview
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
+  assert.deepEqual([w.made.length, w.entrusted.length], [1, 1])
 })

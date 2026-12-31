@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ChaseCardRef, ChaseCardState } from '../../../../shared/chase-card'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { RecordReminders } from '../../../shared/ui/reminders/RecordReminders'
-import { ReminderEntrust } from '../../../shared/ui/reminders/ReminderEntrust'
+import { ReminderEntrust, ReminderPermit } from '../../../shared/ui/reminders/ReminderEntrust'
 import { chaseCard, recordReminders } from '../api'
 
 /** 「承認されるまで、催促を任せますか？」 (client/shared/chase-card.ts): what the app read, what would be sent, one press. */
@@ -37,6 +37,7 @@ export function ChaseCard({ card }: { card: ChaseCardRef }) {
         key={state.offer.hash} offer={state.offer} lead="赤い枠を、この申請の番号・状態・いまの承認者として読みました。" label="この読み方で任せる"
         ports={{ entrust: hash => act({ do: 'entrust', hash }), revise: (hash, change) => act({ do: 'revise', hash, change }) }}
       />
+      {state.needs && <ReminderPermit via={state.offer.via} needs={state.needs} permit={needs => act({ do: 'permit', needs })} />}
     </div>
   )
 }

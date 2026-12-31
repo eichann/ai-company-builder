@@ -14,7 +14,7 @@ export function registerRemindersIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar
     const a = readReminderCardAct(act)
     if (!fromMainWindow(event) || !id(companyId) || !id(recordId) || !a) return W.failed
     // An offer not entrusted yet: its card's presses, by the offer's own id.
-    if (chase.has(recordId)) return a.do === 'entrust' ? chase.entrust(companyId, recordId, a.hash) : a.do === 'revise' ? chase.revise(companyId, recordId, a.hash, a.change) : W.failed
+    if (chase.has(recordId)) return a.do === 'entrust' ? chase.entrust(companyId, recordId, a.hash) : a.do === 'revise' ? chase.revise(companyId, recordId, a.hash, a.change) : a.do === 'permit' ? chase.permit(companyId, recordId, a.needs) : W.failed
     if (a.do === 'stop') return desk.stop(companyId, a.id)
     if (a.do === 'entrust') return desk.entrustAgain(companyId, recordId, a.hash)
     return a.do === 'revise' ? desk.reviseAgain(companyId, recordId, a.hash, a.change) : W.failed
