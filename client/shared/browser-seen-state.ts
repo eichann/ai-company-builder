@@ -110,7 +110,7 @@ function layoutOf(page: PointPage, line: PointLine, k: string): string[] {
 export function readSeen(answer: string, seen: Declared, page: PointPage, key: string): Seen | null {
   const places = pointedPlaces(answer, 1, page)
   const choices = choicesOf(seen)
-  return places && readOwn(places[0], { heading: seen.stateHeading, keyHeading: seen.keyHeading ?? null, value: s => choiceSaid(choices, s), state: true }, page, key)
+  return places && readOwn(places[0], { heading: seen.stateHeading, keyHeading: seen.keyHeading ?? null, value: s => choiceSaid(choices, s), state: true, rowSpeaks: true }, page, key)
 }
 
 /** What is read of the thing: under which heading, and what a text there comes to (null: nothing that can be taken). */
@@ -120,6 +120,8 @@ export interface OwnAsk {
   value: (text: string) => string | null
   /** It is in one state at a time: another one said beside it, under no heading, speaks against it. (A date beside a date does not.) */
   state: boolean
+  /** A word nobody declared on the thing's own row of a list is the answer, pointed at or not. */
+  rowSpeaks?: true
 }
 
 /** The value of the thing numbered `key` at the pointed place, by the rules above; never of another thing. */
@@ -128,21 +130,10 @@ export function readOwn(at: { line: PointLine; words: string } | null, ask: OwnA
   const line = at ? evidence(at.line.text, at.words) : null
   const unsure = (why: SeenUnsure): Seen => ({ kind: 'unsure', why, line })
   if (k === '' || !page.lines.some(l => names(l.text, k))) return unsure(page.truncated ? 'cut-short' : 'not-there')
-  if (!at || said(at.words) === '' || spansOf(at.line.text, said(at.words)).length === 0) return unsure('not-pointed')
-  // What would make the place doubtful may be in what is missing.
-  if (page.truncated) return unsure('cut-short')
-
   const choice = ask.value
   const stateHeads = new Set(ask.heading.map(headingSaid))
   const keyHeads = ask.keyHeading ? new Set(ask.keyHeading.map(headingSaid)) : null
   const isState = (s: string) => stateHeads.has(headingSaid(s))
-  const answered = (values: ReadonlyArray<string | null>, read: SeenRead): Seen => {
-    const [value] = values
-    if (value === undefined) return unsure('not-its-own')
-    if (values.includes(null)) return unsure('other-words')
-    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line!, at: at.line.at, read } : unsure('several')
-  }
-
   // A table's headings: a row with the state's heading and no state or date on it.
   const heading = (l: PointLine) => l.cells !== null && l.cells.some(isState) && !l.cells.some(c => choice(c) !== null || (c !== '' && saysWhen(c)))
   /** The rows under each such row, down to one of another width or one that begins another table's headings. */
@@ -158,12 +149,29 @@ export function readOwn(at: { line: PointLine; words: string } | null, ask: OwnA
     if (l.cells.some((c, i) => isState(cells[i]) && choice(c) !== null)) headings.add(head!)
   }
   const listed = [...under].filter(([l, heads]) => l.cells!.some((c, i) => bare(c) === k && !isState(heads[i]) && (!keyHeads || keyHeads.has(headingSaid(heads[i])))))
+  // Asked before the pointing: an AI may point at none of the words for one it was not given, and another page of the thing would then be believed. An empty cell says no word.
+  const ofThing = ([row]: [PointLine, string[]]) => !!keyHeads || likeKey(row.text, k).every(n => n === k)
+  if (ask.rowSpeaks && listed.filter(ofThing).some(([row, heads]) => row.cells!.some((c, i) => isState(heads[i]) && bare(c) !== '' && choice(c) === null))) return unsure('other-words')
+  if (!at || said(at.words) === '' || spansOf(at.line.text, said(at.words)).length === 0) return unsure('not-pointed')
+  // What would make the place doubtful may be in what is missing.
+  if (page.truncated) return unsure('cut-short')
+
+  const answered = (values: ReadonlyArray<string | null>, read: SeenRead): Seen => {
+    const [value] = values
+    if (value === undefined) return unsure('not-its-own')
+    if (values.includes(null)) return unsure('other-words')
+    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line!, at: at.line.at, read } : unsure('several')
+  }
+
   if (listed.length > 0) {
     if (listed.length > 1) return unsure('several')
     const [[row, heads]] = listed
     // Which of its numbers the row is of, nobody said.
     if (at.line !== row || (!keyHeads && likeKey(row.text, k).some(n => n !== k))) return unsure('not-its-own')
-    return answered(row.cells!.filter((_, i) => isState(heads[i])).map(choice), {
+    const states = row.cells!.filter((_, i) => isState(heads[i])).map(choice)
+    // Any word of this row that is none of the declared ones was answered above: what is left unread here is an empty cell.
+    if (ask.rowSpeaks && states.includes(null)) return unsure('not-pointed')
+    return answered(states, {
       where: 'list',
       headings: { state: together(heads.filter(isState).map(headingSaid))!, number: keyHeads ? together(heads.filter((h, i) => bare(row.cells![i]) === k && keyHeads.has(headingSaid(h))).map(headingSaid)) : null },
       layout: heads.map(headingSaid),

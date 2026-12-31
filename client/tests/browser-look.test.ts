@@ -102,6 +102,12 @@ test('no picture is made where nobody looks, nor of what could not be said', asy
   for (const w of [alone, unsure]) assert.ok(!w.calls.some(c => c.startsWith('picture')))
 })
 
+test('an undeclared word on a page that also asked by a write is read as that word, not as a page that could not be seen', async () => {
+  const { run } = world({ text: `申請番号\t${KEY}\n状態\t保留`, writes: 1, answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '保留' }] }) })
+  const r = await run()
+  assert.ok(r.kind === 'read' && r.seen.kind === 'unsure' && r.seen.why === 'other-words')
+})
+
 test('another page, a login, a frame, a page that did not draw and a missing number are each said, and the AI is not asked', async () => {
   for (const [what, over, why] of [
     ['sign-in form', { password: true }, 'need-login'], ['sent to sign-in', { signIn: true }, 'need-login'], ['no login on this PC', { opens: 'need-login' }, 'need-login'],

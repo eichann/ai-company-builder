@@ -134,8 +134,8 @@ export function createBrowserLook(deps: BrowserLookDeps) {
         const read = step.ok ? q.read(step.text, lines) : null
         if (!read) return notRead('failed')
         const { seen } = read
-        // Nothing found on a page that asked its site by a write: its content most likely never came.
-        if (seen.kind === 'unsure') return opened.writesRefused() > 0 ? notRead('cannot-see') : { kind: 'read', seen, pictures: null }
+        // Nothing found on a page that asked its site by a write: its content most likely never came. An undeclared word did come.
+        if (seen.kind === 'unsure') return opened.writesRefused() > 0 && seen.why !== 'other-words' ? notRead('cannot-see') : { kind: 'read', seen, pictures: null }
         const pictures = q.pictures ? await opened.pictures(read.lines, words).catch(() => null) : null
         return current() && !opened.closed() ? { kind: 'read', seen, pictures } : notRead('interrupted')
       })()

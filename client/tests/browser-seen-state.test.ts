@@ -155,6 +155,29 @@ test('one step\'s state is never the whole\'s: only what stands under the headin
   ['a list whose heading stands twice', '#NO|STATE|今の様子\n#KEY|<A>|<B>', 2, 'several'],
 ]))
 
+test('a word nobody declared on the thing\'s own row of a list is said, wherever the AI pointed or whether it did', () => {
+  for (const name of NAMES) {
+    const { said, unknown, state, key } = TYPES[name]
+    const read = (drawn: string, line: number | null, opts: { truncated?: boolean; numbered?: boolean } = {}) => {
+      const page = pointPage({ lines: drawnFor(name, drawn).split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split('|') })), truncated: opts.truncated === true })
+      const answer = { item: 1, line, ...(line === null ? {} : { words: page.lines[line - 1].text }) }
+      return brief(readSeen(JSON.stringify({ answers: [answer] }), seenOf(name, opts.numbered ?? true).seenOnSite!, page, key))
+    }
+    const list = `#NO|件名|STATE\n#1-1|机|${said[0][0]}\n#KEY|いす|${unknown}`
+    for (const line of [null, 1, 2, 3]) {
+      for (const numbered of [true, false]) assert.equal(read(list, line, { numbered }), 'other-words', `${state} ${line} ${numbered}`)
+    }
+    assert.equal(read(list, null, { truncated: true }), 'other-words', 'the row is there, whatever is missing')
+    // No word of its own row: no state said, a declared one, another's row, and a row that only names it beside its own number.
+    assert.equal(read(`#NO|件名|STATE\n#KEY|いす|`, null), 'not-pointed')
+    assert.equal(read(`#NO|件名|STATE\n#1-1|机|${said[0][0]}\n#KEY|いす|`, 3), 'not-pointed', 'an empty cell pointed at')
+    assert.equal(read(`#NO|件名|STATE\n#KEY|いす|${said[0][0]}`, null), 'not-pointed')
+    assert.equal(read(`#NO|件名|STATE\n#1-1|机|${unknown}`, null), 'not-there')
+    const other = key.replace(/\d(?=\D*$)/, d => String((Number(d) + 1) % 10))
+    assert.equal(read(`#NO|前の番号|STATE\n#${other}|KEY|${unknown}`, null, { numbered: false }), 'not-pointed')
+  }
+})
+
 test('another thing\'s state is never taken for this one\'s', () => {
   each([
     ['the number is not on the page', 'NO|X-1\nSTATE|<A>', 2, 'not-there'],

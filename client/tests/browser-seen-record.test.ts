@@ -11,6 +11,7 @@ import { addressForm, createSeenOnSite, SEEN_LIMITS, type PageLook, type PageLoo
 import { createConfirmedPlaces, KEPT_PER_PRESS } from '../electron/features/browser/seen-confirmed'
 import { actionToolSpecs } from '../electron/records/tools'
 import { pointPage } from '../shared/browser-point'
+import { standingOf } from '../electron/features/browser/reminder-looks'
 import { siteStateRows } from '../shared/seen-on-site'
 import { fieldText, historyLines } from '../shared/record-views'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
@@ -638,6 +639,30 @@ for (const name of NAMES) {
     w.looks.length = 0
     w.pages = { '/list/open': { kind: 'not-read', why: 'need-login' }, '/list/over?sort=new': row(c.key) }
     assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'need-login', site: SITE }, 1])
+  })
+
+  test(`${name}: a word nobody declared on the thing's row of a list is never overruled by a later page`, async () => {
+    const { w, look, confirmed } = world(name, office(), true, [open, over])
+    w.pages = { '/list/open': row(c.key) }
+    assert.equal((await confirmed()).kind, 'kept')
+    w.pages = { '/list/over?sort=new': row(c.key) }
+    assert.equal((await confirmed()).kind, 'kept', 'its own page is confirmed, and says it for certain')
+    const unknown = row(c.key).replace(c.shown, c.other)
+    const version = w.record.version
+    // Another list after it, or its own page: neither is asked.
+    for (const pages of [{ '/list/open': unknown, '/list/over?sort=new': row(c.key) }, { '/list/open': unknown, '/list/over?sort=new': ABSENT }]) {
+      w.pages = pages
+      w.looks.length = 0
+      const r = await look(false)
+      assert.ok(r.kind === 'unsure' && r.why === 'other-words')
+      assert.deepEqual([standingOf(r), w.looks.length, w.record.version], [{ number: null, standing: { is: 'unsure' } }, 1, version])
+    }
+    // A list that does not show the thing, or shows no word for it, is passed over as before.
+    for (const list of [row('Z-9'), row(c.key).replace(c.shown, '')]) {
+      w.pages = { '/list/open': list, '/list/over?sort=new': row(c.key) }
+      w.looks.length = 0
+      assert.deepEqual([(await look(false)).kind, w.looks.length], ['kept', 2], list)
+    }
   })
 
   test(`${name}: one press serves the type's lists made alike, and no list made another way`, async () => {
