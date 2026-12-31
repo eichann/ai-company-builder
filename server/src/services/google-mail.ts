@@ -21,6 +21,7 @@
  * (`features_off`) — applies from the next call. Only `users/me` is ever
  * asked for: nothing here can name another mailbox.
  */
+import { CUT_END_LINE } from '../../shared/core/outside-text'
 import { openMailToSend } from './approved-content'
 import { GMAIL_ARCHIVE_BODY, GMAIL_UNARCHIVE_BODY, GMAIL_UPLOAD_SEND_PATH, googleFeaturesOff, GOOGLE_SCOPE } from '../../shared/core/google'
 import { normalizeEmail } from '../../shared/core/mail'
@@ -33,7 +34,7 @@ import type { GoogleRequester } from './google-meetings'
 
 /** The longest text handed out for one message (characters); longer is cut with a notice. */
 export const MAIL_TEXT_MAX = 20_000
-const TRUNCATED = '\n【長いため、ここから先は省きました】'
+const TRUNCATED = `\n${CUT_END_LINE}`
 /** A thread on the card: at most this many of its newest messages, each at most this long. */
 export const THREAD_MESSAGES_MAX = 20
 export const THREAD_TEXT_MAX = 8_000

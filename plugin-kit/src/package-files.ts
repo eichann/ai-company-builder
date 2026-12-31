@@ -4,7 +4,9 @@
  * accepts is one the shelf accepts (tests/server-contract.test.ts reads the sample with both).
  * Unlike the shelf it does not stop at the first problem: every one is listed for the FDE.
  */
-import { PACKAGE_MAX_BYTES } from '../../shared/core/plugin-package-paths'
+import {
+  PACKAGE_MAX_BYTES, PLUGIN_SCRIPT_NAME_RE, PLUGIN_STEP_NAME_RE, PLUGIN_TYPE_NAME_RE, PLUGIN_UI_DIR_RE, PLUGIN_UI_FILE_RE, PLUGIN_UI_MAX_DIRS,
+} from '../../shared/core/plugin-package-paths'
 import { PROGRAM_FILE_RE, PROGRAM_LIMITS } from '../../shared/core/plugin-program-declaration'
 import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
@@ -20,13 +22,8 @@ export const SHELF_LIMITS = {
   steps: 100,
   functions: 30,
   uiFiles: 200,
-  uiDepth: 3,
+  uiDepth: PLUGIN_UI_MAX_DIRS,
 } as const
-const TYPE_FILE_RE = /^([a-z][a-z0-9_]{0,39})\.md$/
-const STEP_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.md$/
-const FUNCTION_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.js$/
-const UI_DIR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
-const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(?:html|js|mjs|css|json|svg|png|jpg|jpeg|gif|webp|woff|woff2)$/
 
 export interface PackageFiles {
   dir: string
@@ -80,11 +77,11 @@ export function readPackageFolder(dir: string): PackageFiles {
       const path = `${rel}/${name}`
       const st = lstatSync(join(dir, path))
       if (st.isDirectory() && !st.isSymbolicLink()) {
-        if (depth >= SHELF_LIMITS.uiDepth || !UI_DIR_RE.test(name)) problem(`${path}: ui/ の中のフォルダは英数字の名前で、3段までです`)
+        if (depth >= SHELF_LIMITS.uiDepth || !PLUGIN_UI_DIR_RE.test(name)) problem(`${path}: ui/ の中のフォルダは英数字の名前で、3段までです`)
         else walkUi(path, depth + 1)
         continue
       }
-      if (!UI_FILE_RE.test(name)) { problem(`${path}: ui/ に置けるのは html・js・mjs・css・json・画像・フォントだけです`); continue }
+      if (!PLUGIN_UI_FILE_RE.test(name)) { problem(`${path}: ui/ に置けるのは html・js・mjs・css・json・画像・フォントだけです`); continue }
       if (out.ui.length >= SHELF_LIMITS.uiFiles) { problem(`ui/ のファイルが ${SHELF_LIMITS.uiFiles} を超えています`); return }
       const bytes = read(path, SHELF_LIMITS.uiFileBytes)
       if (bytes === null) continue
@@ -101,7 +98,7 @@ export function readPackageFolder(dir: string): PackageFiles {
       const entries = folder(name)
       if (entries.length > SHELF_LIMITS.types) problem(`types/ のファイルが ${SHELF_LIMITS.types} を超えています`)
       for (const t of entries) {
-        const m = TYPE_FILE_RE.exec(t)
+        const m = PLUGIN_TYPE_NAME_RE.exec(t)
         if (!m) { problem(`types/${t}: types/ に置けるのは <英小文字の名前>.md だけです`); continue }
         const v = text(`types/${t}`)
         if (v !== null) out.types[m[1]] = v
@@ -112,7 +109,7 @@ export function readPackageFolder(dir: string): PackageFiles {
       const entries = folder(name)
       if (entries.length > SHELF_LIMITS.steps) problem(`steps/ のファイルが ${SHELF_LIMITS.steps} を超えています`)
       for (const f of entries) {
-        if (!STEP_FILE_RE.test(f)) { problem(`steps/${f}: steps/ に置けるのは <名前>.md だけです`); continue }
+        if (!PLUGIN_STEP_NAME_RE.test(f)) { problem(`steps/${f}: steps/ に置けるのは <名前>.md だけです`); continue }
         const v = text(`steps/${f}`)
         if (v !== null) out.steps[`steps/${f}`] = v
       }
@@ -122,7 +119,7 @@ export function readPackageFolder(dir: string): PackageFiles {
       const entries = folder(name)
       if (entries.length > SHELF_LIMITS.functions) problem(`functions/ のファイルが ${SHELF_LIMITS.functions} を超えています`)
       for (const f of entries) {
-        if (!FUNCTION_FILE_RE.test(f)) { problem(`functions/${f}: functions/ に置けるのは <名前>.js だけです`); continue }
+        if (!PLUGIN_SCRIPT_NAME_RE.test(f)) { problem(`functions/${f}: functions/ に置けるのは <名前>.js だけです`); continue }
         const v = text(`functions/${f}`)
         if (v !== null) out.functions[`functions/${f}`] = v
       }

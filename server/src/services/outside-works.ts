@@ -18,6 +18,7 @@
  * and their AI read or write it (anyone else: the same 404 as a work that does not exist); owners / admins may look at
  * it and reconcile it. Nothing here names a service.
  */
+import { claimedAt } from '../../shared/core/ai-runs'
 import { EXTERNAL_ID_RE, PLUGIN_ID_RE, WORK_CONTEXT_ANSWER_MAX, WORK_CONTEXT_IDS_MAX, WORK_READ_SOURCE, type PluginManifest, type PluginStepProcedurePin, type PluginWork, type WorkContextUse } from '../../shared/core/plugin-declaration'
 import { contextIdSeen, ownerMatches, workContextIds, workContextLimits, workWhose } from '../../shared/core/plugin-work-context'
 import { canonicalJson } from '../../shared/core/fixed-content'
@@ -295,7 +296,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
   function ownRun(member: Member, actor: CallActor, workId: string): boolean {
     const run = actor.kind === 'ai' && actor.runId ? companyData.forCompany(member.companyId).aiRuns.byId(actor.runId) : null
     return !!run && run.userId === member.userId && run.subject.kind === 'outside-work' && run.subject.id === workId
-      && run.step === OUTSIDE_WORK_RUN_STEP && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > clock.nowMs()
+      && run.step === OUTSIDE_WORK_RUN_STEP && claimedAt(run, clock.nowMs())
   }
 
   /** A work its responsible member's PC may run now: started by an event, open, theirs, on the connection, the read allowed. */
@@ -472,7 +473,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
     const nowMs = clock.nowMs()
     for (const r of companyData.forCompany(companyId).aiRuns.runsOf({ kind: 'outside-work', id: workId })) {
       if (r.closedAt !== null) return false
-      if (r.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs) return false
+      if (claimedAt(r, nowMs)) return false
       if (r.state === 'retry_later' && r.retryAt !== null && Date.parse(r.retryAt) > nowMs) return false
       if (r.state === 'waiting_setup' || r.state === 'waiting_person' || r.state === 'waiting_reconcile') return false
     }

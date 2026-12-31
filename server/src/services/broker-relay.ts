@@ -29,6 +29,7 @@
  * This file is long because each step is one guard of the same request; it stays whole so
  * the order of the guards reads top to bottom.
  */
+import { METHOD_OVERRIDE_HEADERS } from '../../shared/core/upstream-path'
 import {
   BROKER_NO_KEY_PLACEHOLDER,
   brokerNoKeyMessage,
@@ -220,7 +221,7 @@ const DROP_REQUEST = new Set([
   'transfer-encoding', 'upgrade', 'cookie', 'forwarded', 'via', 'x-real-ip', 'accept-encoding', 'origin', 'referer',
 ])
 /** Headers some APIs read as the real method (refused while a service is read-only). */
-const METHOD_OVERRIDE_HEADERS = new Set(['x-http-method-override', 'x-http-method', 'x-method-override'])
+const OVERRIDE_HEADERS = new Set(METHOD_OVERRIDE_HEADERS)
 /** Never answered (hop-by-hop, cookies of the provider). */
 const DROP_RESPONSE = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'set-cookie', 'alt-svc'])
 /** JSON bodies are read (model check, K5 record) up to this size; larger JSON is refused. */
@@ -601,7 +602,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
             }
             if (managed.closed) return no(jsonError(403, 'ACB_CLOSED_TO_RELAY', `${target.label} は、つなぎ先のプラグインの決まった呼び出しからだけ使えます（ここからは読めません）。`, g))
             const reads = (req.method === 'GET' || req.method === 'HEAD' || (req.method === 'POST' && managed.searchPaths.includes(path.decoded)))
-              && !req.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n))
+              && !req.headers.some(([n]) => OVERRIDE_HEADERS.has(n))
             if (!reads) return no(jsonError(403, 'ACB_MANAGED_BY_PLUGIN', `${target.label} の書き換えは、ACB のプラグインの決まった操作からだけ行えます（ここからは読むだけです）。`, g))
             if (!managed.mayRead) return no(jsonError(403, 'ACB_READ_NOT_ALLOWED', `${target.label} は、管理者が決めた「中継で読める人」だけがここから読めます。`, g))
           }
@@ -609,7 +610,7 @@ export function createBrokerRelay(deps: BrokerRelayDeps) {
           // the plugin's typed operations, which never pass here): only reads are forwarded.
           // A method-override header would let a "GET" write on some APIs: refused while read-only.
           if (keyBroker.relayReadOnly(g.companyId, req.service)
-            && (!brokerRelayReadOnlyAllows(builtin, req.method, path.decoded) || req.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n)))) {
+            && (!brokerRelayReadOnlyAllows(builtin, req.method, path.decoded) || req.headers.some(([n]) => OVERRIDE_HEADERS.has(n)))) {
             return no(jsonError(403, 'ACB_READ_ONLY', `${target.label} は、ここからは読むだけです（書き換えは ACB の決まった操作から行います）。`, g))
           }
         }

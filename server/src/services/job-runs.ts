@@ -31,6 +31,7 @@
  *   occurrence `needs_person` `TIME_LIMIT`, told. A pause or the company's stop holds a running occurrence and
  *   ends its run (`holdDue` → `endPcRun`), so nothing comes back after a resume.
  */
+import { claimedAt } from '../../shared/core/ai-runs'
 import {
   JOB_ACTOR, JOB_CLOUD_STEP, JOB_MINUTES_ROUTE, JOB_TASK_SUMMARY_MAX, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, isAutoJob, jobRunsOnStep, jobStepPlacement, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, jobStepRouteAllowed, occurrenceTaskId, parseJobRunResult,
   parseJobSetReport, storedJobDefinition,
@@ -889,7 +890,7 @@ export function createJobRuns(deps: JobRunDeps) {
         if (f.occ.state === 'running') {
           if (deps.continuing?.(member.companyId, f.occ.id)) continue
           const r = f.occ.runId ? handle.aiRuns.byId(f.occ.runId) : null
-          const live = r?.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs
+          const live = r !== null && claimedAt(r, nowMs)
           const waits = r !== null && (r.state === 'waiting_person' || r.state === 'waiting_setup' || r.state === 'waiting_reconcile' || (r.state === 'retry_later' && r.retryAt !== null && Date.parse(r.retryAt) > nowMs))
           if (!r || live || waits) continue
         }

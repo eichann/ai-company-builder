@@ -139,7 +139,7 @@ export function fileLinkPath(target: string): string | null {
 }
 
 /**
- * A company path inside a `.personal/` folder at any depth (A–Z folded, as the push check reads it):
+ * A company path inside a `.personal/` folder at any depth (NFC, `\` read as `/`, A–Z folded):
  * on one member's Mac only, never synced. A link to one is that member's alone (records.md
  * "Links into .personal/").
  */

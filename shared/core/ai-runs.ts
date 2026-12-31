@@ -207,3 +207,8 @@ export function coreStepCreateTypes(step: string): readonly string[] | undefined
 
 /** How the app ends a turn whose AI stopped with the record still where it was: over all the same, where the step's work ends there (`RunSubjects.endsHere`). */
 export const TURN_STOPPED_CODES: readonly string[] = ['UNFINISHED', 'NOT_READABLE', 'STUCK_AFTER_ANSWER']
+
+/** Someone holds the run now (running with a live lease, by the server's time), whichever generation. */
+export function claimedAt(run: { state: string; claimExpiresAt: string | null }, nowMs: number): boolean {
+  return run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs
+}

@@ -25,6 +25,7 @@
  * - a first message to one colleague (`reply` of approved content that names a person, no thread): the same permission,
  *   the same one post, never retried; the person is found by their company address (`findPerson`).
  */
+import { CUT_END_LINE } from '../../shared/core/outside-text'
 import { openChatReplyToSend } from './approved-content'
 import type { ChatMessage, ChatPersonAnswer, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -50,7 +51,7 @@ const USER_RE = /^[UW][A-Z0-9]{2,30}$/
 const MENTION_RE = /<@([UW][A-Z0-9]{2,30})(?:\|([^>]*))?>/g
 /** Slack's own word for a person not looked up (more than the per-thread lookups, or Slack would not say). */
 const UNKNOWN_PERSON = 'Slack の人'
-const TRUNCATED = '\n【長いため、ここから先は省きました】'
+const TRUNCATED = `\n${CUT_END_LINE}`
 /** A reply's `@name`s are looked up for at most this long (then it goes as text; far below the send's cut-off). */
 export const SLACK_MENTION_LOOKUP_MS = 5_000
 /** More people than this in the thread (or one of them without a name): who `@name` is cannot be told, it stays text. */

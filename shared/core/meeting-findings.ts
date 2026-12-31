@@ -6,6 +6,7 @@
  * Pure: the limits, and what is wrong with a set of findings against the minutes' documents.
  */
 import { comparableQuote, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN } from './minutes'
+import { CUT_END_LINE, SKIP_MARK_TAIL } from './outside-text'
 
 export const FINDINGS_MAX = 20
 export const FINDING_TEXT_MAX = 120
@@ -36,7 +37,7 @@ export interface MinutesDocument { kind: 'notes' | 'transcript'; text: string }
 const inside = (n: number, min: number, max: number) => n >= min && n <= max
 
 /** A line ACB puts into a document it cut: never the minutes' words, nor is what lies on both sides of it one sentence. */
-const CUT_MARK_RE = /^(?:【長いため、ここから先は省きました】|（……ここで .*は、長いため省きました……）)\s*$/m
+const CUT_MARK_RE = new RegExp(`^(?:${CUT_END_LINE}|（……ここで .*${SKIP_MARK_TAIL})\\s*$`, 'm')
 
 /** A document's words, comparable; `labels`: where a transcript's 「佐藤 健: 」 are in them. */
 interface Piece { words: string; labels: Array<{ from: number; to: number }> }

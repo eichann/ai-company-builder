@@ -5,6 +5,9 @@
  * relay would refuse can never be written into a plugin either.
  */
 
+/** Headers that make some servers treat a request as another method: a request carrying one is refused. */
+export const METHOD_OVERRIDE_HEADERS: readonly string[] = ['x-http-method-override', 'x-http-method', 'x-method-override']
+
 /**
  * The upstream path, checked: '/'-rooted, no `//`, `\`, encoded '/' / '\' /
  * NUL, control characters, spaces or `.` / `..` segments (also once

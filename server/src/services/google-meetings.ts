@@ -11,6 +11,7 @@
  * Nothing here is stored or logged: the callers keep opaque ids only, and
  * the text goes to the one route that hands it to the member's AI.
  */
+import { CUT_END_LINE } from '../../shared/core/outside-text'
 import { GOOGLE_SCOPE } from '../../shared/core/google'
 import { isPrivateEventVisibility, MINUTES_TEXT_MAX } from '../../shared/core/minutes'
 import { MeetingReadFailed as GoogleReadFailed, type MeetArtifactDoc, type MeetEvent, type MeetingAttendee, type MeetingRecordsReader } from '../ports/meeting-records'
@@ -32,7 +33,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,200}$/
  * meeting's record to another).
  */
 const CONFERENCE_EARLY_MS = 15 * 60 * 1000
-const TRUNCATED = '\n【長いため、ここから先は省きました】'
+const TRUNCATED = `\n${CUT_END_LINE}`
 /** A long meeting's transcript entries are read 100 at a time, this many pages at most. */
 const MAX_ENTRY_PAGES = 60
 const MAX_PARTICIPANT_PAGES = 5

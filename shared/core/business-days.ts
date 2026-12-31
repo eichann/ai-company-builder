@@ -29,6 +29,9 @@
  * Pure: imports nothing (server/tests/unit/core-purity.test.ts).
  */
 
+/** Business days ACB waits for an answer when nobody picked a day: a mail's 返事を待つ and a task's `wait`. */
+export const REPLY_WAIT_BUSINESS_DAYS = 3
+
 export const HOLIDAY_RULES_FROM = 2022
 export const HOLIDAY_RULES_TO = 2099
 

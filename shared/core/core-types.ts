@@ -185,7 +185,7 @@
  * interface (相手: a 顧客, a guest, an applicant). A link target that is a type
  * is always a core type (`server/tests/unit/core-types-interfaces.test.ts`).
  */
-import { addBusinessDays } from './business-days'
+import { addBusinessDays, REPLY_WAIT_BUSINESS_DAYS } from './business-days'
 import { APPROVAL_INITIAL, approvalTransitions } from './approval-machine'
 import { aiTurnStates, parseTypeFile, type TypeDefinition, type TypeParseResult } from './record-types'
 
@@ -941,7 +941,7 @@ export const TASK_WAIT_OVER_STEP = 'task-wait-over'
  * follows. A company's own type file cannot say this: only the core's rules.
  */
 export const ARG_DEFAULTS: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, { businessDays: number }>>>>>> = {
-  task: { wait: { wait_until: { businessDays: 3 } } },
+  task: { wait: { wait_until: { businessDays: REPLY_WAIT_BUSINESS_DAYS } } },
 }
 
 /**

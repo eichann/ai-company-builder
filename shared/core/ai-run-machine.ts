@@ -18,7 +18,7 @@
  *
  * Pure (shared/core): no clock is read here; the caller passes the time.
  */
-import { AI_RUN_STATES, AI_RUN_FAILURE_CLASSES, AI_RUN_TEMPORARY_LIMIT, retryDelayMs, type AiRunFailureClass, type AiRunState } from './ai-runs'
+import { claimedAt, AI_RUN_STATES, AI_RUN_FAILURE_CLASSES, AI_RUN_TEMPORARY_LIMIT, retryDelayMs, type AiRunFailureClass, type AiRunState } from './ai-runs'
 
 /** Whether a column has a value in a state: always, never, or either. */
 type Need = 'set' | 'null' | 'any'
@@ -187,14 +187,11 @@ const refused = <R>(why: AiRunRefusal): AiRunNext<R> => ({ ok: false, refused: w
 const copied = <T extends object>(row: T): T =>
   Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'object' && v !== null && !Array.isArray(v) ? { ...v } : v])) as T
 
+export { claimedAt }
+
 /** The claim is held now: running, at this generation, and its lease not run out (server time). */
 export function heldAt(run: AiRunPhase & { generation: number }, generation: number, nowMs: number): boolean {
-  return run.state === 'running' && run.generation === generation && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs
-}
-
-/** Someone holds it now (running with a live lease), whichever generation. */
-export function claimedAt(run: AiRunPhase, nowMs: number): boolean {
-  return run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs
+  return run.generation === generation && claimedAt(run, nowMs)
 }
 
 /** The run stands where its turn of `generation` left it to wait (`wait`), with nothing done to it since. */

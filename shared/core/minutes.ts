@@ -6,7 +6,7 @@
  * server's gates (approval for prior fields, a person presses send, fields
  * that are off stay off); this module holds the small shared pieces.
  */
-import { neutralizeOutsideText } from './outside-text'
+import { neutralizeOutsideText, SKIP_MARK_TAIL } from './outside-text'
 
 /** The record type of a meeting (会議); its minutes (議事録) are its content, read where they are. */
 export const MEETING_TYPE = 'meeting'
@@ -201,7 +201,7 @@ export function minutesParts(text: string, size: number = MINUTES_PART_CHARS): s
 /** The mark a skipped middle leaves, at most this long (with its line ends). */
 const SKIP_MARK_ROOM = 120
 /** Recognises the skip mark in a text (`keepHeadAndTail`). */
-export const MINUTES_SKIP_MARK_RE = /は、長いため省きました……）/
+export const MINUTES_SKIP_MARK_RE = new RegExp(SKIP_MARK_TAIL)
 
 /**
  * `text` within `max` characters keeping its beginning (three quarters) and its end (a quarter),
@@ -222,7 +222,7 @@ export function keepHeadAndTail(text: string, max: number): { text: string; skip
   if (lineStart >= 0 && lineStart + 1 <= text.length - tailLen / 2) tailStart = lineStart + 1
   else if (isHighSurrogate(text.charCodeAt(tailStart - 1))) tailStart++
   const pct = (i: number) => Math.round((i / text.length) * 100)
-  const mark = `（……ここで ${(tailStart - headEnd).toLocaleString('en-US')} 字（全体のおよそ ${pct(headEnd)}%〜${pct(tailStart)}% のところ）は、長いため省きました……）\n`
+  const mark = `（……ここで ${(tailStart - headEnd).toLocaleString('en-US')} 字（全体のおよそ ${pct(headEnd)}%〜${pct(tailStart)}% のところ）${SKIP_MARK_TAIL}\n`
   const head = text.slice(0, headEnd)
   return { text: `${head}${head.endsWith('\n') || head === '' ? '' : '\n'}${mark}${text.slice(tailStart)}`, skipped: true }
 }
