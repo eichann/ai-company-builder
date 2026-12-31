@@ -1469,7 +1469,7 @@ export const BROWSER_WORK_WORDS = {
     'need-person': '止まりました：本人に決めてほしいことがあるので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
     refused: '止まりました：書き込みが承認した範囲に合わなかったため、送らずに止めました。',
-    'not-approved': '止まりました：ユーザーが計画を任せなかった（やめた・時間切れ）ので、何も書いていません。',
+    'not-approved': '止まりました：カードで［やめる］が押されたか、押す時間が過ぎたので、何も書いていません。',
     network: '止まりました：サーバーとの通信が途切れました。',
     'stop-button': '止まりました：止めるボタンが押されたか、相談が閉じられました。',
     'ai-stopped': '止まりました：AI の動きが止められました（緊急停止）。',
@@ -1676,6 +1676,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressTarget: '書く先',
   /** On the plan's card, when a write of a one-off plan waits for the member's press as in a draft of theirs. */
   pressKept: '「最後は自分で押す」と決めた手順と同じ所へ送る作業です。送る前に、送る中身を確かめるカードが出ます。',
+  /** The same, for a run that carries files: every send of it is pressed, whatever any procedure says. */
+  pressFiles: 'ファイルを付ける作業です。送る前に、送る中身を確かめるカードが出ます。',
   pressEmpty: '（空）',
   /** A row of a write nobody declared the fields of: the person's own name for the value, and the site's name of its field. */
   pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
