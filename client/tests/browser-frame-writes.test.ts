@@ -33,7 +33,8 @@ import {
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
 import { createLookAgain, LOOK_AGAIN_AT_MS } from '../electron/features/browser/look-again'
-import { stillBefore, workEndAfterRefusals, workBusinessOf, type AfterReadResult } from '../shared/browser-work-outcome'
+import type { BrowserRunWriteOutcome } from '../../shared/core/browser-run-log'
+import { stillBefore, workEndAfterRefusals, workBusinessOf, workOutcomeOf, type AfterReadResult } from '../shared/browser-work-outcome'
 import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
@@ -631,6 +632,23 @@ test('why a run stopped after a write was refused as outside the frames: the ref
   }
   assert.deepEqual(workEndAfterRefusals({ kind: 'done' }, ['refused']), { kind: 'done' })
   assert.deepEqual(workEndAfterRefusals({ kind: 'unknown' }, ['refused']), { kind: 'unknown' })
+})
+
+test('a send the person did not press is theirs, never 「承認した範囲に合わなかった」: nothing reached the site, so the run ends as not approved (real AI, ［やめる］ on a file send)', () => {
+  const end = (outcomes: ReadonlyArray<readonly [BrowserRunWriteOutcome, string?]>, stop: 'blocked' | 'not-found' = 'blocked') => workOutcomeOf({
+    writes: outcomes.map(([outcome, why]) => ({ line: 'POST /a', outcome, path: null, ...(why ? { why } : {}) })),
+    ran: { kind: 'answer', answer: { do: 'stop', why: stop } }, inDoubt: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [],
+  }).end
+  for (const why of ['not-pressed', 'not-allowed']) {
+    assert.deepEqual(end([['refused', why]]), { kind: 'stopped', why: 'not-approved', nothingReached: true })
+    // The page tried again, or saves by itself besides: still their answer.
+    assert.deepEqual(end([['refused', why], ['refused', 'outside']]), { kind: 'stopped', why: 'not-approved', nothingReached: true })
+  }
+  // An earlier send of the run reached the site: "nothing was written" would be untrue, so the operator's reason stays.
+  assert.deepEqual(end([['done'], ['refused', 'not-pressed']]), { kind: 'stopped', why: 'blocked' })
+  // What the app itself refused is told as before, and the operator's own reason stands.
+  assert.deepEqual(end([['refused', 'outside']]), { kind: 'stopped', why: 'refused', nothingReached: true })
+  assert.deepEqual(end([['refused', 'not-pressed']], 'not-found'), { kind: 'stopped', why: 'not-found', nothingReached: true })
 })
 
 // ── The write task wired in main ────────────────────────────────────────────────────────────────────────────────────
@@ -4841,6 +4859,22 @@ test('the held write on its way is given the stop, apart from the run no longer 
   assert.equal(given!.stopped(), false)
   press()
   assert.equal(given!.stopped(), true)
+})
+
+test('the plan card of a run with files says a card comes before sending, and claims no procedure for the address', async () => {
+  const files = runFiles()
+  const { wiring, tool, cards } = workWorld({
+    press: true, promise: true, files: ['営業/契約書.pdf'], attachments: files.make, answers: [PLAN, DONE_PLAIN],
+    // As the server holds a run with files: every write is the person's to press, showing all.
+    frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true, anyFile: true }] } }),
+  })
+  const run = tool.execute({ site: HOST, task: 'x', files: ['営業/契約書.pdf'] })
+  try {
+    for (let i = 0; i < 400 && cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    const card = JSON.stringify(viewOf(wiring))
+    assert.ok(card.includes(CW.pressFiles), card)
+    assert.equal(card.includes(CW.pressKept), false)
+  } finally { wiring.cancel(COMPANY, FRAME_RUN); await run }
 })
 
 test('a one-off request with files says so at the start and takes only unreviewed-run files; an older server is told plainly, nothing sent', async () => {

@@ -100,7 +100,21 @@ export const workMayAskAgain = (end: WorkEnd): boolean => end.kind === 'stopped'
  * 「画面が先に進めませんでした」 (incident 2026-11-27). It asks the person or did not find something: its own reason and
  * question stand and the refusal is told beside it (a page that saves by itself is refused without that being why it
  * stopped). The app's own stops (a button, the time, the network…), `done` and `unknown` are kept as they are.
+ * A write the person did not send at its card is not one the app found outside the approval (`theirNo`).
  */
+/** The person's own answer at a card: ［やめる］ or ［書かない］, or the card's time ran out. */
+const theirNo = (w: WorkWrite): boolean => w.why === 'not-pressed' || w.why === 'not-allowed'
+
+/**
+ * The end of a run whose operator could not go on: when the person did not send a write at its card and nothing of the run
+ * reached the site, that is why (never 「承認した範囲に合わなかった」). Else what the app itself refused decides.
+ */
+function workEndAfterWrites(end: WorkEnd, writes: readonly WorkWrite[]): WorkEnd {
+  const theirs = end.kind === 'stopped' && end.why === 'blocked' && writes.some(theirNo)
+  if (theirs && allKeptBack(writes.map(w => w.outcome))) return { kind: 'stopped', why: 'not-approved' }
+  return workEndAfterRefusals(end, writes.filter(w => !theirNo(w)).map(w => w.outcome))
+}
+
 export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): WorkEnd {
   if (end.kind !== 'stopped' || !outcomes.includes('refused')) return end
   if (end.why === 'need-person' || end.why === 'not-found') return { ...end, refusedWrite: true }
@@ -237,6 +251,8 @@ export interface WorkWrite {
   target?: ReturnType<typeof browserWriteTarget>
   /** The server's number of it, once permitted: only such a write can be asked about on the card. */
   write?: number | null
+  /** Why it was not sent (`WorkWriteWhy`). */
+  why?: string | null
   /** A refused write read again and found unchanged, or not. */
   refusal?: 'unchanged' | 'unconfirmed'
   /** The button the person pressed for it on ACB's card. */
@@ -338,8 +354,8 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
     if (ran.kind === 'refused') return { kind: 'stopped', why: ran.why }
     // The work stopped at the lost answer; the read-back found that write landed.
     if (input.landed && ran.kind === 'end' && ran.end.kind === 'unknown') return { kind: 'stopped', why: 'read-back' }
-    if (ran.kind === 'end') return workEndAfterRefusals(ran.end, outcomes)
-    if (ran.answer.do !== 'done') return workEndAfterRefusals({ kind: 'stopped', why: ran.answer.do === 'stop' ? ran.answer.why : 'blocked' }, outcomes)
+    if (ran.kind === 'end') return workEndAfterWrites(ran.end, writes)
+    if (ran.answer.do !== 'done') return workEndAfterWrites({ kind: 'stopped', why: ran.answer.do === 'stop' ? ran.answer.why : 'blocked' }, writes)
     // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
     const notReached = writes.length === 0 ? input.personButtons : []
     return { kind: 'done', business: workBusinessOf(writes.filter(w => w.outcome === 'done' && w.path !== null).length, input.reads, reached, refusals), ...(notReached.length > 0 ? { notReached } : {}) }

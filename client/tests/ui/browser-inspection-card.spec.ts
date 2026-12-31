@@ -164,7 +164,7 @@ test('a write run that already sent a write: the question still first, but no an
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業', exact: true })
   await expect(card.getByText('決めてほしいこと', { exact: true })).toBeVisible()
   await expect(card.locator('[data-stop-ask]')).toContainText(QUESTION)
-  await expect(card.locator('[data-stop-ask]')).toContainText('もうサイトに送った書き込みがあります')
+  await expect(card.locator('[data-stop-ask]')).toContainText('どうするかは、相談で頼み直してください')
   await expect(card.getByRole('button', { name: /そのまま進める|やめる/ })).toHaveCount(0)
   await expect(card).toContainText('済んだこと')
   await expect(card.getByText('POST /tags').first()).toBeVisible()
