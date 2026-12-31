@@ -5,6 +5,7 @@
 //
 // What always holds:
 // - only what the app read for certain is kept; anything else is an answer with a reason, and the record stays as it is;
+// - a word nobody declared, read as the thing's own, ends the look: no later page is asked for another answer;
 // - the first time in a business, each person sees the place first (`to-confirm`, then `keep`). Which places they confirmed is
 //   kept on this PC (seen-confirmed.ts) with all that made the place what it was: the type and its version, the site, the
 //   address's form, how the page is made. Any of it changed = asked again, and always where no heading names the number. So is
@@ -238,8 +239,11 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
           if (!looked.here) return told
           if (looked.here === 'absent') absent ??= told
           else unread ??= told
-        } else if (looked.seen.kind === 'unsure') unread ??= looked.seen
-        else { found = { seen: looked.seen, pictures: looked.pictures, path, listed }; break }
+        } else if (looked.seen.kind === 'unsure') {
+          // A word nobody declared is the site's answer, not a page that could not be read: no later page overrules it.
+          if (looked.seen.why === 'other-words') return looked.seen
+          unread ??= looked.seen
+        } else { found = { seen: looked.seen, pictures: looked.pictures, path, listed }; break }
       }
       if (!found) return (unread ?? absent)!
       const { seen: { value, number, line, read: { where: stands, headings, layout } }, path, listed } = found
