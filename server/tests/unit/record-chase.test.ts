@@ -19,7 +19,7 @@ import { createRecordEngine, createServiceRecordWriter, type RecordEngine, type 
 import type { Member } from '../../src/services/access'
 import { coreTypeOf } from '../../../shared/core/core-type-extension'
 import { isSystemOnly } from '../../../shared/core/record-types'
-import { isKeepableAddress } from '../../../shared/core/chase'
+import { CHASE_FIELDS, isKeepableAddress } from '../../../shared/core/chase'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const HUMAN = { kind: 'human' as const }
@@ -102,7 +102,12 @@ describe('承認を追いかける', () => {
   it('is the person’s press alone: not an AI’s, not a create’s, not an action', async () => {
     expect(code(engine.chase(m('u-alice'), AI, APP))).toBe('NOT_ALLOWED')
     for (const actor of [HUMAN, AI]) {
-      expect(code(engine.create(m('u-alice'), actor, { type: 'task', title: 't', personal: true, fields: { chase_number: 'R-1' } }))).toBe('CHASE_NOT_BY_CREATE')
+      for (const name of CHASE_FIELDS) {
+        const value = name === 'chase_state' ? 'done' : name === 'chase_seen_at' ? TS : 'https://flow.example.com/r'
+        for (const where of [{ personal: true }, { personal: false, folder: '営業' }]) {
+          expect(code(engine.create(m('u-alice'), actor, { type: 'task', title: 't', ...where, fields: { [name]: value } })), name).toBe('CHASE_NOT_BY_CREATE')
+        }
+      }
     }
     const id = made()
     for (const actor of [HUMAN, AI]) expect(code(await engine.act(m('u-alice'), actor, id, 'chase', { expectedVersion: 2 }))).toBe('NOT_ALLOWED')

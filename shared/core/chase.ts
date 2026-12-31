@@ -26,6 +26,8 @@ export interface ChaseInput {
 }
 
 export const CHASE_SAME_MAX = 100
+/** The row's fields, every one of which the operation alone writes. */
+export const CHASE_FIELDS = ['chase_number', 'chase_page', 'chase_reading', 'chase_same', 'chase_state', 'chase_seen_at'] as const
 /** The task type's action of this name (`who: [system]`), and the ledger entry it writes: how every app, older ones too, names it in 経緯. Never taken back. */
 export const CHASE_ACTION = 'chase'
 
