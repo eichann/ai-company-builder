@@ -2,7 +2,8 @@
  * A PDF the member's AI attaches to a mail draft (outbound-mail.md "Attachments"): the file a
  * company Skill wrote on this PC, usually under `<department>/.personal/提案書/…` (never synced, so
  * the server cannot read it). Main reads it here, never the AI process: the path must resolve —
- * symbolic links followed — inside the consultation's company folder, name a `.pdf`, hold at most
+ * symbolic links followed — inside the consultation's company folder, have one name (no hard link),
+ * name a `.pdf`, hold at most
  * 10 MB and start like a PDF. The bytes then go to the server with the turn's record token; the
  * draft is still not sent (the person opens each file on the card and sends).
  *
@@ -15,6 +16,7 @@ import path from 'path'
 import { ATTACHMENT_LIMITS, attachmentRecordOf, looksLikePdf, sanitizeAttachmentName, type AttachmentRecord } from '../../../shared/core/mail'
 import type { RecordDocument } from '../../../shared/types/outbound-mail'
 import { isHtmlDocumentName } from '../../shared/doc-frame'
+import { HARD_LINK_MESSAGE, readVerifiedFileSync } from '../verified-files'
 
 export interface MailAttachmentFile {
   /** The file name the mail carries (the path's last segment). */
@@ -74,7 +76,9 @@ export function readMailAttachment(input: unknown, companyRoot: string): MailAtt
   if (stat.size === 0) return { error: 'ファイルが空です。' }
   if (stat.size > ATTACHMENT_LIMITS.totalBytes) return { error: TOO_LARGE }
   let bytes: Uint8Array
-  try { bytes = new Uint8Array(fs.readFileSync(real)) } catch { return { error: 'ファイルを読めませんでした。' } }
+  try { bytes = new Uint8Array(readVerifiedFileSync(real, companyRoot)) } catch (error) {
+    return { error: (error as Error).message === HARD_LINK_MESSAGE ? HARD_LINK_MESSAGE : 'ファイルを読めませんでした。' }
+  }
   // Read once: what was checked is what is sent (the file may have grown since the stat).
   if (bytes.byteLength > ATTACHMENT_LIMITS.totalBytes) return { error: TOO_LARGE }
   if (!looksLikePdf(bytes)) return { error: '中身が PDF ではありません。付けられるのは PDF のファイルだけです。' }

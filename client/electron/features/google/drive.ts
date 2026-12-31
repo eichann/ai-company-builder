@@ -29,7 +29,7 @@ import {
   checkDriveFileName, checkDrivePutContent, driveAiReadable, DRIVE_DOC_REFUSED_OUTSIDE, driveDocFetchesOutside, driveFolderSharingText, DRIVE_PICK_MAX_FILES, drivePickRefusedText, DRIVE_READ_TEXT_MAX, DRIVE_PICK_SAVING_GRACE_MS, DRIVE_PICK_TICKET_TTL_MS, DRIVE_PUT_MAX_BYTES, drivePickerPageUrl, drivePutForm, drivePutKindOf,
   drivePreselectIds, isDriveId, isDrivePickTicket, type DrivePickMode, type DrivePickPurpose, type DrivePickRefusedWhy, type DrivePutAs, type DrivePutKind,
 } from '../../../../shared/core/google-drive'
-import { isSameOrAncestorPath, pathKey } from '../../../../shared/core/paths'
+import { isSameOrAncestorPath, lookalikeKey, pathKey } from '../../../../shared/core/paths'
 import { INSTRUCTION_LIKE_WORDS } from '../../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../../shared/core/outside-text'
 import type { DriveAiStatus, DriveAttachCopy, DriveOwnFile, DriveOwnFiles, DrivePick, DrivePickTicketStarted, DrivePickTicketState, DrivePutAnswer, DriveReadAnswer, DriveUpdatableFile } from '../../../../shared/types/google-drive'
@@ -39,6 +39,7 @@ import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { driveOverwriteCardFor, type DriveOverwriteCard } from '../../../shared/drive-overwrite'
 import type { PathGuard } from '../ports'
+import { HARD_LINK_MESSAGE, readVerifiedFileSync } from '../../verified-files'
 import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 /** The first use's 「Google で許可」 in the browser: the member may need to sign in first (owner FB 2026-11-14: 2 minutes was short). */
@@ -306,10 +307,20 @@ export function readLocalFileForDrive(input: unknown, root: string, deps: LocalF
   }
   const owner = deps.pathGuard.rootOf(abs)
   if (!owner || path.resolve(owner).normalize('NFC') !== path.resolve(root).normalize('NFC')) return { error: '会社フォルダの中のファイルだけを置けます。' }
-  // A private folder's clone is a repository of its own inside the company folder.
+  // Where the file really is (a link inside the company folder may name another place).
+  // (Not there: the name alone — the refusals below say why, and nothing is read.)
+  let realSegments = segments
+  try { realSegments = path.relative(fs.realpathSync(root), fs.realpathSync(abs)).split(path.sep).join('/').normalize('NFC').split('/') } catch { /* not there */ }
+  if (realSegments.some(s => lookalikeKey(s) === '.git')) return { error: 'このファイルは置けません。' }
+  // By name and by real location: a private folder's clone is a repository of its own inside the company folder, and
+  // the backup history may hold copies of private folders' files.
+  const places = [segments, realSegments]
   let privateSource = false
-  for (let i = 1; i < segments.length; i++) {
-    if (fs.existsSync(path.join(root, ...segments.slice(0, i), '.git'))) {
+  for (const place of places) {
+    const inBackups = place.some(s => lookalikeKey(s) === '.backups')
+    const inCopy = place.slice(1).some((_, i) => fs.existsSync(path.join(root, ...place.slice(0, i + 1), '.git')))
+    const listed = (deps.privateFolders() ?? []).some(f => isSameOrAncestorPath(pathKey(f), pathKey(place.join('/'))))
+    if (inBackups || inCopy || listed) {
       if (!deps.allowPrivate) return { error: PRIVATE_REFUSAL }
       privateSource = true
     }
@@ -331,10 +342,6 @@ export function readLocalFileForDrive(input: unknown, root: string, deps: LocalF
     const realInside = relReal !== null && relReal !== '' && !relReal.startsWith('..') && !path.isAbsolute(relReal)
     if (!inArea || !realInside) return { error: JOB_AREA_REFUSAL }
   }
-  if ((deps.privateFolders() ?? []).some(f => isSameOrAncestorPath(pathKey(f), key))) {
-    if (!deps.allowPrivate) return { error: PRIVATE_REFUSAL }
-    privateSource = true
-  }
   let left: string[] = []
   try { left = deps.notDownloaded(root) } catch { /* unknown: the file must exist anyway */ }
   if (left.some(f => isSameOrAncestorPath(pathKey(f), key))) return { error: 'このフォルダはこのパソコンにダウンロードしていないため、置けません。' }
@@ -345,7 +352,10 @@ export function readLocalFileForDrive(input: unknown, root: string, deps: LocalF
   try { stat = fs.statSync(real) } catch { return { error: 'ファイルが見つかりません。' } }
   if (!stat.isFile()) return { error: 'ファイルではありません。' }
   if (stat.size > DRIVE_PUT_MAX_BYTES) return { error: `ファイルが大きすぎます（${DRIVE_PUT_MAX_BYTES / 1024 / 1024} MB まで）。` }
-  const bytes = new Uint8Array(fs.readFileSync(real))
+  let bytes: Uint8Array
+  try { bytes = new Uint8Array(readVerifiedFileSync(real, root)) } catch (error) {
+    return { error: (error as Error).message === HARD_LINK_MESSAGE ? HARD_LINK_MESSAGE : 'ファイルを読めませんでした。' }
+  }
   const problem = checkDrivePutContent(kind, bytes)
   if (problem) return { error: problem }
   return { bytes, kind, name, privateSource }

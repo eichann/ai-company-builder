@@ -75,6 +75,30 @@ export function openItselfSync(file: string, nofollow: number = NOFOLLOW): numbe
   }
 }
 
+/**
+ * The whole file `p` for a caller that cannot wait and is about to hand it to someone else: a regular file with one name
+ * whose real location is inside `root`, opened bound to what was looked at. Throws otherwise.
+ */
+export function readVerifiedFileSync(p: string, root: string): Buffer {
+  const real = realLocation(p)
+  const rel = path.relative(realLocation(root), real)
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(MOVED_MESSAGE)
+  const seen = fs.lstatSync(real, { bigint: true })
+  if (!seen.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
+  if (seen.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
+  const fd = openItselfSync(real)
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true })
+    if (!sameFile(opened, seen) || !opened.isFile()) throw new Error(MOVED_MESSAGE)
+    if (opened.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
+    const bytes = fs.readFileSync(fd)
+    realAgain(p, real)
+    return bytes
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 function realAgain(p: string, real: string): void {
   let now: string
   try { now = realLocation(p) } catch { throw new Error(MOVED_MESSAGE) }

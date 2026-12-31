@@ -18,7 +18,9 @@ import type { ShelfFileUpload } from '../../../../shared/types/skill-shelf'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell, PathGuard } from '../ports'
 import type { ShelfClient } from './client'
-import { readSkillFolder, type SkillShelfStore } from './store'
+import { readSkillFolderBound, type SkillShelfStore } from './store'
+import { linkOnTheWay } from '../../file-guards'
+import { HARD_LINK_MESSAGE } from '../../verified-files'
 import { logError } from '../../app-log'
 
 export interface SkillShelfIpcDeps {
@@ -42,7 +44,7 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
 
   /**
    * What a local Skill sends (publish and request alike): a Skill folder at a place that takes
-   * Skills, not one the company delivered, read without links and junk (`readSkillFolder`), within
+   * Skills, not one the company delivered, read without links, hard links and junk (`readSkillFolderBound`), within
    * the shelf's limits, its department found by the folder. Files that look like outputs
    * (`outputLikePaths`) stop it before anything is sent, unless the member chose to leave them out.
    */
@@ -52,8 +54,14 @@ export function registerSkillShelfIpc(ipc: IpcRegistrar, { paths, isWorkingFolde
     const place = shelfPlaceOfSkillFolder(at.rel)
     if (!place) return { error: SHELF_NOT_A_PLACE_MESSAGE }
     if (store.markOf(at.root, at.rel)?.state === 'company') return { error: SHELF_ALREADY_COMPANY_MESSAGE }
-    const read = await readSkillFolder(at.skill)
-    if (!read) return { error: SHELF_NOT_READABLE_MESSAGE }
+    let read: Array<{ path: string; bytes: Buffer }> | null
+    try {
+      read = await readSkillFolderBound(at.skill)
+    } catch (error) {
+      return { error: (error as Error).message === HARD_LINK_MESSAGE ? HARD_LINK_MESSAGE : SHELF_NOT_READABLE_MESSAGE }
+    }
+    // A link on the way would hand another place's Skill (looked at after the read: one put there meanwhile is seen).
+    if (!read || await linkOnTheWay(at.root, at.rel)) return { error: SHELF_NOT_READABLE_MESSAGE }
     const outputs = outputLikePaths(read.map(f => f.path))
     if (outputs.length > 0 && leaveOutOutputs !== true) return { outputs }
     const files = read.filter(f => !outputs.includes(f.path))
