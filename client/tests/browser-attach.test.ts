@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, putHeld, unnamedPlaceKey, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
+import { assembleHeldParts, attachCardItem, attachMovedLine, builtBodySendable, heldPartsOf, putHeld, unnamedPlaceKey, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 import { createRunAttachments, isStandIn, type PickedCopy } from '../electron/features/browser/attach-files'
 import { keptWarnings, type KeptOrigin, type KeptView } from '../shared/browser-kept'
@@ -689,4 +689,33 @@ test('a file put by a chooser or a drop is taken back from the page and the run 
     })
     assert.deepEqual([done, did], [expected, log])
   }
+})
+
+test('a file filled into another place than it was put into is marked, and the card\'s line says so', () => {
+  const put = (r: ReturnType<typeof any>) => (r.ok ? r.files.map(f => f.putAt) : 'refused')
+  assert.deepEqual(put(any(formParts(), approved)), [undefined], 'its own field: nothing to say')
+  assert.deepEqual(put(any(formParts('avatar'), approved)), ['contract'])
+  const nameless = unnamedPlaceKey({ x: 1, y: 2 })
+  assert.deepEqual(put(any(formParts('avatar'), new Map([[nameless, approvedFile]]))), [nameless])
+  assert.deepEqual(put(any(formParts('avatar'), new Map([[nameless, approvedFile], ['contract', approvedFile]]))), ['contract'], 'the named place where there is one')
+  assert.equal(attachMovedLine('avatar', 'contract'), 'ファイルを入れた欄とは違う欄で送ります（欄の名前：avatar）。心当たりがなければ、送らないでください')
+  assert.equal(attachMovedLine(null, nameless), 'どの欄で送られるかは確かめられていません。心当たりがなければ、送らないでください')
+})
+
+test('a company file that cannot be shown is warned of on the card of a run with no Skill, as a kept one is', async () => {
+  const { root, temp } = company()
+  fs.writeFileSync(path.join(root, '営業', '一覧.xlsx'), 'PK')
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [], unreviewed: true })
+  const got = await run.prepareSend('営業/一覧.xlsx')
+  assert.ok(got.ok)
+  const [shot] = pressShots([got.prepared.file])
+  assert.deepEqual(shot?.view, { unseen: true })
+  assert.deepEqual(shot.warnings, ['このファイルは中身を確かめられていません（一覧.xlsx・2 バイト）'])
+  await run.dispose()
+})
+
+test('a kept file with no record of where it came from is not used, and that is the reason told', async () => {
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-old-'), readers: async () => [], kept: async () => 'no-origin' })
+  assert.deepEqual(await run.prepareSend('acb-kept:old.pdf'), { ok: false, why: 'no-origin' })
+  await run.dispose()
 })

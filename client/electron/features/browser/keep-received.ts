@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ATTACH_LIMITS } from '../../../../shared/core/attach-limits'
-import { isKeptRef, KEPT_REF_PREFIX, readKeptOrigin, type KeptFile, type KeptOrigin } from '../../../shared/browser-kept'
+import { isKeptRef, KEPT_REF_PREFIX, readKeptOrigin, type KeptOrigin, type KeptReader } from '../../../shared/browser-kept'
 import { withVerifiedFile } from '../../verified-files'
 import type { EnclosedOnly } from './receive-file'
 
@@ -113,12 +113,17 @@ export function createKeptFiles(deps: { root: string; enclosed: EnclosedOnly; /*
       void one.finally(() => writing.delete(one)).catch(() => {})
       return one
     },
-    async read(companyId: string, ref: string, maxBytes: number): Promise<KeptFile | 'not-file' | 'too-large'> {
+    async read(companyId: string, ref: string, maxBytes: number): ReturnType<KeptReader> {
       const folder = folderOf(companyId)
       const name = isKeptRef(ref) ? ref.slice(KEPT_REF_PREFIX.length) : ''
       if (!folder || !OWN.test(name) || !(await realFolder(deps.root)) || !(await realFolder(folder))) return 'not-file'
       const origin = await withVerifiedFile(path.join(folder, name) + FROM, async (handle, stat) => (stat.size > ORIGIN_MAX ? null : readKeptOrigin(JSON.parse(await handle.readFile('utf8'))))).catch(() => null)
-      if (!origin) return 'not-file'
+      if (!origin) {
+        // Not used either way; said truly: a file that is there without its record is not a missing one.
+        const none = await fs.promises.lstat(path.join(folder, name) + FROM).then(() => false, (e: NodeJS.ErrnoException) => e.code === 'ENOENT')
+        const file = await fs.promises.lstat(path.join(folder, name)).catch(() => null)
+        return none && file?.isFile() && !expired(file) ? 'no-origin' : 'not-file'
+      }
       return withVerifiedFile(path.join(folder, name), async (handle, stat) => {
         if (expired(stat)) return 'not-file' as const
         if (stat.size > maxBytes) return 'too-large' as const

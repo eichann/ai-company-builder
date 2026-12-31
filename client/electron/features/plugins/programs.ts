@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PROGRAM_LIMITS } from '../../../../shared/core/plugin-program-declaration'
-import { ATTACH_LIMITS } from '../../../../shared/core/attach-limits'
+import { ATTACH_LIMITS, attachFileName } from '../../../../shared/core/attach-limits'
 import { diskKey, normalizeRepoPath, pathKey } from '../../../../shared/core/paths'
 import { insideDeliverableFolder } from '../../../../shared/core/plugin-step-runs'
 import type { ProgramInput } from '../../../../shared/core/plugin-program-run'
@@ -74,9 +74,10 @@ export type ProgramAnswer = { outcome: 'made'; files: string[]; note: string | n
 
 const refused = (error: string): { outcome: 'refused'; error: string } => ({ outcome: 'refused', error: `${error}何も作っていません。` })
 
-const UNREADABLE: Record<CompanyFileRefusal, string> = {
+const UNREADABLE: Record<CompanyFileRefusal | 'no-origin', string> = {
   place: 'そのファイルは使えません。', 'not-downloaded': 'このPCに取り込んでいないフォルダのファイルです。', 'not-file': 'ファイルが見つかりません。',
   'too-large': 'ファイルが大きすぎます（1つ 10 MB まで）。', moved: 'ファイルを読めませんでした。',
+  'no-origin': 'どこから受け取ったかの記録がないファイルは使えません（アプリを新しくする前に受け取った物など）。サイトからもう一度受け取ってください。',
 }
 
 /** The deepest folder below the company folder on the way to `folder` that is a checkout of its own, or null. */
@@ -94,7 +95,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     return linked.some(l => pathKey(l) === pathKey(rel)) || (typeof area === 'string' && insideDeliverableFolder(rel, area))
   }
 
-  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string; origins: KeptOrigin[] } | { error: string }> {
+  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string; origins: KeptOrigin[]; companyNames: string[] } | { error: string }> {
     const values: ProgramInput['values'] = {}
     const files: ProgramInput['files'] = {}
     let privates: readonly string[] | null | undefined
@@ -103,6 +104,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     let count = 0
     let total = 0
     const origins: KeptOrigin[] = []
+    const companyNames: string[] = []
     for (const spec of call.program.inputs) {
       const given = call.input[spec.name]
       if (spec.kind !== 'files') { values[spec.name] = typeof given === 'string' || typeof given === 'number' || typeof given === 'boolean' ? given : null; continue }
@@ -141,6 +143,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
         const held = deepestPrivateFolder(got.folder, listed)
         if (held) { restricted.add(held.path); call.onPrivateRead(held.path) }
         firstFolder ??= got.folder
+        companyNames.push(attachFileName(got.name))
         files[spec.name].push({ name: got.name, data: got.bytes })
       }
     }
@@ -149,7 +152,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     if (origins.length > 0 && restricted.size > 0) return { error: '非公開フォルダのファイルと、受け取ったファイルは、まとめて使えません。' }
     const top = firstFolder?.split('/')[0] ?? ''
     // A file at the top of the company folder or in its own `.personal/`: the company folder's `.personal/`.
-    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top), origins }
+    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top), origins, companyNames }
   }
 
   /** Whether the folder of an earlier run holds exactly these files. */
@@ -214,7 +217,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
       const refs: string[] = []
       for (const f of ran.files) {
         const put = await deps.kept!.keep(call.companyId, {
-          origin: { ...joinedOrigin(got.origins), madeBy: { plugin: call.pluginId, label: call.pluginLabel, version: call.program.version }, name: f.name },
+          origin: { ...joinedOrigin(got.origins, got.companyNames), madeBy: { plugin: call.pluginId, label: call.pluginLabel, version: call.program.version }, name: f.name },
           ending: path.extname(f.name).slice(1).toLowerCase(), read: () => [f.bytes],
         })
         if (!put) return refused('ファイルを置けませんでした。')

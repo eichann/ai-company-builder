@@ -12,13 +12,13 @@ import { pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, isUnnamedPlace, unreviewedRunRefusal, type AttachedFile } from '../../../shared/browser-attach'
 import { readCompanyFile } from '../../company-file'
-import { isKeptRef, keptSendName, keptViewSize, KEPT_VIEW_LIMITS, type KeptReader } from '../../../shared/browser-kept'
+import { isKeptRef, keptSendName, keptViewSize, KEPT_VIEW_LIMITS, type KeptReader, type KeptView } from '../../../shared/browser-kept'
 import { keptView, type KeptViewers } from './kept-view'
 import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
 export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
-  | 'limited' | 'unreviewed-service'
+  | 'limited' | 'unreviewed-service' | 'no-origin'
   | PickedRefusal
 
 /**
@@ -142,6 +142,14 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
   const keptNames = new Set<string>()
   let shown = 0
 
+  /** What the card will show of a file: more than one card may carry counts as not shown. */
+  async function viewOf(type: string, bytes: Uint8Array): Promise<KeptView> {
+    const drawn = await keptView(type, bytes, deps.viewers ?? {})
+    const view = shown + keptViewSize(drawn) > KEPT_VIEW_LIMITS.run ? { unseen: true as const } : drawn
+    shown += keptViewSize(view)
+    return view
+  }
+
   /** A file the app keeps (keep-received.ts). */
   async function readKept(ref: string): Promise<AttachedFile | AttachRefusal> {
     const own = await deps.kept?.(ref, BROWSER_ATTACH_LIMITS.fileBytes) ?? 'not-file'
@@ -152,21 +160,10 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     let name = given
     for (let n = 2; keptNames.has(name); n++) name = given.replace(/(\.[A-Za-z0-9]+)?$/, `${n}$1`)
     const type = attachContentType(name)
-    // What the card will show of it, more than one card may carry counting as not shown.
-    const drawn = await keptView(type, own.bytes, deps.viewers ?? {})
-    const view = shown + keptViewSize(drawn) > KEPT_VIEW_LIMITS.run ? { unseen: true as const } : drawn
-    shown += keptViewSize(view)
+    const view = await viewOf(type, own.bytes)
     keptNames.add(name)
     // It is in no folder of the company's: where it came from is said instead.
     return { name, type, bytes: own.bytes, sha256, folder: '', modified: own.modified, kept: { origin: own.origin, view } }
-  }
-
-  /** A company file with what the card shows of it; nothing of it when it cannot be shown (the card's row says which file). */
-  async function pictured(file: AttachedFile): Promise<AttachedFile> {
-    const view = await keptView(file.type, file.bytes, deps.viewers ?? {})
-    if ('unseen' in view || shown + keptViewSize(view) > KEPT_VIEW_LIMITS.run) return file
-    shown += keptViewSize(view)
-    return { ...file, view }
   }
 
   /** The private folders, asked once per run (the first file that needs them). */
@@ -203,7 +200,7 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     if (deps.unreviewed) {
       const no = unreviewedRunRefusal(file)
       if (no !== null) return { ok: false, why: no }
-      if (!file.kept) file = await pictured(file)
+      if (!file.kept) file = { ...file, view: await viewOf(file.type, file.bytes) }
     }
     // A kept file's reference says its source and time: the operator is not told it (it could type it into the page).
     return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: privateFoldersOf(read1.folder), ...(file.kept ? { alsoWords: [companyPath, companyPath.slice(companyPath.indexOf(':') + 1)] } : {}) } }

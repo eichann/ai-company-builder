@@ -58,7 +58,7 @@ import { BROWSER_WRITE_CARD_WORDS, readBrowserWriteView, type BrowserWriteView }
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_STOP_WORDS, draftFixMessage, readFixDraft } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
-import type { AttachedFile } from '../shared/browser-attach'
+import { ATTACH_NONE_LINE, type AttachedFile } from '../shared/browser-attach'
 
 const HOST = 'shop.example.test'
 const COMPANY = 'company-1'
@@ -330,7 +330,29 @@ test('a run started for files sends one from a field nobody declared, under the 
     assert.deepEqual(permits.map(p => [p.files, p.press !== undefined]), [[{ renamed_by_page: `sha256:${file.sha256}` }, true]])
     const row = asked[0].items.find(i => i.label === '書類')
     assert.match(row?.value ?? '', /^請求書\.pdf\n.*「営業」から.*\nご自分で選んだのと同じように/s, JSON.stringify(asked[0].items))
+    assert.match(row?.value ?? '', /\nファイルを入れた欄とは違う欄で送ります（欄の名前：renamed_by_page）。/)
+    assert.ok(!asked[0].items.some(i => i.value === ATTACH_NONE_LINE))
     assert.equal(bodies.length, 1)
+  }
+})
+
+test('in a work that carries files, the card of a send that holds none says so; a work with no files says nothing', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  // A drop the page ignored, or a file it turned into text of its own: the write is an ordinary one.
+  for (const carries of [true, false]) {
+    const asked: Array<{ items: Array<{ label: string; value: string }> }> = []
+    const site: Site = { requests: [], answer: ok201 }
+    const writer = createFrameWriter({
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+      frames: [frame({ confirm: 'person', showAll: true })],
+      api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+      promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+      press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async q => { asked.push(q); return { kind: 'pressed', seq: 1 } } }),
+      ...(carries ? { attachments: () => new Map([['doc', file]]) } : {}),
+    })
+    await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+    assert.equal(asked.length, 1, JSON.stringify(writer.records()))
+    assert.deepEqual(asked[0].items.filter(i => i.value === ATTACH_NONE_LINE).length, carries ? 1 : 0, JSON.stringify(asked[0].items))
   }
 })
 

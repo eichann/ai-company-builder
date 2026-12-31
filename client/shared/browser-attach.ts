@@ -46,7 +46,7 @@ export interface AttachedFile {
   from?: string
   /** A file the app keeps: where it came from, and what the send's card shows of it (never absent for one; `unseen` says nothing of it can be). */
   kept?: { origin: KeptOrigin; view: KeptView }
-  /** What the send's card shows of a company file in a run no company Skill stands behind (absent: its row alone). */
+  /** What the send's card shows of a company file in a run no company Skill stands behind (`unseen` warns of it; absent: its row alone). */
   view?: KeptView
   /**
    * A copy of a file the person's own put made in the service, from a receipt too old to say whether it came from a private
@@ -62,9 +62,10 @@ export interface AttachedFile {
 
 /**
  * Why a file cannot go in a run no company Skill stands behind (design 「ブラウザの添付」 12-30), or null. Nobody reviewed
- * where such a run sends, so only a file whose source the app knows to be open goes: a company folder's file the whole
- * company reads, or one the app keeps (received from a site, made by a plugin's program). Not a private folder's, and not
- * one picked in a connected service (who may read it there is not known).
+ * where such a run sends, so only a file whose source the app knows goes: one in the company folder outside private
+ * folders (the member's own `.personal/` too, which only they have: programs' outputs are made there, and they press),
+ * or one the app keeps (received from a site, made by a plugin's program). Not a private folder's, and not one picked in a
+ * connected service (who may read it there is not known).
  */
 export const unreviewedRunRefusal = (file: Pick<AttachedFile, 'readers' | 'originUnknown' | 'from'>): 'limited' | 'unreviewed-service' | null =>
   file.from !== undefined || file.originUnknown ? 'unreviewed-service' : file.readers !== undefined ? 'limited' : null
@@ -99,8 +100,12 @@ export type AssembledBody =
     body: Uint8Array
     /** The body with every filled file part left out, as text: what the core reads the write's fields from. */
     fieldsText: string
-    /** Each filled field and the file that went into it, in the page's order. */
-    files: ReadonlyArray<{ field: string; file: AttachedFile }>
+    /**
+     * Each filled field and the file that went into it, in the page's order. `putAt`: the file was put somewhere else
+     * than the field it is sent as (the page's own name, or a place with no name), so the app cannot tell that this field
+     * is where it was meant to go: the card says so (`attachMovedLine`).
+     */
+    files: ReadonlyArray<{ field: string; file: AttachedFile; putAt?: string }>
   }
   /**
    * `file`: a file element for a field its target does not declare, with no approved file, or given twice; `unreadable`:
@@ -198,7 +203,7 @@ function withoutEmptyFileFields(text: string, boundary: string): string {
  * `anyField` (a run started for files, no company Skill: nobody declared a field): every field takes one. The page may
  * send it under another name than the field it went into, and a file put through a chooser or dropped may have no field name
  * at all; it is then filled only when the body has one file element and the run put one file into the page, so there is
- * nothing to choose between.
+ * nothing to choose between, and it is marked `putAt` for the card.
  * A file the page read into memory and sent as bytes is not filled here: its part stays in `fieldsText` and the core
  * refuses it as before (`file`).
  */
@@ -220,7 +225,9 @@ export function assembleHeldParts(input: {
   const texts = input.parts.map(p => (p.kind === 'bytes' ? latin1(p.bytes) : null))
   const send: Uint8Array[] = []
   const fields: string[] = []
-  const files: Array<{ field: string; file: AttachedFile }> = []
+  const files: Array<{ field: string; file: AttachedFile; putAt?: string }> = []
+  /** The place `only` was put into: a named one where there is one. */
+  const onlyAt = only ? [...input.approved].filter(([, f]) => f === only).map(([k]) => k).sort((a, b) => Number(isUnnamedPlace(a)) - Number(isUnnamedPlace(b)))[0] : undefined
   /** Where the current text starts (a text right after a filled file part has its part's closing line break dropped). */
   let from = 0
   for (let i = 0; i < input.parts.length; i++) {
@@ -239,7 +246,8 @@ export function assembleHeldParts(input: {
     if (before === null || after === null || !after.startsWith(`\r\n--${boundary}`)) return { ok: false, problem: 'unreadable' }
     const head = fileHeadBefore(before, boundary)
     if (!head) return { ok: false, problem: 'unreadable' }
-    const file = input.approved.get(head.field) ?? only
+    const named = input.approved.get(head.field)
+    const file = named ?? only
     if (!(input.anyField || own(head.field)) || !file || files.some(f => f.field === head.field)) return { ok: false, problem: 'file' }
     // A file holding the page's delimiter would end its part early: what follows would reach the site as fields the core
     // never read (Codex review). The page chose the delimiter; such a write is not sent.
@@ -250,7 +258,7 @@ export function assembleHeldParts(input: {
     const rebuilt = `${delimiter}Content-Disposition: form-data; name="${head.field}"; filename="${headName(file.name)}"\r\nContent-Type: ${file.type}\r\n\r\n`
     send.push(bytesOf(before.slice(0, head.start)), utf8.encode(rebuilt), file.bytes)
     fields.push(before.slice(from, head.start))
-    files.push({ field: head.field, file })
+    files.push({ field: head.field, file, ...(!named && onlyAt !== undefined ? { putAt: onlyAt } : {}) })
     from = 2
   }
   const size = send.reduce((n, b) => n + b.length, 0)
@@ -494,6 +502,18 @@ export function attachLimitedLine(readers: number | 'some'): string {
   return typeof readers === 'number' && Number.isSafeInteger(readers) && readers > 0 ? `${readers}人だけが見られるファイルです` : '限られた人だけが見られるファイルです'
 }
 
+/** On the card of a send that carries no file, in a work that carries files (an ignored drop, a page that rewrote it). */
+export const ATTACH_NONE_LINE = 'この送信にファイルは入っていません'
+
+/**
+ * The card's line for a file sent as another field than the place it was put into. `field` is the page's own name for it,
+ * said when the card can show it; `putAt` as `assembleHeldParts` marked it.
+ */
+export function attachMovedLine(field: string | null, putAt: string): string {
+  const named = field === null ? '' : `（欄の名前：${field}）`
+  return `${isUnnamedPlace(putAt) ? 'どの欄で送られるかは確かめられていません' : 'ファイルを入れた欄とは違う欄で送ります'}${named}。心当たりがなければ、送らないでください`
+}
+
 /** On the card of a send no company Skill stands behind: what the press does there. */
 export const ATTACH_TAKEN_AT_ONCE_LINE = 'ご自分で選んだのと同じように、サイトはすぐ取り込むことがあります'
 /** The card's heading of a file field the page gives no words for. */
@@ -504,12 +524,12 @@ export const ATTACH_FIELD_HEADING = '添付ファイル'
  * folder it is in and when it last changed, so two files of one name are told apart; a file from a folder only some
  * people can read says so on the next line. Never the full path on the page: the card is the person's own screen.
  */
-export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers' | 'from' | 'originUnknown' | 'kept'>, unreviewed?: boolean): { label: string; value: string; byAi: false } {
+export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers' | 'from' | 'originUnknown' | 'kept'>, unreviewed?: boolean, moved?: string): { label: string; value: string; byAi: false } {
   const d = new Date(file.modified)
   const day = Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
   const where = file.from !== undefined ? file.from : file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
   const facts = [attachSizeText(file.bytes.length), ...(file.kept ? keptOriginFacts(file.kept.origin) : [`${where}から`]), ...(day ? [`${day}に更新`] : [])]
   const limited = file.readers !== undefined ? `\n${attachLimitedLine(file.readers)}` : file.originUnknown ? `\n${ATTACH_ORIGIN_UNKNOWN_LINE}` : ''
   // The facts on their own line: a name cannot be made to look like them (a name may hold 「（10 KB・…から）」 itself).
-  return { label: heading, value: `${file.name}\n${facts.join('・')}${limited}${unreviewed ? `\n${ATTACH_TAKEN_AT_ONCE_LINE}` : ''}`, byAi: false }
+  return { label: heading, value: `${file.name}\n${facts.join('・')}${limited}${moved ? `\n${moved}` : ''}${unreviewed ? `\n${ATTACH_TAKEN_AT_ONCE_LINE}` : ''}`, byAi: false }
 }
