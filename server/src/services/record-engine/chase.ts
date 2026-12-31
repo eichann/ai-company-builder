@@ -46,7 +46,8 @@ export function chasing({ clock, open, changed, summaryOf }: EngineContext, crea
       // Nothing below awaits: two presses at once make one row.
       if (records.find(id) !== null) {
         const row = records.byIds([id])[0]
-        if (!row || row.removedAt !== null || !reader.record(row)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+        // The member's own owner-only row, nothing less: an id that is anything else is no row of theirs.
+        if (!row || row.removedAt !== null || row.personalOwner !== member.userId) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
         const kept = JSON.parse(records.states([id])[0]?.fields ?? '{}') as Record<string, unknown>
         if (kept.chase_page !== input.page || kept.chase_reading !== input.reading) return conflict(DIFFERS.error, DIFFERS.code)
         return ok({ record: summaryOf(records, id, reader), reused: true as const })
