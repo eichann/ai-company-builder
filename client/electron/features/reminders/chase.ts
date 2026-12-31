@@ -195,6 +195,7 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       const plan = { ...h.plan, recordId: row.value.recordId }
       const a = await deps.http.preview(companyId, plan)
       h.needs = a.ok ? null : needOf(a.code)
+      if (!a.ok && a.code === 'REMINDER_NO_RECORD') deps.store.forget(companyId, { number: h.number, site: h.plan.site! })
       if (!a.ok) return a.say ?? W.failed
       if (!mine() || h.preview.hash !== hash) return W.gone
       if (shownAs(a.value) !== shownAs(h.preview)) {

@@ -129,3 +129,14 @@ test('refused for something the member has not allowed: the card offers to allow
   assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
   assert.deepEqual([w.made.length, w.entrusted.length], [1, 1])
 })
+
+test('the member deleted the やること that was made: the next press makes another, not the gone one again', async () => {
+  const w = world()
+  const a = await w.offer()
+  const preview = w.http.preview
+  w.http.preview = async () => ({ ok: false, code: 'REMINDER_NO_RECORD', say: 'gone' })
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), 'gone')
+  w.http.preview = preview
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
+  assert.equal(w.made.length, 2)
+})
