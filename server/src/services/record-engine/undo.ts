@@ -1,5 +1,6 @@
 // これを外すと起きる事故：外のサービスに書いた変更を、ACB の値だけ元に戻してしまい、画面と外の値が食い違ったままになる（#1401）
 /** Reversing an earlier ledger entry with a new one (records.md "The state engine"). */
+import { CHASE_ACTION } from '../../../shared/core/chase'
 import { undoableByAssignee, undoOnlyByAssignee } from '../../../shared/core/core-types'
 import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ACT_TOGETHER_MAX, AskedLimitReached, VERSION_CONFLICT_TEXT, withStep, writeAllOrNone, type PreparedWrite } from './act'
@@ -128,7 +129,7 @@ export function undoing(ctx: EngineContext) {
       const target = found && !movesHiddenTarget(found, shown) ? found : undefined
       if (!target) return refuse('not-found', 'その変更はありません', { code: 'ENTRY_NOT_FOUND' })
       // Sharing an owner-only record is not taken back: the folder's readers may already have seen it.
-      if (target.action === 'create' || target.action === 'undo' || target.changes.some(c => c.field.startsWith('place.'))) {
+      if (target.action === 'create' || target.action === 'undo' || target.action === CHASE_ACTION || target.changes.some(c => c.field.startsWith('place.'))) {
         return bad('This change cannot be undone', 'NOT_UNDOABLE')
       }
       // A change written to, or read from, an outside system: undone here, only ACB's side would go back and the two would

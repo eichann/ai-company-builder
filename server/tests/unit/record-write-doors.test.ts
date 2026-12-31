@@ -25,6 +25,7 @@ const WRITES: Record<string, RegExp> = {
 const DOORS: Record<string, { places: number; asks: true | string }> = {
   [`${ENGINE}/act.ts writeState`]: { places: 1, asks: true },
   [`${ENGINE}/create.ts writeState`]: { places: 1, asks: true },
+  [`${ENGINE}/chase.ts writeState`]: { places: 1, asks: 'core task only, and a core type has no rules (below): the row is made through create, which asks, and this adds chase_* alone' },
   [`${ENGINE}/undo.ts writeState`]: { places: 1, asks: true },
   [`${PLUGINS}/plugin-operations.ts sendAndSettle`]: { places: 1, asks: true },
   [`${PLUGINS}/plugin-operations.ts sendNewRecord`]: { places: 1, asks: 'sendNewRecord asks itself' },

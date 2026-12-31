@@ -1,6 +1,13 @@
 import type Database from 'better-sqlite3'
 import { approvalMoveSql } from '../../../shared/core/approval-machine'
 
+/** One value of a row's fields, null where they cannot be read. */
+const field = (column: string, name: string) => `CASE WHEN json_valid(${column}) THEN json_extract(${column}, '$.${name}') END`
+const chased = (column: string) => `${field(column, 'chase_number')} IS NOT NULL`
+/** The row of this state is a task more than its owner reads (nobody's, or a list: '@members'). */
+const sharedTask = `EXISTS (SELECT 1 FROM records r WHERE r.company_id = NEW.company_id AND r.id = NEW.record_id AND r.type = 'task'
+  AND (r.personal_owner IS NULL OR r.personal_owner = '@members'))`
+
 /**
  * The company map: types, records, links, server values, the ledger, AI tokens, the index (records.md).
  * Part of the one schema run by db/index.ts initDatabase (tables before every migration).
@@ -93,6 +100,25 @@ export const recordSchema = `
       WHEN (SELECT type FROM records WHERE company_id = NEW.company_id AND id = NEW.record_id) = 'approval'
         AND NOT (${approvalMoveSql('OLD.state', 'NEW.state')})
       BEGIN SELECT RAISE(ABORT, 'record_state: an approval request does not move so'); END;
+
+    -- An application whose approval is watched (task \`chase_*\`, shared/core/chase.ts) is its owner's alone for good: its
+    -- place is never changed, it is written only on an owner-only row, and which application it is is written once. A row
+    -- restored or newly inserted before its index row is not judged.
+    CREATE TRIGGER IF NOT EXISTS records_chased_place_v1 BEFORE UPDATE OF scope_id, path, folder, personal_owner ON records
+      WHEN OLD.type = 'task'
+        AND (NEW.scope_id IS NOT OLD.scope_id OR NEW.path IS NOT OLD.path OR NEW.folder IS NOT OLD.folder OR NEW.personal_owner IS NOT OLD.personal_owner)
+        AND EXISTS (SELECT 1 FROM record_state s WHERE s.company_id = OLD.company_id AND s.record_id = OLD.id AND ${chased('s.fields')})
+      BEGIN SELECT RAISE(ABORT, 'records: a chased application stays its owner''s alone'); END;
+    CREATE TRIGGER IF NOT EXISTS record_state_chase_insert_v1 BEFORE INSERT ON record_state
+      WHEN ${chased('NEW.fields')} AND ${sharedTask}
+      BEGIN SELECT RAISE(ABORT, 'record_state: only an owner-only task keeps a chased application'); END;
+    CREATE TRIGGER IF NOT EXISTS record_state_chase_owner_v1 BEFORE UPDATE OF fields ON record_state
+      WHEN ${chased('NEW.fields')} AND ${sharedTask}
+      BEGIN SELECT RAISE(ABORT, 'record_state: only an owner-only task keeps a chased application'); END;
+    CREATE TRIGGER IF NOT EXISTS record_state_chase_fixed_v1 BEFORE UPDATE OF fields ON record_state
+      WHEN ${chased('OLD.fields')} AND (SELECT type FROM records WHERE company_id = NEW.company_id AND id = NEW.record_id) = 'task'
+        AND (${['chase_number', 'chase_page', 'chase_reading', 'chase_same'].map(f => `${field('NEW.fields', f)} IS NOT ${field('OLD.fields', f)}`).join(' OR ')})
+      BEGIN SELECT RAISE(ABORT, 'record_state: which application is chased is written once'); END;
 
     -- The ledger of the state engine (4-3): one row per change, never updated
     -- or deleted; an undo is a new row (reverses_version). version = the

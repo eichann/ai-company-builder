@@ -47,6 +47,10 @@
  * Version 18 (owner decision 2026-11-27, PR C, additive): `set_reviewer` (確かめる人) and `set_when_done` (終わったら)
  * have `ai_on_request: [requested_by]` — the requester's own AI at their request, with their setting on.
  *
+ * Version 19 (owner decision 2026-12-31 「承認の追いかけ」, additive): the fields `chase_*` — one application filed on a site
+ * whose approval the member has the app watch (shared/core/chase.ts) — and `chase`, `who: [system]`: only the server's own
+ * operation writes them (record-engine/chase.ts). No button, AI tool or plugin offers it, in released apps too.
+ *
  * Version 6 (core interfaces, owner decision 2026-11-01 night): the `customer`
  * link is gone — a task reaches its customer through its `bundle` — and a
  * task with no bundle may name its `counterpart` (相手) instead.
@@ -192,7 +196,7 @@ import { aiTurnStates, parseTypeFile, type TypeDefinition, type TypeParseResult 
 export const CORE_TYPE_FILES: Record<string, string> = {
   task: `---
 label: タスク
-version: 18
+version: 19
 implements: [work]
 storage: server
 fields:
@@ -215,6 +219,12 @@ fields:
   basis:        { label: 根拠（議事録の引用）, kind: long_text, source: server }
   similar_to:   { label: 似ている案, kind: record, target: task, source: server }
   apart_by:     { label: 別のものとした人, kind: person, source: server }
+  chase_number:  { label: 申請の番号, kind: text, source: server }
+  chase_page:    { label: 申請を見るページ, kind: text, source: server }
+  chase_reading: { label: 画面の読み方, kind: text, source: server }
+  chase_same:    { label: 同じ申請か見分ける値, kind: text, source: server }
+  chase_state:   { label: 申請の状況, kind: choice, options: [waiting, done, cannot_go_on], option_labels: { waiting: 承認待ち, done: 承認済み, cannot_go_on: 戻されました }, source: server }
+  chase_seen_at: { label: 状況を見た日時, kind: datetime, source: server }
 links:
   files:        { label: 関係するファイル, target: file, cardinality: many }
   related:      { label: 関係するタスク, target: task, cardinality: many }
@@ -255,6 +265,7 @@ actions:
   keep_apart:     { label: 別のもの, from: [proposed], who: [requested_by, dept_manager, admin, link:meeting], args: { apart_by: person }, note: optional }
   retitle:        { label: 件名を直す, from: [todo, in_progress, review, waiting, preparing, declined, awaiting_acceptance, proposed], who: [requested_by, assignee], args: { title: text }, note: optional, ai_on_request: [requested_by, assignee] }
   set_purpose:    { label: 目的を直す, from: [todo, in_progress, review, waiting, preparing, declined, awaiting_acceptance, proposed], who: [requested_by, assignee], args: { purpose: long_text }, note: optional, ai_on_request: [requested_by, assignee] }
+  chase:          { label: 承認を追いかける, who: [system], args: { chase_number: text, chase_page: text, chase_reading: text, chase_same: text, chase_state: choice, chase_seen_at: datetime } }
 ---
 # タスク
 
@@ -714,7 +725,7 @@ export const ACCEPTANCE: Readonly<Record<string, {
  * `migrateCompanyTaskVersion`): the core definition of that version is stored first, then each task's
  * index row says it (no value changes, so no ledger entry).
  */
-export const TASK_VERSION = 18
+export const TASK_VERSION = 19
 
 /**
  * The reply_request version every 返事のお願い is moved to at startup (the `TASK_VERSION` mechanism:

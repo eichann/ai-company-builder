@@ -2,6 +2,7 @@
  * 「部署に出す」: an owner-only or members-only record shared to a folder (records.md "Owner-only
  * records", "Members-only records"); 「招待する」: members added to a members-only record.
  */
+import { CHASED_NOT_SHARED, isChased } from '../../../shared/core/chase'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
@@ -170,6 +171,7 @@ export function sharing(ctx: EngineContext) {
         return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
       }
       const current = stateOf(records, row, def)
+      if (isChased(current.fields)) return conflict(CHASED_NOT_SHARED.error, CHASED_NOT_SHARED.code)
       // A members-only record's assignee / reviewer may be someone other than the member sharing it:
       // they must still read it in its new place (as on create; the place is never named).
       // What it was made from has an audience (its まとまり, its meeting): shared, it takes it — never wider than them.

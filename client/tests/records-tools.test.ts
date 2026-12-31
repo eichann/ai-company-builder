@@ -32,6 +32,8 @@ import { MINUTES_BUNDLE_CHOICE_PART_TYPE, THANKS_WHEN, THANKS_WHEN_EN, minutesFi
 import { autoMinutesFirstMessage } from '../shared/ai-turn-steps/minutes-reading'
 import { aiTurnStepAllowsRecordCall } from '../shared/ai-turn-steps/registry'
 
+import { isSystemOnly } from '../../shared/core/record-types'
+
 const TYPES = coreTypeDefinitions()
 const TASK = TYPES.find(t => t.name === 'task')!
 
@@ -79,7 +81,9 @@ test('the AI\'s record calls carry the record token, never the session; the turn
 test('tools come from the type definitions; a read token gets no state-changing tool; Codex never gets record actions', async () => {
   const act = await createRecordTools((await fakeServer('act').api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)
   const names = act!.specs.map(s => s.name)
-  for (const a of Object.keys(TASK.actions)) assert.ok(names.includes(`task__${a}`), a)
+  // `chase` is the server's own (`who: [system]`): the person's press writes it, never an AI's tool.
+  for (const [a, def] of Object.entries(TASK.actions)) assert.equal(names.includes(`task__${a}`), !isSystemOnly(def.who), a)
+  assert.ok(!names.includes('task__chase'))
   assert.ok(names.includes('records_create'))
 
   const read = await createRecordTools((await fakeServer('read').api.openTurn('co', { conversationId: 'c', agent: 'codex', scope: 'read' }))!)

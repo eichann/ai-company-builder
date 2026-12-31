@@ -227,6 +227,12 @@ recordsRoute.post('/records/item/:recordId/opened', companyMember, async (c) => 
   return answer(c, records.opened(member, c.req.param('recordId')))
 })
 
+// 「承認を追いかける」 (shared/core/chase.ts): the person's own press, so no AI route.
+recordsRoute.post('/records/chase', companyMember, serviceBody, async (c) => {
+  const body = c.var.body
+  return answer(c, recordEngine.chase(c.var.member, humanWith(body), body))
+})
+
 // Owner-only / members-only → a folder's readers (records.md "Owner-only records", "Members-only
 // records"), and adding members to a members-only record: the person's own steps, so no AI route.
 recordsRoute.post('/records/item/:recordId/share', companyMember, serviceBody, async (c) => {

@@ -2,6 +2,7 @@ import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
+import { isChased } from '../../../shared/core/chase'
 import { RECORD_TITLE_CHANGE, SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerValue, type LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
@@ -533,7 +534,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       }
       const narrowed = input.noWiderThan ? narrowerPlace(companyId, row, input.noWiderThan, input.actor.id) : null
       if (narrowed === 'refused') return fail('bad-place')
-      const showing = input.showIn && row.personalOwner !== null && row.personalOwner === input.actor.id
+      const showing = input.showIn && !isChased(now) && row.personalOwner !== null && row.personalOwner === input.actor.id
         && !(input.showIn.folder && findPrivateScope(companyData.forCompany(companyId).scopes.listWithRules(), input.showIn.folder))
         ? { folder: input.showIn.folder || null, personalOwner: null } : null
       const moved = narrowed ?? showing

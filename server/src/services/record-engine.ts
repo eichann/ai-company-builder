@@ -27,6 +27,7 @@
  *   links.ts            interface links, `links.<name>` ledger values, link rows
  *   evidence.ts         what materials / attached versions may name, and what a reader is shown of them
  *   context.ts          what every member-facing operation shares (open, reader, state, tell)
+ *   chase.ts            「承認を追いかける」: the one writer of a task's chase_* fields
  *   create.ts / act.ts / undo.ts / file-links.ts / record-links.ts / share.ts / history.ts
  *                       the member-facing operations
  *   external-writer.ts  results of a connector plugin's exchange (no route reaches it)
@@ -34,6 +35,7 @@
  *   migration-writer.ts records of new types made from an old type's (the operator's move only)
  */
 import { acting } from './record-engine/act'
+import { chasing } from './record-engine/chase'
 import { engineContext } from './record-engine/context'
 import { creating } from './record-engine/create'
 import { fileLinking } from './record-engine/file-links'
@@ -71,8 +73,10 @@ export {
 /** The member-facing engine (records routes, a member's AI): create, act, undo, fileLink, recordLink, share, invite, history, atVersion. */
 export function createRecordEngine(deps: RecordEngineDeps) {
   const ctx = engineContext(deps)
+  const made = creating(ctx)
   return {
-    ...creating(ctx),
+    ...made,
+    ...chasing(ctx, made.create),
     ...acting(ctx),
     ...undoing(ctx),
     ...fileLinking(ctx),

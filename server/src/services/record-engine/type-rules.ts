@@ -4,6 +4,7 @@
  * them: every way a value is written asks here, or is listed with its reason in tests/unit/record-write-doors.test.ts
  * (what came from outside is a copy of what already happened there; moving, sharing and linking change no value).
  */
+import { CHASED_NOT_MADE, isChased } from '../../../shared/core/chase'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
@@ -102,6 +103,8 @@ export function rulesRefusal(records: RecordRepository, w: RuledWrite): ReturnTy
  * transaction.
  */
 export function rulesJudged(records: RecordRepository, w: RuledWrite): { refusal: ReturnType<typeof conflict> | null; skipped: Array<{ rule: string } & WaiverUse> } {
+  // Every create asks here: a やること is never made already chasing, whoever makes it (record-engine/chase.ts writes it after).
+  if (w.before === null && w.type === 'task' && isChased(w.after)) return { refusal: conflict(CHASED_NOT_MADE.error, CHASED_NOT_MADE.code), skipped: [] }
   const def = currentTypes(records).get(w.type)?.definition
   if (def?.unique) { const dup = uniqueRefusal(records, w); if (dup) return { refusal: dup, skipped: [] } }
   if (!def?.rules) return { refusal: null, skipped: [] }

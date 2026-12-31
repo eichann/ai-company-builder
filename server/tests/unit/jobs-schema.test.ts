@@ -21,6 +21,11 @@ const TS = '2026-11-11T00:00:00.000Z'
 const JOB = `job.${'1'.repeat(32)}`
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
+  // shared/core/chase.ts: a chased application's row stays its owner's alone, and which application it is stays.
+  'records_chased_place_v1',
+  'record_state_chase_insert_v1',
+  'record_state_chase_owner_v1',
+  'record_state_chase_fixed_v1',
   // shared/core/approval-machine.ts: an approval request's state moves only as its machine allows.
   'record_state_approval_v1_update',
   // shared/core/ai-run-machine.ts: a run's state and the columns that go with it agree.

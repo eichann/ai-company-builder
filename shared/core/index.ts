@@ -50,6 +50,7 @@
  */
 export * from './paths'
 export * from './names'
+export * from './chase'
 export * from './permissions'
 export * from './reserved-paths'
 export * from './instruction-files'

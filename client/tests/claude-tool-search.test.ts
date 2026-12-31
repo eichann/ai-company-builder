@@ -22,6 +22,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools, recordToolId } from '../electron/records/tools'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { createAppCommandTools } from '../electron/app-commands/tools'
+import { isSystemOnly } from '../../shared/core/record-types'
 
 const TYPES = coreTypeDefinitions()
 const ALWAYS_LOAD = 'anthropic/alwaysLoad'
@@ -77,7 +78,7 @@ test('Claude Code: the app\'s tools are never hidden behind tool search; other t
 
   const { instructions, loaded } = await listed(options.mcpServers.acb_records)
   // What the incident hid: making a やること, the look-ups and the task's own actions.
-  for (const name of ['records_create', 'records_query', 'records_get', 'records_link_file', ...Object.keys(TYPES.find(t => t.name === 'task')!.actions).map(a => `task__${a}`)]) {
+  for (const name of ['records_create', 'records_query', 'records_get', 'records_link_file', ...Object.entries(TYPES.find(t => t.name === 'task')!.actions).filter(([, a]) => !isSystemOnly(a.who)).map(([a]) => `task__${a}`)]) {
     assert.equal(loaded.get(name), true, name)
   }
   const onDemand = records.specs.filter(s => s.onDemand).map(s => s.name)

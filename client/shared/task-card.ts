@@ -177,7 +177,9 @@ const NOT_ON_CARD = new Set(['finish_prep', 'hand_over', 'set_bundle', 'set_tags
   'retitle', 'set_purpose',
   // 「別のもの」 answers 「似ている案があります」 on the meeting's list of proposals (MinutesReview), not here.
   'keep_apart'])
-const FIELDS_SHOWN_ELSEWHERE = new Set(['title', 'due', 'tags', 'prep_summary', 'ok_by', 'ok_note', 'accepted_by', 'purpose', 'similar_to', 'apart_by'])
+const FIELDS_SHOWN_ELSEWHERE = new Set(['title', 'due', 'tags', 'prep_summary', 'ok_by', 'ok_note', 'accepted_by', 'purpose', 'similar_to', 'apart_by',
+  // What the app reads an application's state by (shared/core/chase.ts): nothing a member reads.
+  'chase_reading', 'chase_same'])
 
 /** The one line of a 「見てもらう」 with no file attached (`TaskCardData.noFileHanded`). */
 export const NO_FILE_HANDED_LINE = 'ファイルは添えずに見てもらっています（どの版に OK したかは残りません）'
