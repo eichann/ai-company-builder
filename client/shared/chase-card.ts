@@ -16,7 +16,7 @@ export function readChaseCardRef(data: unknown): ChaseCardRef | undefined {
 
 /** `offer`: waits for the member's press; `needs`: what they must allow before it can count. `done`: entrusted, drawn from the row's own reminders from then on. */
 export type ChaseCardState =
-  | { is: 'offer'; number: string; stateLabel: string; pictures: string[]; offer: ReminderOffer; needs?: ReminderNeed }
+  | { is: 'offer'; title: string; number: string; stateLabel: string; pictures: string[]; offer: ReminderOffer; needs?: ReminderNeed }
   | { is: 'done'; recordId: string }
 
 export const CHASE_CARD = appCardKind({ partType: 'data-chase', idPrefix: 'chase', field: 'chaseCards', read: readChaseCardRef })

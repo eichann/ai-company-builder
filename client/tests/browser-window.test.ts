@@ -341,6 +341,14 @@ test('asked for by the member, a window the AI is done with is closed even where
   assert.equal(w.opened[0].closed, true)
 })
 
+test('a site the member is 使わない on is not opened to be read either', async () => {
+  const w = world()
+  w.browser.policyAnswered('c1', { ...policy(on()), browserLevels: [{ host: site.host, level: 'none' }] } as AgentPolicy)
+  assert.equal(await w.browser.lookWindow('c1', site.host, LOOK, new AbortController().signal), null)
+  assert.equal(w.opened.length, 0)
+  assert.deepEqual(w.browser.usableHosts('c1'), [], 'and the look says it is not allowed (main.ts `registered`)')
+})
+
 test('nothing opens before a valid answer, for an older server without `browser`, or when it is off', () => {
   const w = world()
   assert.equal(w.browser.open('c1', site.host).ok, false, 'no answer yet')

@@ -1252,7 +1252,7 @@ const pageLook = createBrowserLook({
   userId: session.userId,
   context: browserPlans.context,
   stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
-  registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
+  registered: (companyId, host) => browser.usableHosts(companyId).includes(host),
   openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
   windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
   closeDone: (companyId, host) => browser.closeDone(companyId, host),

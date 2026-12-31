@@ -581,7 +581,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     async lookWindow(companyId: string, host: string, path: string, signal: AbortSignal): Promise<LookPage | 'need-login' | 'window-open' | null> {
       const user = deps.userId()
       const site = sitesOf(companyId)?.find(s => s.host === host)
-      if (!user || !site || signal.aborted) return null
+      // 「使わない」 is this member's own level: no window of it is opened, not even to read.
+      if (!user || !site || signal.aborted || notForMember.get(keyOf(user, companyId))?.has(host)) return null
       const existing = openOf(user, companyId, host)
       if (existing && !leftOver(existing)) return 'window-open'
       if (existing) closeWindow(existing)

@@ -18,6 +18,7 @@ import type { ReminderCalls } from '../src/features/browser-plans/api'
 import { ReminderPanel } from '../src/shared/ui/reminders/ReminderPanel'
 import { appCardElement } from '../src/features/chat/appCardViews'
 import { REMINDER_CARD } from '../shared/reminder-card'
+import { CHASE_CARD } from '../shared/chase-card'
 import type { BrowserWriteGetResult, BrowserWriteView } from '../shared/browser-line-writes'
 import type { ReminderCard, ReminderChange, ReminderNeed, ReminderOffer, ReminderOnRecord, ReminderStepShown } from '../shared/reminder-views'
 import type { ReminderTime } from '../../shared/core/entrusted-reminders'
@@ -135,6 +136,22 @@ if (params.get('at') === 'chat') {
   })
 }
 
+/** `?at=chase`: `chase_offer`'s card. The first press finds the server would send something else. */
+function Chase() {
+  return appCardElement({ type: CHASE_CARD.partType, data: { id: 'chase-1', companyId: 'co-preview' } }, 'chase-1')
+}
+if (params.get('at') === 'chase') {
+  let shown = offer(START)
+  installElectronAPI({
+    getChaseCard: async () => ({ is: 'offer', title: '研修の契約', number: 'R-1042', stateLabel: '承認待ち', pictures: [], offer: shown }),
+    actOnRecordReminder: async (_c, _r, act) => {
+      calls.push(act.do)
+      shown = offer({ ...START, waitHours: 24 })
+      return '内容が変わりました。もう一度確かめて、押してください。まだ任せていません。'
+    },
+  })
+}
+
 createRoot(document.getElementById('root')!).render(
-  <main className="min-h-screen bg-bg p-8 text-text"><section className="mx-auto max-w-xl">{params.get('at') === 'record' ? <Record /> : params.get('at') === 'chat' ? <InChat /> : <Card />}</section></main>,
+  <main className="min-h-screen bg-bg p-8 text-text"><section className="mx-auto max-w-xl">{params.get('at') === 'record' ? <Record /> : params.get('at') === 'chase' ? <Chase /> : params.get('at') === 'chat' ? <InChat /> : <Card />}</section></main>,
 )

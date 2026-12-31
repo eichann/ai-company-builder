@@ -224,10 +224,12 @@ describe('見に行った答えで送る', () => {
     expect((await answer({ ...seen('返却', '柏木 みのり'), reading })).json.data.is).toBe('sends')
     // A second device, with its own やること: the same thing is not entrusted twice.
     const plan = planOf(task('er-sakura'), { reading, site: 'site.example' })
-    const shown = await call('er-sakura', 'POST', '/entrusted-reminders-preview', plan)
-    expect(shown.status, JSON.stringify(shown.json)).toBe(200)
-    const second = await call('er-sakura', 'POST', '/entrusted-reminders', { plan, shownHash: shown.json.data.hash, pressId: 'press-second-device' })
+    const second = await call('er-sakura', 'POST', '/entrusted-reminders-preview', plan)
     expect([second.status, second.json.code]).toEqual([409, 'REMINDER_SAME_THING'])
+    // Asked before a やること is made: only shown, never entrusted without one.
+    const unmade = { ...planOf('', { reading, site: 'other.example' }), watched: [] }
+    expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', unmade)).status).toBe(200)
+    expect((await call('er-sakura', 'POST', '/entrusted-reminders', { plan: unmade, shownHash: 'sha256:x', pressId: 'press-unmade' })).status).toBe(400)
   })
 
   it('済んだ・差し戻しと分かれば、送らずに終わる', async () => {

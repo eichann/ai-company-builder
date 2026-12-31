@@ -218,7 +218,7 @@ describe('画面の読み方で任せる催促は、本人の同じ申請に1本
 
   it('別の記録・別の読み方でも2本目は断り、次にすることを言う。止めた後は任せられる', async () => {
     const id = await made(plan)
-    const again = await entrust(second, sakura, 'press-0002')
+    const again = await svc.show(sakura, second)
     expect(again).toMatchObject({ ok: false, refused: 'same_thing' })
     expect(again.ok ? '' : again.say).toContain('任せた催促を見せて')
     value(svc.stop(sakura, id))
@@ -250,6 +250,45 @@ describe('画面の読み方で任せる催促は、本人の同じ申請に1本
       id: 'id-x', userId: kept.userId, pressId: 'press-0009', recordId: 'request-eeeeee', hash: kept.hash, subject: kept.subject, entrustedAt: kept.entrustedAt, content: kept.content!, texts: 1,
     }, [{ from: iso(T0), until: iso(T0 + H) }], [])
     expect(put).toThrow(/UNIQUE/)
+  })
+})
+
+describe('同じ番号を、サイトのある催促と無い催促の2本にしない', () => {
+  const chased = { ...PLAN, recordId: 'request-cccccc', reading: `sha256:${'a'.repeat(64)}`, site: 'site.example' }
+
+  it('申請の時に任せた番号は、相談からは任せられない。止めたら任せられる。断る言葉は次にすることを言う', async () => {
+    const id = await made(PLAN)
+    expect(code(await svc.show(sakura, chased))).toBe('same_thing')
+    const said = await svc.show(sakura, { ...chased, recordId: '', watched: [] })
+    expect(said.ok ? '' : said.say).toContain('［催促を止める］で止めてから')
+    value(svc.stop(sakura, id))
+    expect(code(await entrust(chased, sakura, 'press-0002'))).toBe('ok')
+  })
+
+  it('逆の順も断る。下見の後に先のものが入っても、押しで断る', async () => {
+    const shown = value(await svc.show(sakura, PLAN)).hash
+    await entrust(chased, sakura, 'press-0002')
+    expect(code(await svc.entrust(sakura, PLAN, { shownHash: shown, pressId: 'press-0001' }))).toBe('same_thing')
+  })
+
+  it('番号を後から結ぶ時も同じ', async () => {
+    const id = await made({ ...PLAN, subject: null })
+    await entrust(chased, sakura, 'press-0002')
+    expect(code(svc.setSubject(sakura, id, PLAN.subject!))).toBe('same_thing')
+    expect(row(id).subject).toBeNull()
+  })
+
+  it('サイトの無い催促どうしは、これまでどおり記録ごと', async () => {
+    await made(PLAN)
+    expect(code(await entrust({ ...PLAN, recordId: 'request-dddddd' }, sakura, 'press-0002'))).toBe('ok')
+  })
+
+  it('記録がまだ無い下見は読み方の催促だけ。任せることはできない', async () => {
+    reads = 'gone'
+    const unmade = { ...chased, recordId: '', watched: [] }
+    expect(code(await svc.show(sakura, unmade))).toBe('ok')
+    expect(code(await svc.show(sakura, { ...PLAN, recordId: '', watched: [] }))).toBe('no_record')
+    expect(code(await svc.entrust(sakura, unmade, { shownHash: value(await svc.show(sakura, unmade)).hash, pressId: 'press-0003' }))).toBe('no_record')
   })
 })
 

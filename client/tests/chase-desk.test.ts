@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pointPage } from '../shared/browser-point'
-import { createChaseDesk } from '../electron/features/reminders/chase'
+import { CHASE_DESK_WORDS, createChaseDesk } from '../electron/features/reminders/chase'
 import { chasedInReminders } from '../electron/features/reminders/chased-store'
 import type { RemindersHttp } from '../electron/features/reminders/api'
 import type { ReminderPlan } from '../electron/features/reminders/plan'
@@ -134,9 +134,32 @@ test('the member deleted the やること that was made: the next press makes an
   const w = world()
   const a = await w.offer()
   const preview = w.http.preview
-  w.http.preview = async () => ({ ok: false, code: 'REMINDER_NO_RECORD', say: 'gone' })
+  w.http.preview = async (c, plan) => (plan.recordId ? { ok: false, code: 'REMINDER_NO_RECORD', say: 'gone' } : preview(c, plan))
   assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), 'gone')
   w.http.preview = preview
   assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
   assert.equal(w.made.length, 2)
+})
+
+for (const [when, unmade] of [['before the やること is made', true], ['for the やること made', false]] as const) test(`something else than was shown, ${when}: nothing is entrusted and the new content is shown`, async () => {
+  const w = world()
+  const a = await w.offer()
+  const preview = w.http.preview
+  w.http.preview = async (c, plan) => {
+    const got = await preview(c, plan)
+    return got.ok && !plan.recordId === unmade ? { ok: true, value: { ...got.value, hash: 'sha256:new', rendered: [{ step: 0, member: 'boss', texts: ['別の文'] }] } } : got
+  }
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), CHASE_DESK_WORDS.changed)
+  assert.equal(w.entrusted.length, 0)
+  assert.equal(w.made.length, unmade ? 0 : 1)
+  const shown = w.desk.card('co', a.id)
+  assert.ok(shown?.is === 'offer' && shown.offer.hash === 'sha256:new' && shown.title === '机')
+})
+
+test('a press the server refuses makes no やること', async () => {
+  const w = world()
+  const a = await w.offer()
+  w.http.preview = async () => ({ ok: false, code: 'REMINDER_UNREACHABLE', say: '送る先がありません。' })
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), '送る先がありません。')
+  assert.equal(w.made.length, 0)
 })

@@ -65,7 +65,8 @@ export interface ReminderContent {
   reading?: string
   /**
    * With `reading`, always: the host of the site it is read on. With `subject` it names one thing outside, of which one
-   * member has one reminder in force (a second device, or a second card, gets `same_thing`).
+   * member has one reminder in force (a second device, or a second card, gets `same_thing`); so does a number one of
+   * theirs without a site holds, since nothing says they are two things.
    */
   site?: string
   /**
@@ -262,7 +263,7 @@ export const REMINDER_REFUSALS = {
   // Of whom is not said: it may be a member this one knows nothing of.
   in_force: 'この件の催促は、もう任されています。',
   // Said to its owner alone: nobody is told what another member entrusted.
-  same_thing: 'この申請の催促は、もう任せています。確かめたり止めたりするときは、相談で「任せた催促を見せて」と頼んでください。',
+  same_thing: '同じ番号の催促を、もう任せています。任せ直すときは、相談で「任せた催促を見せて」と頼み、前の催促を［催促を止める］で止めてから、もう一度頼んでください。',
   other_subject: '記録にある番号と違います。どちらが正しいかを確かめてください。',
   bad_subject: '番号を確かめられませんでした。1行で、200 文字までの番号を入れてください。',
   subject_fixed: '催促する物は、任せたあとで別の物に変えられません。',

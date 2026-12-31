@@ -5,6 +5,7 @@
 // A window of the site the AI opened and is done with is put away when the member asks (features/browser/look.ts `asked`).
 //
 // What always holds:
+// - no やること is made for a press the server would refuse;
 // - nothing is kept or entrusted before the person's press, and the press names the hash of what stood on the screen; where the
 //   server would send anything else than was shown, nothing is entrusted and the new content is shown instead;
 // - the AI hands over a number and the reading's name, never a word of what was read, and gets one line back;
@@ -79,6 +80,7 @@ function localPreview(plan: ReminderPlan, everybody: ReadonlyArray<{ id: string;
 }
 /** What a person was shown of it: who gets which words and when. The row's id is not part of it. */
 const shownAs = (p: Preview) => JSON.stringify([
+  p.content.title, p.content.subject,
   p.content.steps.map(s => [s.name, s.asks, s.chosen, s.people.map(x => [x.member, x.seenAs])]),
   p.content.times.map(t => [t.from, t.until]), p.content.waitHours, p.rendered.map(r => [r.step, r.member, r.texts]),
 ])
@@ -164,7 +166,7 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       if (!h || h.companyId !== companyId || h.userId !== deps.userId()) return null
       if (h.recordId) return { is: 'done', recordId: h.recordId }
       const offer: ReminderOffer = offerOf(h.preview, { via: deps.service.name, on: true, members: h.members, ownTexts: true, namesNoOne: false })
-      return { is: 'offer', number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer, ...(h.needs ? { needs: h.needs } : {}) }
+      return { is: 'offer', title: h.ask.title, number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer, ...(h.needs ? { needs: h.needs } : {}) }
     },
 
     revise(companyId: string, id: string, hash: string, change: ReminderChange): string | null {
@@ -189,21 +191,27 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       const mine = () => !!h && h.userId === deps.userId()
       if (!h || !mine() || h.companyId !== companyId || h.preview.hash !== hash) return W.gone
       if (h.recordId) return null
+      /** What the server would send now, only while it is what stood on the screen; else why the press does not count. */
+      const asShown = async (plan: ReminderPlan): Promise<Preview | string> => {
+        const a = await deps.http.preview(companyId, plan)
+        h.needs = a.ok ? null : needOf(a.code)
+        if (!a.ok && a.code === 'REMINDER_NO_RECORD') deps.store.forget(companyId, { number: h.number, site: plan.site! })
+        if (!a.ok) return a.say ?? W.failed
+        if (!mine() || h.preview.hash !== hash) return W.gone
+        if (shownAs(a.value) === shownAs(h.preview)) return a.value
+        h.preview = a.value
+        return W.changed
+      }
+      // Asked before the やること is made: one refused leaves nothing behind.
+      const before = await asShown(h.plan)
+      if (typeof before === 'string') return before
       const row = await deps.store.keep(companyId, { title: h.ask.title, number: h.number, site: h.plan.site! })
       if (!row.ok) return row.say ?? W.failed
       if ('already' in row.value) return W.already
       const plan = { ...h.plan, recordId: row.value.recordId }
-      const a = await deps.http.preview(companyId, plan)
-      h.needs = a.ok ? null : needOf(a.code)
-      if (!a.ok && a.code === 'REMINDER_NO_RECORD') deps.store.forget(companyId, { number: h.number, site: h.plan.site! })
-      if (!a.ok) return a.say ?? W.failed
-      if (!mine() || h.preview.hash !== hash) return W.gone
-      if (shownAs(a.value) !== shownAs(h.preview)) {
-        h.preview = a.value
-        h.plan = plan
-        return W.changed
-      }
-      const press = { plan, shownHash: a.value.hash, pressId: h.pressId }
+      const a = await asShown(plan)
+      if (typeof a === 'string') return a
+      const press = { plan, shownHash: a.hash, pressId: h.pressId }
       const first = await deps.http.entrust(companyId, press)
       const got = !first.ok && first.code === null ? await deps.http.entrust(companyId, press) : first
       h.needs = got.ok ? null : needOf(got.code)
