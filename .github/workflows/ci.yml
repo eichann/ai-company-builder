@@ -502,6 +502,11 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # actions and pull-requests: read for the owner's exception label and when this run was made (below).
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -567,3 +572,18 @@ jobs:
         run: |
           npx tsx tests/helpers/service-areas.ts --base "${{ steps.base.outputs.sha }}"
           npx tsx tests/helpers/concepts.ts --base "${{ steps.base.outputs.sha }}"
+      # Every exception list and baseline (shared/guardrails/exceptions.json) holds no more than on the base,
+      # unless the owner put the label `exception-approved` on the pull request after its latest push and re-ran
+      # this job. The base's copy of the counting judges, so a change to it does not judge itself. Pull requests
+      # only: what the owner approved there must not turn main red.
+      - name: Exception lists do not grow without the owner's label
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node --test shared/guardrails/exceptions-checks.mjs
+          judge=shared/guardrails/exceptions-base.mjs
+          git show "$BASE:shared/guardrails/exceptions.mjs" > "$judge" 2>/dev/null || judge=shared/guardrails/exceptions.mjs
+          node "$judge" --root . --base "$BASE"
