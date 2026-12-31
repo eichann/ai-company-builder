@@ -54,7 +54,6 @@ import { nodePluginTrustCrypto } from '../adapters/plugin-trust-crypto'
 import { createPluginRoleService } from '../services/plugins'
 import { type OperationRoleHolds, type RunStepOf } from '../services/plugins'
 import { createPluginStepService } from '../services/plugins'
-import { createStepSends } from '../services/plugins/step-sends'
 import { skillsTakenBySetWatches } from '../services/job-set-watch'
 import type { PluginShelf } from '../services/plugins'
 import { hasFullAccess, type Member } from '../services/access'
@@ -369,6 +368,5 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock, usesPlugin: deps.usesPlugin })
   // 「見込みの金額はまとめて承認」: the company's setting per money field, read by the batch cards (approvals area).
   const pluginMoneyBatches = createPluginMoneyBatches({ companyData: deps.companyData, clock: deps.clock, ids: deps.ids, shelf: deps.pluginShelf })
-  const stepSends = createStepSends({ companyData: deps.companyData, shelf: deps.pluginShelf })
-  return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust, pluginMoneyBatches, stepSends }
+  return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust, pluginMoneyBatches }
 }

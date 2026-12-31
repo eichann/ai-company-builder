@@ -64,6 +64,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep, runClaimedIn, stepOf } from '../plugin-operation-checks'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
+import { createStepSends } from './step-sends'
 import { createStepArrivals, type InstalledArrivalStep, type StepArrivalDeps } from './step-arrivals'
 import { recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
@@ -1074,6 +1075,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     },
 
     siteWorkFor,
+    /** What the steps say about sending on a site, for the frames' start and permit (step-sends.ts). */
+    sends: createStepSends({ companyData, shelf }),
 
     /**
      * POST /me/plugin-steps/results { conversationId, runId, result } — the app tells how the work on a site ended, once the

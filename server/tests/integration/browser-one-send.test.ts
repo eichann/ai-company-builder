@@ -375,6 +375,20 @@ describe('a Skill a step names sends only from that step\'s consultation', () =>
     await (trial as Run).end()
   })
 
+  it('a run already open when a step comes to name its Skill sends nothing', async () => {
+    const boss = member('os-owner', 'owner')
+    const enabled = (on: boolean) => services.plugins.setEnabled(boss, PLUGIN, { enabled: on })
+    expect((await enabled(false)).ok).toBe(true)
+    let r: Run
+    try {
+      r = await run(sato.userId, 'conv-ordinary')
+    } finally {
+      expect((await enabled(true)).ok).toBe(true)
+    }
+    expect((await r.send()).code).toBe('BROWSER_SKILL_STEP_ONLY')
+    await r.end()
+  })
+
   it('a company with the plugin turned off sends as before', async () => {
     const boss = member('os-owner', 'owner')
     expect((await services.plugins.setEnabled(boss, PLUGIN, { enabled: false })).ok).toBe(true)

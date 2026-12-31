@@ -11,9 +11,8 @@
 import { isStateStep, type PluginStep } from '../../../shared/core/plugin-declaration'
 import { PLUGIN_CONTRACT_V2 } from '../../../shared/core/plugins'
 import { parseBrowserSkillPath } from '../../../shared/core/browser-skill'
+import type { BrowserSendRules } from '../../ports/browser-frames'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { Member } from '../access'
-import type { BrowserSendRules } from '../browser-frames'
 import type { PluginShelf } from './plugin-shelf'
 
 export function createStepSends(deps: { companyData: CompanyDataSource; shelf: Pick<PluginShelf, 'find'> }): BrowserSendRules {
@@ -27,7 +26,7 @@ export function createStepSends(deps: { companyData: CompanyDataSource; shelf: P
     })
   }
   /** The step the member's consultation was started from, with the record it works for; null: an ordinary consultation. */
-  function stepOfConsultation(member: Member, conversationId: string | null) {
+  function stepOfConsultation(member: { companyId: string; userId: string }, conversationId: string | null) {
     if (conversationId === null) return null
     const bound = deps.companyData.forCompany(member.companyId).pluginSteps.consultationStep(member.userId, conversationId)
     const step = bound && installedSteps(member.companyId).find(s => s.pluginId === bound.pluginId && s.name === bound.step)?.step

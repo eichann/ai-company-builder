@@ -173,6 +173,14 @@ export interface FrameRunStepWork extends FrameRunStep {
   writes: Array<{ state: FrameWriteState; target: string | null; account: string | null; confirmed: 'done' | 'not_done' | null }>
 }
 
+/** What the company's business steps say about sending, asked by the frames service (the rules: services/plugins/step-sends.ts). */
+export interface BrowserSendRules {
+  /** A company Skill that a business step names, asked for outside a consultation started from such a step. */
+  onlyFromItsStep(member: { companyId: string; userId: string }, conversationId: string | null, skill: string): boolean
+  /** Another work of the same record's step already sent to this destination, or may have (asked inside the permit's transaction). */
+  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string): boolean
+}
+
 export interface BrowserFrameRepository {
   /** Mark a run for a step (only at its start: the trigger). */
   insertRunStep(runId: string, mark: FrameRunStep, createdAt: string): void

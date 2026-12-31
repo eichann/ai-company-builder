@@ -85,7 +85,7 @@ import type { TokenDigest } from '../ports/key-broker'
 import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
 import { createBrowserRequests } from './browser-requests'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
-import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameRunStep, FrameWriteRow } from '../ports/browser-frames'
+import type { BrowserFrameRepository, BrowserSendRules, FramePressRow, FrameRow, FrameRunRow, FrameRunStep, FrameWriteRow } from '../ports/browser-frames'
 import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserDraftTrialResult, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -100,14 +100,6 @@ import { browserSkillStepsSeal, browserSkillStepsText, type BrowserSkillStepsSea
 import { isBrowserSkillDraftId, type BrowserSkillDraftService } from './browser-skill-drafts'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { logCode, logError, logId, safeLog, type SafeLog } from '../lib/error-log'
-
-/** What the company's business steps say about sending (services/plugins/step-sends.ts holds the rules). */
-export interface BrowserSendRules {
-  /** A company Skill that a business step names, asked for outside a consultation started from such a step. */
-  onlyFromItsStep(member: Member, conversationId: string | null, skill: string): boolean
-  /** Another work of the same record's step already sent to this destination, or may have (asked inside the permit's transaction). */
-  sentBefore(member: Member, run: { id: string; conversationId: string | null; host: string }, target: string): boolean
-}
 
 export interface BrowserFrameDeps {
   companyData: CompanyDataSource
@@ -1081,6 +1073,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         }
         // Once per record, step and destination, whoever sends (another work's: this run's own count is its frame's `max`).
         // Here, beside the ledger row's insert, so two works cannot both pass. Nothing is taken and the run goes on.
+        // Asked again here: the step may have named the Skill after the run started.
+        if (run.source === 'skill' && deps.sendRules?.onlyFromItsStep(member, run.conversationId, run.skill as string)) {
+          return refuse('conflict', W.stepOnly, { code: 'BROWSER_SKILL_STEP_ONLY' })
+        }
         if (deps.sendRules?.sentBefore(member, run, target)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
