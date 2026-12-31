@@ -184,17 +184,19 @@ export function grownBetween(base, head, root = HERE) {
  * The owner's mark: the label is on the pull request now, and was last put there after this CI run was made,
  * that is after the latest push (re-running a failed job keeps the run's creation time). Server times only.
  */
-export function approvalStands({ labels, events, runCreatedAt }) {
-  if (!labels.includes(APPROVAL_LABEL) || !runCreatedAt) return false
-  const at = events.filter(e => e.event === 'labeled' && e.label?.name === APPROVAL_LABEL).map(e => e.created_at).sort().at(-1)
-  return !!at && Date.parse(at) > Date.parse(runCreatedAt)
+export function approvalStands({ labels, events, runCreatedAt, owner }) {
+  if (!labels.includes(APPROVAL_LABEL) || !runCreatedAt || !owner) return false
+  const last = events.filter(e => e.event === 'labeled' && e.label?.name === APPROVAL_LABEL)
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1)
+  return !!last && last.actor?.login === owner && Date.parse(last.created_at) > Date.parse(runCreatedAt)
 }
 
 function approvedOnGitHub(env) {
-  const { GITHUB_REPOSITORY: repo, PR_NUMBER: pr, GITHUB_RUN_ID: run } = env
+  const { GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_OWNER: owner, PR_NUMBER: pr, GITHUB_RUN_ID: run } = env
   if (!repo || !pr || !run) return false
   const api = (...args) => JSON.parse(execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
   return approvalStands({
+    owner,
     labels: api(`repos/${repo}/issues/${pr}/labels?per_page=100`).map(l => l.name),
     events: api('--paginate', '--slurp', `repos/${repo}/issues/${pr}/events?per_page=100`).flat(),
     runCreatedAt: api(`repos/${repo}/actions/runs/${run}`).created_at,

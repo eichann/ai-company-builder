@@ -62,14 +62,15 @@ test('書き出していない一覧は数えられないとして落ちる（�
 })
 
 test('オーナーのラベルは、最後の push より後に付けた時だけ効く', () => {
-  const labeled = at => ({ event: 'labeled', label: { name: APPROVAL_LABEL }, created_at: at })
+  const labeled = (at, login = 'owner-login') => ({ event: 'labeled', label: { name: APPROVAL_LABEL }, actor: { login }, created_at: at })
   const runCreatedAt = '2026-12-31T10:00:00Z'
-  const stands = (labels, events) => approvalStands({ labels, events, runCreatedAt })
+  const stands = (labels, events) => approvalStands({ labels, events, runCreatedAt, owner: 'owner-login' })
   assert.equal(stands([APPROVAL_LABEL], [labeled('2026-12-31T11:00:00Z')]), true)
   assert.equal(stands([APPROVAL_LABEL], [labeled('2026-12-31T09:00:00Z')]), false)
   assert.equal(stands([APPROVAL_LABEL], [labeled('2026-12-31T11:00:00Z'), labeled('2026-12-31T09:00:00Z')]), true)
   assert.equal(stands([], [labeled('2026-12-31T11:00:00Z')]), false)
   assert.equal(stands([APPROVAL_LABEL], []), false)
+  assert.equal(stands([APPROVAL_LABEL], [labeled('2026-12-31T11:00:00Z', 'someone-else')]), false)
 })
 
 test('実際の git で、例外を1行足した変更は CLI が落とし、基準が読めない時も落ちる', () => {
