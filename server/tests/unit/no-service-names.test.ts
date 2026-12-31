@@ -4,23 +4,16 @@
  * `ports`, `lib`, `shared/core` or `shared/types` — not in a condition, a sentence for members or a comment. How a service speaks
  * goes in its declaration or one adapter behind a port (`adapters/`, which only the composition root
  * imports); a member reads its display name (`services/outside-words.ts`); a feature asks a capability.
- * The rule and the matching are `shared/testing/service-names.ts`; the app's half is
+ * The rule, the scanned folders and the matching are `shared/testing/service-names.ts`; the app's half is
  * `client/tests/no-service-names.test.ts`.
  */
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'path'
-import { serviceNameMentions, serviceNameProblems, sourceFilesUnder } from '../../shared/testing/service-names'
+import {
+  SERVER_SCOPE, scopeFiles, serviceNameMentions, serviceNameProblems, vendorBaseline, vendorCounts, vendorMentions, vendorProblems,
+} from '../../shared/testing/service-names'
 
 const ROOT = resolve(__dirname, '../../..')
-const SCANNED = ['server/src/services', 'server/src/routes', 'server/src/ports', 'server/src/lib', 'shared/core', 'shared/types']
-
-/** Places that name services by what they are, each with its reason. */
-const ALLOWED: Record<string, string> = {
-  // The key broker's built-in services: the one list of services ACB knows how to send a key to
-  // (their label is the display name the rest of the core reads).
-  'shared/core/key-broker.ts': 'the built-in key-broker services',
-}
-
 /**
  * Mentions from before the rule (2026-12-01), per file: this list only shrinks. A file whose count
  * went down must be lowered here, so it cannot grow back.
@@ -63,8 +56,34 @@ describe('the core names no outside service', () => {
   })
 
   it('server/src/services, routes, ports, lib, shared/core and shared/types name none (beyond the allowed and the known list)', () => {
-    const files = SCANNED.flatMap(d => sourceFilesUnder(resolve(ROOT, d)))
+    const files = scopeFiles(ROOT, SERVER_SCOPE)
     expect(files.length).toBeGreaterThan(100)
-    expect(serviceNameProblems(ROOT, files, ALLOWED, KNOWN)).toEqual([])
+    expect(serviceNameProblems(ROOT, files, SERVER_SCOPE.allowed, KNOWN)).toEqual([])
+  })
+
+  it('finds Google, Gmail, Slack and Microsoft in any naming style, and Teams only where it is not the ordinary word', () => {
+    const found = vendorMentions([
+      `'https://www.googleapis.com/x' GOOGLE_SCOPE GmailClient postToSlack`,
+      `Microsoft OneDrive sharePointSite OUTLOOK_HOST msTeams ms-teams MS_TEAMS Teams TeamsChat TEAMS_HOST 'teams'`,
+      `other teams; const teams = [teamId]; const slackness = googled`,
+    ].join('\n'))
+    expect(found.google).toEqual(['googleapis', 'GOOGLE'])
+    expect(found.gmail).toEqual(['Gmail'])
+    expect(found.slack).toEqual(['Slack'])
+    expect(found.microsoft).toEqual(['Microsoft', 'OneDrive', 'sharePoint', 'OUTLOOK', 'msTeams', 'ms-teams', 'MS_TEAMS', 'Teams', 'Teams', 'TEAMS', 'teams'])
+  })
+
+  it('fails on a new mention, on a mention swapped for another service, and until a removed one leaves the baseline', () => {
+    const base = { 'a.ts': { google: 2 } }
+    expect(vendorProblems({ 'a.ts': { google: 2 } }, base)).toEqual([])
+    expect(vendorProblems({ 'a.ts': { google: 3 } }, base)).toHaveLength(1)
+    expect(vendorProblems({ 'a.ts': { google: 2 }, 'new.ts': { microsoft: 1 } }, base)).toHaveLength(1)
+    expect(vendorProblems({ 'a.ts': { google: 1, slack: 1 } }, base)).toHaveLength(2)
+    expect(vendorProblems({ 'a.ts': { google: 1 } }, base)).toHaveLength(1)
+    expect(vendorProblems({}, base)).toHaveLength(1)
+  })
+
+  it('the same places name Google, Slack and Microsoft only as often as the baseline, which only shrinks', () => {
+    expect(vendorProblems(vendorCounts(ROOT, SERVER_SCOPE), vendorBaseline(ROOT, SERVER_SCOPE))).toEqual([])
   })
 })
