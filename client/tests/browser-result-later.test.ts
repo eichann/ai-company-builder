@@ -86,7 +86,7 @@ async function run(yaml: string, w: { method: string; path: string; type: string
     frameReport: async () => ({ kind: 'ok', value: { outcome: 'applied', run: server } satisfies BrowserFrameReportAnswer }),
   }
   const writer = createFrameWriter({
-    companyId: 'co-1', runId: server.runId, host: server.host, frames: view, going: () => true, stepsSoFar: () => 0, api,
+    companyId: 'co-1', runId: server.runId, host: server.host, frames: view, going: () => true, stopped: () => false, stepsSoFar: () => 0, api,
     promise: () => ({ state: () => browserPromiseState(promise, []), digest, ask: async () => 'denied' as const }),
     press: () => ({ sha256Hex: sha, ask: async (q) => { seen.push(q.items); return { kind: 'pressed' as const, seq: 1 } } }),
   })

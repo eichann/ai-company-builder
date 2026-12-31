@@ -59,6 +59,11 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
    */
   dismissDialogs?: boolean
   /**
+   * A file chooser the page opened (never a dialog of this computer): true when the app takes it to put a stand-in there
+   * (`BrowserBrowseSurface.attach`, right after its own press). Anything else is refused.
+   */
+  onFileChooser?: (backendNodeId: number) => boolean
+  /**
    * Told of each dialog before it is answered (its kind and text as the page wrote them), so the operator hears of it ("What
    * a press did"), and the page (`on`) whose dialog it is. True: OK — taken for a `confirm` only; anything else dismisses it.
    * An OK permits no write: the page's writes are held as ever.
@@ -68,8 +73,11 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
   readAfterOk?: BrowserReadDecider
   /** No write of that page is held any more. */
   heldOver?: (contents: Page) => void
-  /** Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote. */
-  onPageWrite?: () => void
+  /**
+   * Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote.
+   * `file`: it carries a file the page holds on disk (an element Chromium left without its bytes).
+   */
+  onPageWrite?: (file: boolean) => void
   /**
    * A write run (step ⑤b; agent-browser.md "Writes within frames, in the app"): every write the page makes is held — never
    * continued — and handed to `hooks.holdWrite` with `send`, the window's one way to send exactly that request once through
@@ -236,7 +244,8 @@ export function createPageDebugger<Page extends GatedPage>(
     }
     // The operator's window tools: a file chooser never opens a dialog of this computer (intercepted, refused).
     if (method === 'Page.fileChooserOpened') {
-      if (owner.holder() === 'ai' && gate?.dismissDialogs) refuse(state, hostForLog(contents.getURL()), 'file-chooser')
+      const taken = owner.holder() === 'ai' && typeof params.backendNodeId === 'number' && gate?.onFileChooser?.(params.backendNodeId) === true
+      if (!taken && owner.holder() === 'ai' && gate?.dismissDialogs) refuse(state, hostForLog(contents.getURL()), 'file-chooser')
       return
     }
     if (method !== 'Fetch.requestPaused') { onRecording(method, params); return }
@@ -258,7 +267,7 @@ export function createPageDebugger<Page extends GatedPage>(
       return
     }
     // A write run (step ⑤b): the page's write is held, never continued; the run decides, main sends it once or not at all.
-    if (state.mode === 'ai' && !isReadMethod(request.method)) { try { gate?.onPageWrite?.() } catch { /* changes nothing */ } }
+    if (state.mode === 'ai' && !isReadMethod(request.method)) { try { gate?.onPageWrite?.(request.postDataEntries?.some(e => typeof e.bytes !== 'string') === true) } catch { /* changes nothing */ } }
     const hold = state.site && state.mode === 'ai' && gate?.hold
     if (hold && !isReadMethod(request.method)) {
       // Parked first, before anything is awaited: the page's request is pointed at an address that never connects

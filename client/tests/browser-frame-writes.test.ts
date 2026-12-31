@@ -33,7 +33,8 @@ import {
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
 import { createLookAgain, LOOK_AGAIN_AT_MS } from '../electron/features/browser/look-again'
-import { stillBefore, workEndAfterRefusals, workBusinessOf, type AfterReadResult } from '../shared/browser-work-outcome'
+import type { BrowserRunWriteOutcome } from '../../shared/core/browser-run-log'
+import { stillBefore, workEndAfterRefusals, workBusinessOf, workOutcomeOf, type AfterReadResult } from '../shared/browser-work-outcome'
 import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
@@ -58,7 +59,7 @@ import { BROWSER_WRITE_CARD_WORDS, readBrowserWriteView, type BrowserWriteView }
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_STOP_WORDS, draftFixMessage, readFixDraft } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
-import type { AttachedFile } from '../shared/browser-attach'
+import { ATTACH_NONE_LINE, type AttachedFile } from '../shared/browser-attach'
 
 const HOST = 'shop.example.test'
 const COMPANY = 'company-1'
@@ -279,14 +280,103 @@ function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promis
     async frameReport(_c, _r, body) { calls.push(`report ${body.write} ${body.result}${body.created !== undefined ? ` created=${body.created}` : ''}`); return over.report ? over.report() : { kind: 'ok', value: {} } },
   }
   let going = true
+  let stopped = false
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stopped: () => stopped, stepsSoFar: () => 0,
     ...(over.thisTime ? { thisTime: over.thisTime } : {}), ...(over.readAgain ? { readAgain: over.readAgain } : {}),
   })
-  return { writer, calls, stop: () => { going = false } }
+  return { writer, calls, stop: () => { going = false }, press: () => { stopped = true } }
 }
 
 const ok201 = () => ({ status: 201, body: '{"id":4242}', headers: [['content-type', 'application/json'], ['Set-Cookie', 'rotated=1'], ['set-cookie', 'other=2']] as Array<[string, string]> })
+
+/** A held multipart write carrying a file element, as the window gives it; `bodies`: what was built and sent. */
+function heldFile(field: string, bodies: Uint8Array[], query = ''): HeldPageWrite {
+  const boundary = 'b1'
+  const enc = (t: string) => new TextEncoder().encode(t)
+  return {
+    page: { headings: async () => new Map([[field, { heading: '書類', secret: false }]]), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => null },
+    method: 'POST', url: `https://${HOST}/coupons${query}`, contentType: `multipart/form-data; boundary=${boundary}`,
+    body: { kind: 'parts', parts: [{ kind: 'bytes', bytes: enc(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="a.pdf"\r\n\r\n`) }, { kind: 'file' }, { kind: 'bytes', bytes: enc(`\r\n--${boundary}--\r\n`) }] },
+    async send(steps: BrowserWriteSteps, built?: Uint8Array) {
+      if (!(await steps.ready()) || !steps.beforeSend() || !built) return { sent: false, stage: 'ready' }
+      bodies.push(built)
+      return { sent: true, answer: { status: 201, body: '{}', headers: [], bytes: new Uint8Array() } }
+    },
+  }
+}
+
+test('a run started for files sends one from a field nobody declared, under the page\'s name for it, with the person\'s press of the card that shows it', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  for (const anyFile of [true, false]) {
+    const asked: Array<{ items: Array<{ label: string; value: string }> }> = []
+    const permits: Array<{ files?: unknown; press?: unknown }> = []
+    const bodies: Uint8Array[] = []
+    const writer = createFrameWriter({
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+      frames: [frame({ confirm: 'person', showAll: true, ...(anyFile ? { anyFile: true } : {}) })],
+      api: { async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+      promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+      press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async q => { asked.push(q); return { kind: 'pressed', seq: 1 } } }),
+      // The file went into the field `doc`; the page sends it as `renamed_by_page`.
+      attachments: () => new Map([['doc', file]]),
+    })
+    const answer = await writer.hold(heldFile('renamed_by_page', bodies))
+    if (!anyFile) {
+      assert.equal(answer.kind, 'fail')
+      assert.deepEqual([asked, permits, bodies], [[], [], []])
+      continue
+    }
+    assert.equal(answer.kind, 'fulfill', JSON.stringify(writer.records()))
+    assert.deepEqual(permits.map(p => [p.files, p.press !== undefined]), [[{ renamed_by_page: `sha256:${file.sha256}` }, true]])
+    const row = asked[0].items.find(i => i.label === '書類')
+    assert.match(row?.value ?? '', /^請求書\.pdf\n.*「営業」から.*\nご自分で選んだのと同じように/s, JSON.stringify(asked[0].items))
+    assert.match(row?.value ?? '', /\nファイルを入れた欄とは違う欄で送ります（欄の名前：renamed_by_page）。/)
+    assert.ok(!asked[0].items.some(i => i.value === ATTACH_NONE_LINE))
+    assert.equal(bodies.length, 1)
+  }
+})
+
+test('in a work that carries files, the card of a send that holds none says so; a work with no files says nothing', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  // A drop the page ignored, or a file it turned into text of its own: the write is an ordinary one.
+  for (const carries of [true, false]) {
+    const asked: Array<{ items: Array<{ label: string; value: string }> }> = []
+    const site: Site = { requests: [], answer: ok201 }
+    const writer = createFrameWriter({
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+      frames: [frame({ confirm: 'person', showAll: true })],
+      api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+      promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+      press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async q => { asked.push(q); return { kind: 'pressed', seq: 1 } } }),
+      ...(carries ? { attachments: () => new Map([['doc', file]]) } : {}),
+    })
+    await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
+    assert.equal(asked.length, 1, JSON.stringify(writer.records()))
+    assert.deepEqual(asked[0].items.filter(i => i.value === ATTACH_NONE_LINE).length, carries ? 1 : 0, JSON.stringify(asked[0].items))
+  }
+})
+
+test('in a company Skill\'s run a file goes only under a field the written target declares: not renamed, not to another target', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  const bodies: Uint8Array[] = []
+  const permits: unknown[] = []
+  const run = async (frames: Parameters<typeof createFrameWriter>[0]['frames'], sent: string) => {
+    const writer = createFrameWriter({
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0, frames,
+      api: { async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+      promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+      press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async () => ({ kind: 'pressed', seq: 1 }) }),
+      attachments: () => new Map([['doc', file]]),
+    })
+    return (await writer.hold(heldFile(sent, bodies))).kind
+  }
+  const declared = { confirm: 'person' as const, files: { doc: '書類' } }
+  assert.equal(await run([frame(declared)], 'renamed_by_page'), 'fail')
+  // Declared for one target of the run, sent to another.
+  assert.equal(await run([frame({ ...declared, frame: 1, path: '/other' }), frame({ frame: 2, confirm: 'person' })], 'doc'), 'fail')
+  assert.deepEqual([permits, bodies], [[], []])
+})
 
 test('a write outside the frames, with a file or past the frame\'s max is refused: never asked for, never sent', async () => {
   const site: Site = { requests: [], answer: ok201 }
@@ -544,6 +634,23 @@ test('why a run stopped after a write was refused as outside the frames: the ref
   assert.deepEqual(workEndAfterRefusals({ kind: 'unknown' }, ['refused']), { kind: 'unknown' })
 })
 
+test('a send the person did not press is theirs, never 「承認した範囲に合わなかった」: nothing reached the site, so the run ends as not approved (real AI, ［やめる］ on a file send)', () => {
+  const end = (outcomes: ReadonlyArray<readonly [BrowserRunWriteOutcome, string?]>, stop: 'blocked' | 'not-found' = 'blocked') => workOutcomeOf({
+    writes: outcomes.map(([outcome, why]) => ({ line: 'POST /a', outcome, path: null, ...(why ? { why } : {}) })),
+    ran: { kind: 'answer', answer: { do: 'stop', why: stop } }, inDoubt: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [],
+  }).end
+  for (const why of ['not-pressed', 'not-allowed']) {
+    assert.deepEqual(end([['refused', why]]), { kind: 'stopped', why: 'not-approved', nothingReached: true })
+    // The page tried again, or saves by itself besides: still their answer.
+    assert.deepEqual(end([['refused', why], ['refused', 'outside']]), { kind: 'stopped', why: 'not-approved', nothingReached: true })
+  }
+  // An earlier send of the run reached the site: "nothing was written" would be untrue, so the operator's reason stays.
+  assert.deepEqual(end([['done'], ['refused', 'not-pressed']]), { kind: 'stopped', why: 'blocked' })
+  // What the app itself refused is told as before, and the operator's own reason stands.
+  assert.deepEqual(end([['refused', 'outside']]), { kind: 'stopped', why: 'refused', nothingReached: true })
+  assert.deepEqual(end([['refused', 'not-pressed']], 'not-found'), { kind: 'stopped', why: 'not-found', nothingReached: true })
+})
+
 // ── The write task wired in main ────────────────────────────────────────────────────────────────────────────────────
 
 function snapshot(extra = '', signIn = false, file = false): BrowserPageSnapshot {
@@ -667,7 +774,7 @@ interface WorkWorld {
   onTrialCheck?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
   /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
   files?: string[]
-  attachments?: (companyId: string, companyRoot: string | null) => RunAttachments
+  attachments?: (companyId: string, companyRoot: string | null, run: { unreviewed: boolean }) => RunAttachments
   /** What the window was told to type, in order. */
   typed: string[]
   /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
@@ -2822,7 +2929,7 @@ test('targets: an open segment this run made, or one the person allowed, goes wi
     async frameReport() { return { kind: 'ok', value: {} } },
   }
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, api, going: () => true, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, api, going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [frame({ frame: 1, path: '/plans', max: 1, left: 1 }), frame({ frame: 2, path: '/plans/{n}/items', max: 4, left: 4 })],
     promise: () => ({
       state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, added), digest,
@@ -2874,7 +2981,7 @@ test('sent is not done: a refused write is "not saved" only when its address, re
     const reports: Array<{ result: string; checked?: string }> = []
     const site: Site = { requests: [], answer: () => ({ status: 422, body: '{}' }) }
     const writer = createFrameWriter({
-      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stepsSoFar: () => 0, frames: [frame({ max: 2, left: 2 })],
+      companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0, frames: [frame({ max: 2, left: 2 })],
       api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport(_c, _r, body) { reports.push(body); return { kind: 'ok', value: {} } } },
       readAgain: async () => readAgain,
       promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
@@ -3197,7 +3304,7 @@ test('the page after a send speaks only for a send answered before the look bega
       async framePermit() { return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: '', validMs: 5000 } } as BrowserLinesAnswer },
       async frameReport(_c: string, _r: string, body: { result: string }) { calls.push(body.result); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     } as unknown as FrameWritesApi
-    const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })], api, going: () => true, stepsSoFar: () => 0, lookedAfter: async () => now })
+    const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })], api, going: () => true, stopped: () => false, stepsSoFar: () => 0, lookedAfter: async () => now })
     return { calls, site, writer, save: (path = '/coupons') => writer.hold(held(site, 'POST', path, FORM, 'name=a')) }
   }
   const { calls, writer, save } = world()
@@ -3779,7 +3886,7 @@ test('looking at the site\'s account fails: that is unreadable, never the same a
   const site: Site = { requests: [], answer: ok201 }
   let permits = 0
   const writer = createFrameWriter({
-    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 1, left: 1 })], going: () => true, stepsSoFar: () => 0,
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 1, left: 1 })], going: () => true, stopped: () => false, stepsSoFar: () => 0,
     api: { framePermit: async () => { permits++; return { kind: 'no-answer' } }, frameReport: async () => ({ kind: 'ok', value: {} }) },
     accountStop: async () => { throw new Error('gone') },
   })
@@ -4006,7 +4113,7 @@ test('事前テスト: a second write held while the check is asked is never jud
   const writer = createFrameWriter({
     companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })],
     api: { framePermit: async () => ({ kind: 'no-answer' }), frameReport: async () => ({ kind: 'ok', value: {} }) },
-    going: () => true, stepsSoFar: () => 0,
+    going: () => true, stopped: () => false, stepsSoFar: () => 0,
     trial: async (q) => {
       asked.push(q.frame)
       if (asked.length === 1) second = writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"二つ目"}'))
@@ -4460,13 +4567,20 @@ test('a file the window did not keep in its field is let go again, so no write i
   assert.deepEqual(files.kept, ['contract=契約書.pdf', 'undo contract'])
 })
 
-test('an attach is read only in the work, only with files, only into a file field, only a file the run has', () => {
+test('an attach is read only in the work, only with files, to an element or a point of the page, only a file the run has', () => {
   const page = snapshot('', false, true)
   const ctx = { snapshot: page, items: 0, phase: 'work' as const, adhoc: false, domain: HOST, files: 2 }
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":2}', ctx).answer, { do: 'attach', ref: 5, file: 2 })
   assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, phase: 'preview' }))
   assert.ok('problem' in parseWorkAnswer('{"do":"attach","ref":5,"file":1}', { ...ctx, files: 0 }))
-  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx), { problem: 'ref' }, 'a text field is not a file field')
+  // Where the page takes a file is the operator's to judge: a button that opens a chooser, or a place to drop it on.
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":3,"file":1}', ctx).answer, { do: 'attach', ref: 3, file: 1 })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":99,"file":1}', ctx), { problem: 'ref' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","file":1}', ctx), { problem: 'ref' })
+  const seen = { ...ctx, snapshot: { ...page, screen: [100, 100] as [number, number], viewport: [200, 200] as [number, number] } }
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","x":10,"y":20,"file":1}', seen).answer, { do: 'attach', x: 21, y: 41, file: 1 })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","x":100,"y":20,"file":1}', seen), { problem: 'point' })
+  assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"x":1,"y":1,"file":1}', seen), { problem: 'point' })
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":3}', ctx), { problem: 'keys' })
   assert.deepEqual(parseWorkAnswer('{"do":"attach","ref":5,"file":1,"path":"/etc/passwd"}', ctx), { problem: 'keys' })
   // A file field is never pressed (no file chooser of this computer opens).
@@ -4733,4 +4847,86 @@ test('the number a site answered to a list\'s row is that row\'s alone: not kept
   })
   await t.run
   assert.deepEqual([t.seen[0].done.length, kept], [1, 0])
+})
+
+test('the held write on its way is given the stop, apart from the run no longer going', async () => {
+  const { writer, press } = writerWorld([frame({ max: 1, left: 1 })])
+  const one = held({ requests: [], answer: ok201 }, 'POST', '/coupons', FORM, 'name=a')
+  let given: BrowserWriteSteps | undefined
+  const send = one.send.bind(one)
+  one.send = async (steps, ...rest) => { given = steps; return send(steps, ...rest) }
+  await writer.hold(one)
+  assert.equal(given!.stopped(), false)
+  press()
+  assert.equal(given!.stopped(), true)
+})
+
+test('the plan card of a run with files says a card comes before sending, and claims no procedure for the address', async () => {
+  const files = runFiles()
+  const { wiring, tool, cards } = workWorld({
+    press: true, promise: true, files: ['営業/契約書.pdf'], attachments: files.make, answers: [PLAN, DONE_PLAIN],
+    // As the server holds a run with files: every write is the person's to press, showing all.
+    frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true, anyFile: true }] } }),
+  })
+  const run = tool.execute({ site: HOST, task: 'x', files: ['営業/契約書.pdf'] })
+  try {
+    for (let i = 0; i < 400 && cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    const card = JSON.stringify(viewOf(wiring))
+    assert.ok(card.includes(CW.pressFiles), card)
+    assert.equal(card.includes(CW.pressKept), false)
+  } finally { wiring.cancel(COMPANY, FRAME_RUN); await run }
+})
+
+test('a one-off request with files says so at the start and takes only unreviewed-run files; an older server is told plainly, nothing sent', async () => {
+  for (const older of [false, true]) {
+    const starts: unknown[] = []
+    const asked: boolean[] = []
+    const files = runFiles()
+    const { w, tool } = workWorld({
+      press: true, files: ['営業/契約書.pdf'], attachments: (_c, _r, run) => { asked.push(run.unreviewed); return files.make() },
+      answers: [PLAN, DONE_PLAIN],
+      frameStart: body => { starts.push(body); return older ? { kind: 'refused', code: 'BROWSER_FRAME_BAD_REQUEST' } : { kind: 'ok', value: started({ needsApproval: false, adhoc: true }) } },
+    })
+    const said = await tool.execute({ site: HOST, task: 'x', files: ['営業/契約書.pdf'] })
+    assert.deepEqual(asked, [true])
+    assert.deepEqual(starts.map(b => [(b as { attach?: number }).attach, (b as { press?: number }).press]), [[1, 2]], said)
+    if (older) assert.equal(said, W.attachNotNow)
+    assert.deepEqual(w.site.requests, [])
+  }
+  // An app with no way to press asks for nothing of the kind.
+  const none = workWorld({ files: ['営業/契約書.pdf'], attachments: () => runFiles().make(), answers: [PLAN] })
+  assert.equal(await none.tool.execute({ site: HOST, task: 'x', files: ['営業/契約書.pdf'] }), W.attachNotNow)
+  assert.equal(none.w.calls.some(c => c.startsWith('frameStart')), false)
+  // A company Skill's run says nothing of it, and may take what its declaration lets it.
+  const asked: boolean[] = []
+  const starts: unknown[] = []
+  const files = runFiles()
+  const { tool } = workWorld({
+    files: ['営業/契約書.pdf'], attachments: (_c, _r, run) => { asked.push(run.unreviewed); return files.make() },
+    answers: [SKILL_PLAN, DONE_PLAIN], frameStart: body => { starts.push(body); return { kind: 'ok', value: started({ needsApproval: false }) } },
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'] })
+  assert.deepEqual([asked, starts.map(b => (b as { attach?: number }).attach)], [[false], [undefined]])
+})
+
+test('a card that reads the same as one this run already sent to the same target says so, and only then', async () => {
+  const file: AttachedFile = { name: '請求書.pdf', type: 'application/pdf', bytes: new Uint8Array([7]), sha256: 'b'.repeat(64), folder: '営業', modified: '' }
+  let attached = file
+  const asked: Array<{ again?: true }> = []
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+    frames: [frame({ confirm: 'person', showAll: true, anyFile: true, max: 4, left: 4 }), frame({ frame: 2, query: 'record=2', confirm: 'person', showAll: true, anyFile: true })],
+    api: { async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } }, async frameReport() { return { kind: 'ok', value: {} } } },
+    promise: () => ({ state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, []), digest: v => `hmac:${createHash('sha256').update(v).digest('hex')}`, ask: async () => 'denied' }),
+    press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async q => { asked.push(q); return { kind: 'pressed', seq: asked.length } } }),
+    attachments: () => new Map([['doc', attached]]),
+  })
+  const bodies: Uint8Array[] = []
+  for (let i = 0; i < 2; i++) assert.equal((await writer.hold(heldFile('doc', bodies))).kind, 'fulfill', JSON.stringify(writer.records()))
+  // The same name and row, other contents: not the same thing.
+  attached = { ...file, sha256: 'c'.repeat(64) }
+  assert.equal((await writer.hold(heldFile('doc', bodies))).kind, 'fulfill')
+  // The same card to another address of the same path is another destination.
+  assert.equal((await writer.hold(heldFile('doc', bodies, '?record=2'))).kind, 'fulfill', JSON.stringify(writer.records()))
+  assert.deepEqual(asked.map(a => a.again === true), [false, true, false, false])
 })

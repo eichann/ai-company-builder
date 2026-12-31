@@ -22,6 +22,7 @@
 // Beside this file, each with one thing to own: the member's cards and every press on them (work-cards.ts), one run of the
 // operator in the window (work-operator.ts), the page's writes (frame-writes.ts), what became of them (browser-work-outcome.ts).
 import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { pressShots } from './kept-view'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import {
@@ -50,8 +51,6 @@ import type { CarriedValues } from './carried-values'
 import type { ReminderAskInput, ReminderDesk } from '../reminders/desk'
 import { createSentPages, oneValuePerLabel } from './page-values'
 import type { PreparedAttach, RunAttachments } from './attach-files'
-import type { PagesOfPdf } from '../doc-frames/pdf-pages'
-import { keptShots } from './kept-shots'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
@@ -110,9 +109,7 @@ export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
    * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
    * folder. Absent: a request naming files is refused before anything opens.
    */
-  attachments?(companyId: string, companyRoot: string | null): RunAttachments
-  /** A PDF's pages as pictures, for the send's card of a file the app keeps (doc-frames/pdf-pages.ts). */
-  pagesOfPdf?: PagesOfPdf
+  attachments?(companyId: string, companyRoot: string | null, run: { unreviewed: boolean }): RunAttachments
   /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
   carried?: CarriedValues
   /** 催促 that go with a request (features/reminders/desk.ts): offered beside its press. Absent: none. */
@@ -353,7 +350,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const picked = input.picked ?? []
       if (files.length + picked.length > 0) {
         if ((files.length > 0 && !input.companyRoot) || !deps.attachments) return refused(W.attachUnavailable)
-        runFiles = deps.attachments(companyId, input.companyRoot)
+        // No company Skill behind the run (a one-off plan, the member's own draft): fewer files may go.
+        runFiles = deps.attachments(companyId, input.companyRoot, { unreviewed: input.skill === null })
         for (const [i, f] of files.entries()) {
           const p = await runFiles.prepareSend(f)
           if (!p.ok) return refused(W.attachRefused(i + 1, p.why))
@@ -432,6 +430,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (started.kind !== 'refused' || !deps.api.framePressRegister || !deps.api.framePress) return started
         return started.code === 'BROWSER_SKILL_PERSON_PRESS_WHOLE' ? start({ press: 2 }) : started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' ? start({ press: 1 }) : started
       }
+      // Files with no company Skill: said at the start (every send of the run then waits for the person's press, and takes a
+      // file in any field). Never sent without the card: an app that cannot press asks for nothing of the kind.
+      const withFiles = input.skill === null && prepared.length > 0 ? { attach: 1 as const, press: 2 as const } : null
+      if (withFiles && !(deps.api.framePressRegister && deps.api.framePress)) return refused(W.attachNotNow)
+      /** A start refused: of a run with files, a server that does not know `attach` says only that the request is wrong. */
+      const startRefusedWords = (started: Exclude<BrowserLinesAnswer, { kind: 'ok' }>) =>
+        (withFiles && started.kind === 'refused' && started.code === 'BROWSER_FRAME_BAD_REQUEST' ? W.attachNotNow : workRefusedWords(started, now()))
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
       if (input.skill !== null) {
@@ -452,8 +457,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [the member's own draft] the server builds the frames from the draft's declaration it reads itself (the member's own,
       // at exactly this version); never pre-approved: the preview, then ［任せる］ on the card, then the work.
       if (draft !== null) {
-        const started = await startSayingPress(press => deps.api.frameStart(companyId, { draft, ...conversation, ...press }))
-        if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(workRefusedWords(started, now()))
+        const started = await startSayingPress(press => deps.api.frameStart(companyId, { draft, ...conversation, ...press, ...withFiles }))
+        if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(startRefusedWords(started))
         frameRun = frameStartOf(started.value)
         // Exactly the draft asked for, never pre-approved, never under test (an older server only tried a draft).
         if (!frameRun || frameRun.host !== host || !frameRun.needsApproval || frameRun.trial === true
@@ -594,14 +599,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
         if (!frameRun) {
           frameAskedAt = now()
-          const asked = { plan: { domain: host, writes: plan.writes ?? [] }, ...conversation }
+          const asked = { plan: { domain: host, writes: plan.writes ?? [] }, ...conversation, ...withFiles }
           let started = await deps.api.frameStart(companyId, asked)
           // A write in it may be a send this member decided to press themselves (a draft of theirs): asked again saying this
           // app knows the press; the server then makes that frame wait for it. The request and the plan stay as they are.
-          if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_DRAFT_PERSON_SENDS' && deps.api.framePressRegister && deps.api.framePress) {
+          if (!withFiles && started.kind === 'refused' && started.code === 'BROWSER_SKILL_DRAFT_PERSON_SENDS' && deps.api.framePressRegister && deps.api.framePress) {
             started = await deps.api.frameStart(companyId, { ...asked, press: 1 })
           }
-          if (started.kind !== 'ok') return said(workRefusedWords(started, now()))
+          if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(startRefusedWords(started))
           frameRun = frameStartOf(started.value)
           if (!frameRun || frameRun.host !== host || !frameRun.needsApproval) return said(W.failed)
           const earlier = await askEarlier(frameRun, forCard(plan.summary))
@@ -611,7 +616,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
         runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), ...(plan?.times ? { times: plan.times } : {}) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), ...(plan?.times ? { times: plan.times } : {}) }), ...(withFiles ? [CW.pressFiles] : run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       })
@@ -668,7 +673,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (reminder) await reminder.page((await q.page?.words().catch(() => null)) ?? null, actions.n).catch(() => {})
         // Before the press is registered: none of its time goes by for it.
         const picture = await q.picture?.().catch(() => 'failed' as const) ?? null
-        const shots = q.kept ? await keptShots(q.kept, deps.pagesOfPdf) : []
+        const shots = pressShots(q.kept ?? [])
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
@@ -735,7 +740,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         ...(plan?.times || sends ? { thisTime: () => plan?.times ?? sends?.said ?? null } : {}),
-        going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, lastWasFill: () => actions.fill, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
+        going: current, stopped: () => input.signal.aborted || deps.stopped(companyId), stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, lastWasFill: () => actions.fill, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
         lookedAfter: from => lookAfterSend(win, from, () => win.snapshot(), sentPages),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {
@@ -999,10 +1004,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): WorkAttach {
     return {
       labels: list.map((p, i) => attachOperatorLabel(i + 1, p.file)),
-      async put(ref, n, signal) {
+      async put(target, n, signal) {
         const p = list[n - 1]
         if (!p || !win.attach) return { ok: false, why: 'failed' }
-        const r = await win.attach(ref, p.standIn, signal, field => files.keep(p, field))
+        const r = await win.attach(target, p.standIn, signal, field => files.keep(p, field))
         return r.ok ? { ok: true } : r
       },
     }

@@ -105,9 +105,9 @@ const STOP_CHECK_MS = 500
 /** What the card says of what was kept: files and rows' pictures apart, and an amount the app cannot be sure of. */
 /** The card of a run with a file of another host's says whose it is, among what is never folded away. */
 const fromElsewhere = (card: BrowserCard, page: string, sources: readonly string[]): BrowserCard => ({ ...card, notes: [...card.notes, ...sources.map(from => fileSourceNote(from, page))] })
-const keptOnCard = (kept: ReadonlyArray<{ row?: { sure: boolean } }>) => {
+const keptOnCard = (kept: ReadonlyArray<{ row?: { dateSure: boolean; amountSure: boolean } }>) => {
   const rows = kept.filter(k => k.row)
-  return { ...(kept.length > rows.length ? { kept: kept.length - rows.length } : {}), ...(rows.length > 0 ? { keptRows: rows.length } : {}), ...(rows.some(k => !k.row!.sure) ? { rowAmountUnsure: true } : {}) }
+  return { ...(kept.length > rows.length ? { kept: kept.length - rows.length } : {}), ...(rows.length > 0 ? { keptRows: rows.length } : {}), ...(rows.some(k => !k.row!.dateSure || !k.row!.amountSure) ? { rowAmountUnsure: true } : {}) }
 }
 
 /** The cards kept in memory (per signed-in member), at most this many: the oldest go first. */
@@ -221,7 +221,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
-        ...(deps.kept ? { keep: file => deps.kept!().keep(companyId, { ...file, host: file.from ?? host }) } : {}),
+        ...(deps.kept ? { keep: ({ from, ...file }) => deps.kept!().keep(companyId, { ...file, origin: { hosts: [from ?? host], elsewhere: from ? [from] : [] } }) } : {}),
         ...(win.rowPicture ? { shoot: at => win.rowPicture!(at) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })

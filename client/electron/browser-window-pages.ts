@@ -110,8 +110,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   title: string
   /** Whether the site may open a second window at all. */
   opensSecond: boolean
-  /** A press asked for a new window on an address that is not this site's (refused here all the same). */
-  elsewhere?: (url: string) => void
+  /** A press asked for a new window on an address that is not this site's (refused here all the same). True: kept for that site's own read. */
+  elsewhere?: (url: string) => boolean
   /** The shell's windows are on the screen. */
   visible: boolean
   /** A screenshot (base64 PNG: the viewport, or the plan's own part) as the picture the plan asks for, covered and in memory only; null: none. */
@@ -164,8 +164,9 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   watchDocument(contents)
   /** The last real press or key in the first window (a page's script makes none). */
   let lastInput = -Infinity
-  /** The press an address of another host was last told for (`elsewhere`). */
+  /** The press an address of another host was last told for (`elsewhere`), and the one whose address was kept. */
   let toldInput = -Infinity
+  let keptInput = -Infinity
   contents.on('input-event', (_event, input) => { if (input.type === 'mouseDown' || input.type === 'rawKeyDown' || input.type === 'keyDown') lastInput = performance.now() })
   function closeSecond() {
     const s = second
@@ -173,14 +174,17 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     state.second = null
     if (s && !s.win.isDestroyed()) s.win.destroy()
   }
-  function openSecond(details: Asked): { title: string; opened(win: Window, own: SecondWindowState): void } | null {
+  function openSecond(details: Asked): { title: string; opened(win: Window, own: SecondWindowState): void } | 'kept' | null {
     const gate = operatorGate
     if (!gate || !opensSecond || closed() || second?.shown || state.mode !== 'ai' || !state.aiGateReady || performance.now() - lastInput > SECOND_WINDOW_PRESS_MS) return null
     // A form sent into a new window would set out before its gate is on.
     if (details.postBody) return null
     const empty = details.url === '' || details.url === EMPTY_PAGE
     // Refused here as ever (the press is not spent), and told once for one press.
-    if (!empty && !navigationAllowed(state.site!, details.url, true)) { if (toldInput !== lastInput) { toldInput = lastInput; elsewhere?.(details.url) } return null }
+    if (!empty && !navigationAllowed(state.site!, details.url, true)) {
+      if (toldInput !== lastInput) { toldInput = lastInput; if (elsewhere?.(details.url)) keptInput = lastInput }
+      return keptInput === lastInput ? 'kept' : null
+    }
     // One window for one press.
     lastInput = -Infinity
     return {

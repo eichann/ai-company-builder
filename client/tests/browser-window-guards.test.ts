@@ -209,7 +209,7 @@ void test('main\'s own requests: a session without a page, that lets out exactly
   const answer = await w.window.run.request({ method: 'GET', path: '/list' }) as { status: number; body: string; headers?: unknown }
   assert.equal(answer.body, 'rows')
   assert.deepEqual(answer.headers, [['content-type', 'text/plain']])
-  const wrote = await w.window.run.write({ method: 'POST', path: '/save', contentType: 'text/plain', body: 'a' }, { ready: async () => true, beforeSend: () => true })
+  const wrote = await w.window.run.write({ method: 'POST', path: '/save', contentType: 'text/plain', body: 'a' }, { ready: async () => true, beforeSend: () => true, stopped: () => false })
   assert.equal(wrote.sent, true)
   assert.deepEqual(seen.map(s => s.session), [`${w.partition}-read`, `${w.partition}-write`])
   for (const s of seen) {
@@ -220,7 +220,7 @@ void test('main\'s own requests: a session without a page, that lets out exactly
     assert.doesNotMatch(s.proxy, /helper\.test/)
   }
   // Told no at the last moment, nothing is ended.
-  assert.deepEqual(await w.window.run.write({ method: 'POST', path: '/save', contentType: 'text/plain', body: 'a' }, { ready: async () => true, beforeSend: () => false }), { sent: false, stage: 'before-send' })
+  assert.deepEqual(await w.window.run.write({ method: 'POST', path: '/save', contentType: 'text/plain', body: 'a' }, { ready: async () => true, beforeSend: () => false, stopped: () => false }), { sent: false, stage: 'before-send' })
   assert.equal(seen.length, 2)
   for (const s of ['read', 'write']) assert.deepEqual(engine.sessions.get(`${w.partition}-${s}`)!.jar, [], 'nothing is left behind')
   w.window.close()

@@ -9,14 +9,17 @@ import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ATTACH_LIMITS } from '../../../../shared/core/attach-limits'
-import { isKeptRef, KEPT_REF_PREFIX, type KeptFile } from '../../../shared/browser-kept'
+import { isKeptRef, KEPT_REF_PREFIX, readKeptOrigin, type KeptOrigin, type KeptReader } from '../../../shared/browser-kept'
 import { withVerifiedFile } from '../../verified-files'
 import type { EnclosedOnly } from './receive-file'
 
 export const KEPT_DAYS = 7
 const DAY_MS = 86_400_000
 /** A name of the app's own: nothing else is ever read or removed one by one. */
-const OWN = /^\d{8}-\d{6}-([a-z0-9.-]{1,80})-[0-9a-f]{8}\.[a-z0-9]{1,8}$/
+const OWN = /^\d{8}-\d{6}-[a-z0-9.-]{1,80}-[0-9a-f]{8}\.[a-z0-9]{1,8}$/
+/** Beside each file: where it came from (`KeptOrigin`). A file without it is not read. */
+const FROM = '.from'
+const ORIGIN_MAX = 64 * 1024
 
 export interface Kept {
   ref: string
@@ -45,7 +48,10 @@ export function createKeptFiles(deps: { root: string; enclosed: EnclosedOnly; /*
       for (const name of await fs.promises.readdir(folder).catch(() => [])) {
         const file = path.join(folder, name)
         const stat = await fs.promises.lstat(file).catch(() => null)
-        if (OWN.test(name) && stat?.isFile() && expired(stat)) await fs.promises.unlink(file).catch(() => {})
+        // Where it came from goes with its file; one left without its file goes after its own week.
+        const own = OWN.test(name.endsWith(FROM) ? name.slice(0, -FROM.length) : name)
+        if (!own || !stat?.isFile() || !expired(stat)) continue
+        for (const gone of name.endsWith(FROM) ? [file] : [file, file + FROM]) await fs.promises.unlink(gone).catch(() => {})
       }
     }
   }
@@ -62,12 +68,15 @@ export function createKeptFiles(deps: { root: string; enclosed: EnclosedOnly; /*
   // As the app starts: what had its week while it was closed.
   const started = sweep()
 
-  async function write(companyId: string, file: { host: string; ending: string; read(): AsyncIterable<Uint8Array> | Iterable<Uint8Array> }): Promise<Kept | null> {
+  async function write(companyId: string, file: { origin: KeptOrigin; ending: string; read(): AsyncIterable<Uint8Array> | Iterable<Uint8Array> }): Promise<Kept | null> {
     const folder = folderOf(companyId)
     if (!deps.mine || !folder) return null
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+    const origin = readKeptOrigin(file.origin)
+    const facts = origin ? Buffer.from(JSON.stringify(origin), 'utf8') : null
+    if (!facts || facts.length > ORIGIN_MAX) return null
     // The end of a long one is kept: it says whose it is.
-    const host = file.host.toLowerCase().replace(/[^a-z0-9.-]/g, '-').slice(-80) || 'site'
+    const host = (file.origin.madeBy ? 'made' : file.origin.hosts[0]).toLowerCase().replace(/[^a-z0-9.-]/g, '-').slice(-80) || 'site'
     const ending = /^[a-z0-9]{1,8}$/.test(file.ending) ? file.ending : 'bin'
     const name = `${stamp}-${host}-${randomBytes(4).toString('hex')}.${ending}`
     const at = path.join(folder, name)
@@ -83,10 +92,12 @@ export function createKeptFiles(deps: { root: string; enclosed: EnclosedOnly; /*
       for await (const piece of file.read()) { may(); bytes += piece.length; await handle.writeFile(piece) }
       may()
       await handle.close()
+      await fs.promises.writeFile(at + FROM, facts, { flag: 'wx', mode: 0o600 })
+      may()
       return { ref: `${KEPT_REF_PREFIX}${name}`, tooLargeToAttach: bytes > ATTACH_LIMITS.fileBytes }
     } catch {
       await handle?.close().catch(() => {})
-      if (handle) await fs.promises.unlink(at).catch(() => {})
+      if (handle) for (const made of [at, at + FROM]) await fs.promises.unlink(made).catch(() => {})
       return null
     }
   }
@@ -102,15 +113,21 @@ export function createKeptFiles(deps: { root: string; enclosed: EnclosedOnly; /*
       void one.finally(() => writing.delete(one)).catch(() => {})
       return one
     },
-    async read(companyId: string, ref: string, maxBytes: number): Promise<KeptFile | 'not-file' | 'too-large'> {
+    async read(companyId: string, ref: string, maxBytes: number): ReturnType<KeptReader> {
       const folder = folderOf(companyId)
       const name = isKeptRef(ref) ? ref.slice(KEPT_REF_PREFIX.length) : ''
-      const host = OWN.exec(name)?.[1]
-      if (!folder || !host || !(await realFolder(deps.root)) || !(await realFolder(folder))) return 'not-file'
+      if (!folder || !OWN.test(name) || !(await realFolder(deps.root)) || !(await realFolder(folder))) return 'not-file'
+      const origin = await withVerifiedFile(path.join(folder, name) + FROM, async (handle, stat) => (stat.size > ORIGIN_MAX ? null : readKeptOrigin(JSON.parse(await handle.readFile('utf8'))))).catch(() => null)
+      if (!origin) {
+        // Not used either way; said truly: a file that is there without its record is not a missing one.
+        const none = await fs.promises.lstat(path.join(folder, name) + FROM).then(() => false, (e: NodeJS.ErrnoException) => e.code === 'ENOENT')
+        const file = await fs.promises.lstat(path.join(folder, name)).catch(() => null)
+        return none && file?.isFile() && !expired(file) ? 'no-origin' : 'not-file'
+      }
       return withVerifiedFile(path.join(folder, name), async (handle, stat) => {
         if (expired(stat)) return 'not-file' as const
         if (stat.size > maxBytes) return 'too-large' as const
-        return { name, host, bytes: new Uint8Array(await handle.readFile()), modified: stat.mtime.toISOString() }
+        return { stored: name, origin, bytes: new Uint8Array(await handle.readFile()), modified: stat.mtime.toISOString() }
       }).catch(() => 'not-file' as const)
     },
   }

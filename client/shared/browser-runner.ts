@@ -441,6 +441,8 @@ export interface BrowserRunGateHooks {
 export interface BrowserWriteSteps {
   ready(): Promise<boolean>
   beforeSend(): boolean
+  /** The person or an administrator stopped it: asked while the request is out, which is then broken off. */
+  stopped(): boolean
 }
 
 /**

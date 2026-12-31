@@ -82,7 +82,7 @@ async function one(i: number, when: When, how: How, kind: Kind) {
   let permits = 0
   const reports: string[] = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'a'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/w/save', query: null, fields: {}, max: 4, left: 4 }],
     api: {
       async framePermit(): Promise<BrowserLinesAnswer> {
@@ -206,7 +206,7 @@ async function uncut(i: number) {
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL('https://op.test/w')
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: 'op.test', going: () => true, stopped: () => false, stepsSoFar: () => 0,
     frames: [{ frame: 1, method: 'POST', path: '/w/save', query: null, fields: {}, max: 4, left: 4 }, { frame: 2, method: 'POST', path: '/w/redirect', query: null, fields: {}, max: 2, left: 2 }],
     api: {
       async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },

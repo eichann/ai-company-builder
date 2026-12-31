@@ -301,3 +301,13 @@ test('no lines when a page before the send, or the page after it, was not read w
     assert.deepEqual(after.sent.shownAfterLastSend(1), [], `after: ${JSON.stringify(spoil)}`)
   }
 })
+
+test('a line that holds a secret by the shared rules is left off the card', async () => {
+  const win = { words: async () => pageOf(at), signingIn: () => false } as unknown as BrowserBrowseSurface
+  let at: string[][] = [['練習用の申請']]
+  const sent = createSentPages(win)
+  await sent.looked(false)
+  at = [['申請しました'], ['秘密鍵 abcd'], ['API Key abcd'], ['ワンタイム otp 123456'], [`鍵 ${'AKIA'}ABCDEFGHIJKLMNOP`], ['暗証 0000'], ['認証コード 1111'], ['yourtoken=abc']]
+  await sent.looked(true)
+  assert.deepEqual(sent.shownAfterLastSend(1), ['申請しました'])
+})

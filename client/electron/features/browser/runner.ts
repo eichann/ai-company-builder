@@ -285,6 +285,7 @@ export function createBrowserRunner(deps: BrowserRunnerDeps) {
         let outcome: BrowserWriteOutcome
         try {
           outcome = await surface.write({ method: write.method, path: write.path, contentType: FORM_CONTENT_TYPE, body }, {
+            stopped: () => deps.stopped(plan.companyId),
             // The write session is prepared: now the permit (PlanLife.tla AppAsksPermit; no retry).
             async ready() {
               const r = abort()

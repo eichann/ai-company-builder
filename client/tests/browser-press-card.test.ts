@@ -13,6 +13,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 import { readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
 import { readBrowserCard } from '../shared/browser-inspection'
+import { ATTACH_NONE_LINE } from '../shared/browser-attach'
 
 const HOST = 'kounyu.example.test'
 const FORM = 'application/x-www-form-urlencoded'
@@ -50,7 +51,7 @@ function world(o: { list?: true; press?: WriterPress | null; permit?: () => Brow
     async frameReport() { return { kind: 'ok', value: {} } },
   }
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), ...(o.known ? { known: o.known } : {}), stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), stopped: () => false, ...(o.known ? { known: o.known } : {}), stepsSoFar: () => 0,
     promise: () => (o.noPromise ? null : {
       state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
       digest, ask: async (q) => { o.asks?.push(q.items); return 'denied' },
@@ -190,9 +191,9 @@ test("the renderer keeps the pictures of the files with the press; one out of sh
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null }
   const read = (shots: unknown) => readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: { ...press, shots } })), readBrowserCard)?.press
   const screen = { mediaType: 'image/jpeg', base64: 'AQID' }
-  const good = [{ name: '領収書.pdf', screen }, { name: '別紙.jpg', screen: null }]
+  const good = [{ name: '領収書.pdf', view: { pages: [screen, screen] }, warnings: ['別のサイトの物です'] }, { name: '明細.csv', view: { text: 'a,b' } }, { name: 'x.pdf', view: { unseen: true }, warnings: ['確かめられていません'] }, { name: 'y.pdf', view: { pages: [screen, null] }, warnings: ['2ページ目'] }]
   assert.deepEqual(read(good), { ...press, shots: good })
-  for (const bad of ['x', Array.from({ length: 11 }, () => good[1]), [null], [{ name: 1, screen: null }], [{ name: 'あ'.repeat(201), screen: null }], [good[0], { name: 'b.jpg', screen: { mediaType: 'text/html', base64: 'AQID' } }]]) {
+  for (const bad of ['x', Array.from({ length: 11 }, () => good[1]), [null], [{ ...good[1], name: 1 }], [{ ...good[1], name: 'あ'.repeat(201) }], [{ name: 'b.jpg' }], [{ name: 'b.jpg', view: { pages: [] } }], [good[0], { name: 'b.jpg', view: { pages: [{ mediaType: 'text/html', base64: 'AQID' }] } }], [{ ...good[1], warnings: [1] }], [{ name: 'b.pdf', view: { unseen: true } }], [{ name: 'b.pdf', view: { pages: [screen, null] }, warnings: [] }], [{ name: 'b.pdf', view: { pages: [null] }, warnings: ['x'] }]]) {
     assert.equal(read(bad), undefined, JSON.stringify(bad).slice(0, 80))
   }
 })
@@ -231,7 +232,7 @@ function fileWorld(o: { frames?: WorkFrame[]; approved?: Map<string, typeof COPY
   const permits: Array<{ files?: Record<string, string>; press?: { seq: number; fingerprint: string } }> = []
   const asked: PressAsk[] = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stopped: () => false, stepsSoFar: () => 0,
     api: {
       async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
       async frameReport() { return { kind: 'ok', value: {} } },
@@ -513,8 +514,10 @@ test('the last send after one that carried a file: its card names that file too,
   await writer.hold({ ...held([], '_token=b2'), url: `https://${HOST}/apply/submit` })
   const file = asked[0].items.find(i => i.label === '契約書')
   assert.ok(file?.value.includes(COPY.name))
-  assert.deepEqual(asked[1].items.map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
-  assert.equal(asked[1].items[2].value, file.value)
+  // This send holds no file, said first: the one named below went before.
+  assert.equal(asked[1].items[0].value, ATTACH_NONE_LINE)
+  assert.deepEqual(asked[1].items.slice(1).map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
+  assert.equal(asked[1].items[3].value, file.value)
 })
 
 test('a field left empty though a value of its name was given is marked, declared or not; one nobody gave a value for is not', () => {
@@ -547,10 +550,10 @@ test('a list\'s press stands for the person\'s own only where the company marked
 })
 
 test('a file the app keeps is handed to the card to be shown; one of the company folder is not', async () => {
-  for (const [more, want] of [[{ kept: true as const }, ['AQ==']], [{}, []]] as const) {
+  for (const [more, want] of [[{ kept: { origin: { hosts: ['op.test'], elsewhere: [] }, view: { text: 'x' } } }, 1], [{}, 0]] as const) {
     const copy = { ...COPY, ...more, bytes: COPY.bytes }
     const { writer, asked } = fileWorld({ approved: new Map([['contract', copy]]) })
     assert.equal((await writer.hold(heldParts([]))).kind, 'fulfill')
-    assert.equal(((asked[0] as PressAsk).kept ?? []).length, want.length)
+    assert.equal(((asked[0] as PressAsk).kept ?? []).length, want)
   }
 })

@@ -36,7 +36,7 @@ import { workTriedWords, type WorkTried } from './browser-work-tried'
 import { BROWSER_STOP_ANSWER_WORDS, stopOptions } from './browser-stop-answer'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer, screenPoint,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseAnswer, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
@@ -288,7 +288,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'showAll' | 'button' | 'money' | 'files' | 'listed' | 'receipt'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'showAll' | 'button' | 'money' | 'files' | 'anyFile' | 'listed' | 'receipt'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -306,6 +306,7 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
     confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}), ...(f.showAll === true ? { showAll: true as const } : {}),
     ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
     ...(f.files && typeof f.files === 'object' && !Array.isArray(f.files) ? { files: { ...f.files } } : {}), ...(f.listed === true ? { listed: true as const } : {}),
+    ...(f.anyFile === true ? { anyFile: true as const } : {}),
   } : {}),
   // The site's receipt the declaration shapes (only a well-formed one is kept: its shape decides what may be handed on).
   ...(isBrowserSkillReceipt(f.receipt) ? { receipt: { label: f.receipt.label, number: f.receipt.number } } : {}),
@@ -979,14 +980,19 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
     return withNotes({ do: 'stop', why: v.why as BrowserBrowseStop, unread, question: stopQuestion(v.question), ...(options.length > 0 ? { options } : {}) })
   }
   // A file the person sends (design 「ブラウザの添付」 12-23): only in the work, only one of the run's files (its number),
-  // only into a file field of this page. The window gets the stand-in, never the file (attach-files.ts).
+  // to an element or a point of this page. The window gets the stand-in, never the file (attach-files.ts).
   if (v.do === 'attach') {
     if (ctx.phase !== 'work' || !ctx.files) return { problem: 'shape' }
-    if (!answerHasOnly(v, ['do', 'ref', 'file'])) return { problem: 'keys' }
-    const e = Number.isSafeInteger(v.ref) ? ctx.snapshot?.elements.find(x => x.ref === v.ref) : undefined
-    if (!e || e.role !== 'file') return { problem: 'ref' }
+    if (!answerHasOnly(v, ['do', 'ref', 'x', 'y', 'file'])) return { problem: 'keys' }
     if (!Number.isSafeInteger(v.file) || (v.file as number) < 1 || (v.file as number) > ctx.files) return { problem: 'keys' }
-    return withNotes({ do: 'attach', ref: e.ref, file: v.file as number })
+    const byPoint = v.x !== undefined || v.y !== undefined
+    if (byPoint === (v.ref !== undefined)) return { problem: byPoint ? 'point' : 'ref' }
+    if (byPoint) {
+      const at = screenPoint(v.x, v.y, ctx.snapshot)
+      return at ? withNotes({ do: 'attach', x: at[0], y: at[1], file: v.file as number }) : { problem: 'point' }
+    }
+    const e = Number.isSafeInteger(v.ref) ? ctx.snapshot?.elements.find(x => x.ref === v.ref) : undefined
+    return e ? withNotes({ do: 'attach', ref: e.ref, file: v.file as number }) : { problem: 'ref' }
   }
   // An action: exactly the window tools' rules (the same element refs, roles, paths).
   const parsed = parseBrowseAnswer(text, { snapshot: ctx.snapshot, items: ctx.items, hands: ctx.hands })
@@ -1290,8 +1296,8 @@ export function workMaterial(input: {
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,
     page: pageMaterial(input.page),
-    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
-      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
+    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'no-field' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
+      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'no-field' ? WORK_ATTACH_NO_FIELD : h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
       : { number: i + 1, ...h, ...(h.saved ? { saved: WORK_SAVE_UNKNOWN[h.saved] } : {}) })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
@@ -1328,7 +1334,9 @@ export const WORK_SENDS = 'この答えにだけ、今回送る物と回数を "
  * How the operator puts one of the work's files into the page (fixed words): the person sees each file on the card and
  * presses once before anything is sent.
  */
-export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。'
+export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。ファイル欄がなく「ファイルを選ぶ」などのボタンしかないときは、そのボタンの ref を入れる。ファイルを置く枠しかないときは、ref の代わりに画面の画像の中の位置を "x","y" で入れる。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。会社の手順で動いている仕事では、置く枠や名前のない選ぶ窓には添付できない（そのときは結果にそう書かれる）。'
+/** What the operator is told when the run could never send a file from where it was to go. */
+export const WORK_ATTACH_NO_FIELD = 'ここには添付していない。会社の手順で動いている仕事は、名前のあるファイル欄からしかファイルを送れない。名前のあるファイル欄があればそこへ入れる。なければ、ユーザーにサイトを開いてご自分でファイルを選んでもらうように伝える。'
 
 /**
  * What the preview is told beside the same list (fixed words): the files are at hand, so its plan never says one is missing
@@ -1367,6 +1375,7 @@ const WORK_ATTACH_REFUSED = {
   place: '会社のフォルダの中のファイルとして読めませんでした。会社のフォルダの中のファイルの場所（会社のフォルダからのパス）を確かめて、頼み直してください。',
   'not-downloaded': 'このパソコンにダウンロードしていないフォルダにあります。ユーザーにそのフォルダをダウンロードしてもらってから、頼み直してください。',
   'not-file': '見つからないか、ファイルではありません。場所を確かめて、頼み直してください。',
+  'no-origin': 'どこから受け取ったかの記録がないファイルです（アプリを新しくする前に受け取った物や、保存が途中で終わった物）。ユーザーに、サイトからもう一度受け取ってもらってから、頼み直してください。',
   'too-large': '大きすぎます（10 MB まで）。ユーザーにそう伝えてください。',
   'too-many': '1回に添付できるのは8個までです。分けて頼んでください。',
   moved: '読んでいる間にファイルが変わりました。もう一度頼んでください。',
@@ -1378,6 +1387,8 @@ const WORK_ATTACH_REFUSED = {
   gone: '見つからないか、ユーザーが開けないファイルです（消された、共有が外れた、ダウンロードが止められているなど）。ユーザーに確かめてもらってください。',
   'not-supported': 'いまの会社のサーバーは、つなぎ先のファイルの添付にまだ対応していません。ユーザーにそう伝えてください（会社のフォルダに置いたファイルなら添付できます）。',
   stopped: 'AI を止める設定になっているため、ファイルを用意できません。ユーザーにそう伝えてください。',
+  limited: '限られた人だけが見られるフォルダのファイルは、会社の手順（Skill）が無いサイトには送れません。ユーザーにそう伝えてください。',
+  'unreviewed-service': 'つなぎ先のファイルは、会社の手順（Skill）が無いサイトには送れません。会社のフォルダに置いたファイルで頼むよう、ユーザーに伝えてください。',
   unavailable: 'いまはこのつなぎ先からファイルを用意できません（つなぐ許可がないか、会社で止められています）。ユーザーにそう伝えてください。',
   failed: 'ファイルを用意できませんでした。少し待ってから、もう一度頼んでください。',
   'copy-offline': 'つなぎ先のファイルを用意できませんでした（サーバーにつながらないか、時間内に終わりませんでした。大きいファイルは時間がかかります）。少し待ってから、もう一度頼んでください。',
@@ -1389,6 +1400,8 @@ const buttonList = (buttons: readonly string[]) => buttons.map(b => `［${b}］`
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
   badInput: `頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を${L.personValues}個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。`,
+  /** A run no company Skill stands behind cannot carry files here: an older server, or an app without the person's press. */
+  attachNotNow: 'この添付は今は送れません。サイトには何も書いていません。ユーザーに、サイトを開いてご自分でファイルを選んでもらってください。',
   /** A person's value holding a character that hides or turns text around (the cards could not show it as it is sent). */
   valueHidden: 'values の値に、見えない文字や文字の向きを変える文字（ゼロ幅の文字・ソフトハイフン・行区切りなど）が入っています。サイトに送る前に本人が確かめられないので、その文字を取り除いた値で、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
@@ -1456,7 +1469,7 @@ export const BROWSER_WORK_WORDS = {
     'need-person': '止まりました：本人に決めてほしいことがあるので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
     refused: '止まりました：書き込みが承認した範囲に合わなかったため、送らずに止めました。',
-    'not-approved': '止まりました：ユーザーが計画を任せなかった（やめた・時間切れ）ので、何も書いていません。',
+    'not-approved': '止まりました：カードで［やめる］が押されたか、押す時間が過ぎたので、何も書いていません。',
     network: '止まりました：サーバーとの通信が途切れました。',
     'stop-button': '止まりました：止めるボタンが押されたか、相談が閉じられました。',
     'ai-stopped': '止まりました：AI の動きが止められました（緊急停止）。',
@@ -1663,6 +1676,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressTarget: '書く先',
   /** On the plan's card, when a write of a one-off plan waits for the member's press as in a draft of theirs. */
   pressKept: '「最後は自分で押す」と決めた手順と同じ所へ送る作業です。送る前に、送る中身を確かめるカードが出ます。',
+  /** The same, for a run that carries files: every send of it is pressed, whatever any procedure says. */
+  pressFiles: 'ファイルを付ける作業です。送る前に、送る中身を確かめるカードが出ます。',
   pressEmpty: '（空）',
   /** A row of a write nobody declared the fields of: the person's own name for the value, and the site's name of its field. */
   pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
@@ -1679,6 +1694,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNoFields: 'この送信に、見せられる欄はありません',
   /** A send the plan did not name: the line on its card, its button, and what stands for a body with nothing to show. */
   pressUnplanned: '計画になかった送信です。送り先を確かめてください。',
+  pressSameAgain: 'この仕事では、このカードと同じ内容を同じ送り先へすでに一度送っています。もう一度押すと、2回送ります。',
   pressUnplannedVerb: '送る',
   pressAddressOnly: '送り先で確かめてください',
   pressBefore: 'この作業がサイトへ直前に送った分を、下に出します。それより前に送った分は出ていません',

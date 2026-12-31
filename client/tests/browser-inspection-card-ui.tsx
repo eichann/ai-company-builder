@@ -161,6 +161,10 @@ function drawnForm(): string {
 }
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
+  // `?files=1`: the send carries files only the app holds: a PDF of three pages from another site, and a CSV.
+  ...(params.get('files') === '1' ? { shots: [{ name: '受け取ったファイル.pdf', view: { pages: [1, 2, 3].map(() => ({ mediaType: 'image/jpeg' as const, base64: PICTURE })) }, warnings: ['受け取ったファイル.pdfには、別のサイトが出した物があります'] }, { name: '明細.csv', view: { text: '日付,金額\n12/01,500' } }, { name: '一部.pdf', view: { pages: [{ mediaType: 'image/jpeg' as const, base64: PICTURE }, null] }, warnings: ['一部.pdfの2ページ目は中身を確かめられていません'] }, { name: '開けない.pdf', view: { unseen: true as const }, warnings: ['このファイルは中身を確かめられていません（開けない.pdf・2 KB）'] }] } : {}),
+  // `?again=1`: this run already sent a write that read the same.
+  ...(params.get('again') === '1' ? { again: true as const } : {}),
   // `?unplanned=1`: a send the plan did not name.
   ...(params.get('unplanned') === '1' ? { does: '送る', address: '/api/orders/41/cancel', verb: '送る', unplanned: true as const } : {}),
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],
@@ -253,8 +257,8 @@ const stoppedWork = (): BrowserWriteView => {
   }
 }
 const READINGS: Record<string, Omit<TableReading, 'emptyCells' | 'rows' | 'days'>> = {
-  triangles: { values: [20, 47000], kinds: ['count', 'sum'], scaled: [], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000], scaled: [] }] },
-  brackets: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000], scaled: [] }] },
+  triangles: { values: [20, 47000], kinds: ['count', 'sum'], scaled: [], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000], unit: null, scaled: [] }] },
+  brackets: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000], unit: '円', scaled: [] }] },
   plain: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外し、▲の付いた金額は引きました。', others: [] },
 }
 const countedView = (r: Omit<TableReading, 'emptyCells' | 'rows' | 'days'>): BrowserInspectionView => {

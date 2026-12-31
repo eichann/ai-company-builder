@@ -9,7 +9,8 @@ import { createKeptFiles, KEPT_DAYS } from '../electron/features/browser/keep-re
 import { KEPT_REF_PREFIX } from '../shared/browser-kept'
 
 const DAY = 86_400_000
-const one = (bytes: Buffer) => ({ host: 'op.test', ending: 'pdf', read: () => [bytes] })
+const from = (host: string) => ({ hosts: [host], elsewhere: [] })
+const one = (bytes: Buffer) => ({ origin: from('op.test'), ending: 'pdf', read: () => [bytes] })
 const MAX = ATTACH_LIMITS.fileBytes
 
 function store(root = path.join(makeTempDir('acb-keep-'), 'kept')) {
@@ -30,7 +31,7 @@ test('told as a reference with no path in it, and read back by the app', async (
   const got = await s.files.read('c1', kept!.ref, MAX)
   assert.ok(typeof got === 'object')
   assert.equal(Buffer.from(got.bytes).toString(), '%PDF-1')
-  assert.equal(got.host, 'op.test')
+  assert.deepEqual(got.origin, from('op.test'))
   assert.equal((await s.files.keep('c1', one(Buffer.alloc(MAX + 1))))?.tooLargeToAttach, true)
   assert.equal(await s.files.read('c1', kept!.ref, 3), 'too-large')
 })
@@ -49,7 +50,7 @@ test('a PC that cannot keep it from the AI keeps nothing, also when that becomes
   s.state.may = false
   assert.equal(await s.files.keep('c1', one(Buffer.from('a'))), null)
   s.state.may = true
-  const half = { host: 'op.test', ending: 'pdf', async *read() { yield Buffer.from('a'); s.state.may = false; yield Buffer.from('b') } }
+  const half = { origin: from('op.test'), ending: 'pdf', async *read() { yield Buffer.from('a'); s.state.may = false; yield Buffer.from('b') } }
   assert.equal(await s.files.keep('c1', half), null)
   assert.deepEqual(s.all(), [])
 })
@@ -59,7 +60,7 @@ test('emptying waits for a write under way, which leaves nothing', async () => {
   let go = () => {}
   const held = new Promise<void>(resolve => { go = resolve })
   let under = false
-  const slow = { host: 'op.test', ending: 'pdf', async *read() { yield Buffer.from('a'); under = true; await held; yield Buffer.from('b') } }
+  const slow = { origin: from('op.test'), ending: 'pdf', async *read() { yield Buffer.from('a'); under = true; await held; yield Buffer.from('b') } }
   const writing = s.files.keep('c1', slow)
   while (!under) await new Promise(resolve => setTimeout(resolve, 5))
   s.state.may = false
@@ -99,9 +100,40 @@ test('after a week it goes, also one that had its week while the app was closed'
 
 test('a host cannot name a way out of the folder; a broken off file leaves nothing', async () => {
   const s = store()
-  const kept = await s.files.keep('c1', { ...one(Buffer.from('a')), host: '../../x' })
+  const kept = await s.files.keep('c1', { ...one(Buffer.from('a')), origin: from('../../x') })
   assert.doesNotMatch(kept!.ref, /[/\\]/)
-  const broken = { host: 'op.test', ending: 'pdf', async *read() { yield Buffer.from('a'); throw new Error('gone') } }
+  const broken = { origin: from('op.test'), ending: 'pdf', async *read() { yield Buffer.from('a'); throw new Error('gone') } }
   assert.equal(await s.files.keep('c1', broken), null)
-  assert.equal(s.all().length, 1)
+  assert.equal(s.all().length, 2, 'the one that was kept, and where it came from')
+})
+
+test('where it came from is written by the app beside the file; without it, or with it out of shape, the file is not used', async () => {
+  const s = store()
+  const origin = { hosts: ['a.test', 'b.test'], elsewhere: ['b.test'], madeBy: { plugin: 'p', label: '経費', version: '1.0.0' }, name: 'まとめ.pdf' }
+  const kept = await s.files.keep('c1', { ...one(Buffer.from('a')), origin })
+  const got = await s.files.read('c1', kept!.ref, MAX)
+  assert.ok(typeof got === 'object')
+  assert.deepEqual(got.origin, origin)
+  const beside = path.join(s.root, s.all().find(n => n.endsWith('.from'))!)
+  for (const bad of ['{', JSON.stringify({ ...origin, name: '../x.pdf' }), JSON.stringify({ hosts: [], elsewhere: [] }), JSON.stringify({ ...origin, elsewhere: ['c.test'] })]) {
+    fs.writeFileSync(beside, bad)
+    assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file', bad)
+  }
+  fs.rmSync(beside)
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'no-origin')
+  assert.equal(await s.files.keep('c1', { ...one(Buffer.from('a')), origin: { hosts: [], elsewhere: [] } }), null)
+})
+
+test('a file with no record of where it came from (kept before the app wrote one) is not read, and is not called missing', async () => {
+  const s = store()
+  const kept = await s.files.keep('c1', one(Buffer.from('a')))
+  const record = s.all().find(n => n.endsWith('.from'))!
+  fs.rmSync(path.join(s.root, record))
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'no-origin')
+  // A record that is there and does not read is not this case.
+  fs.writeFileSync(path.join(s.root, record), 'not json')
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file')
+  fs.rmSync(path.join(s.root, record))
+  s.state.ahead = KEPT_DAYS * DAY
+  assert.equal(await s.files.read('c1', kept!.ref, MAX), 'not-file')
 })

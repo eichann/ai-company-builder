@@ -31,7 +31,7 @@ export interface TableReading {
   /** `TableProof.days` of these rows. */
   days: TableProof['days']
   /** The other ways of taking the rows. `by` the app: words of its own; the AI's are outside text. */
-  others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null>; scaled: Scaled[] }>
+  others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null>; /** Of its own column: never the first reading's where the column is another. */ unit: string | null; scaled: Scaled[] }>
 }
 
 export interface Scaled { by: number; lines: number[] }
@@ -224,7 +224,10 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   const beside = (how: string, by: 'app' | 'ai', r: Reading) => {
     const t = take(table, r)
     const values = t && factorsGrounded(table, r, t.scaled) && valuesOf(t)
-    if (t && values && ![valuesOf(main), ...others.map(o => o.values)].some(v => v.every((x, i) => x === values[i]))) others.push({ how, by, values, scaled: t.scaled })
+    if (t && values && ![valuesOf(main), ...others.map(o => o.values)].some(v => v.every((x, i) => x === values[i]))) {
+      const own = r.column === first.column ? [unit ?? (after ? parsed.unit : null)] : unitWritten(table, r).units
+      others.push({ how, by, values, unit: own.length === 1 ? own[0]! : null, scaled: t.scaled })
+    }
   }
   if (main.both) beside(first.up === 'plus' ? '▲を減り、▼を増えと読むと' : '▲を増え、▼を減りと読むと', 'app', { ...first, up: first.up === 'plus' ? 'minus' : 'plus' })
   if (main.brackets && !first.brackets!.written) {

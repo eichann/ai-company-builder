@@ -5,7 +5,9 @@
  *
  * Mounted at /api/companies/:companyId:
  *   POST /browser-frame-runs                    { skill } | { plan: { domain, writes } } (+ conversationId): a run and its
- *                                               frames; a waiting run's one-time `approvalToken` is answered here only
+ *                                               frames; a waiting run's one-time `approvalToken` is answered here only.
+ *                                               `attach: 1` (a plan or a draft, never a Skill): the run carries files, so
+ *                                               every write of it needs the person's press and may hold one in any field
  *   GET  /browser-frame-runs/:runId             the member's own (never the approval value)
  *   POST /browser-frame-runs/:runId/approve     { planHash, approvalToken }: the person approved the plan the card showed
  *   POST /browser-frame-runs/:runId/promise     { values, binds, decisions }: the run's promise, once, before its first

@@ -128,6 +128,7 @@ export const BROWSER_REFUSAL_WORDS = {
   'no-such-text': '探した言葉が画面にありませんでした',
   'use-select': '選択肢から選ぶ欄でした',
   sending: '送っている途中でした',
+  'no-field': '会社の手順の仕事では、ここには添付できません',
   label: 'ファイルの呼び名を入れようとしました',
   'no-value': 'その番号の値がありませんでした',
   'value-mixed': '値の番号が、ほかの文字と混ざっていました',
@@ -403,8 +404,8 @@ export const BROWSER_STOP_WORDS = {
   sendsNote: '押すと、相談に返事を送ります。続きは、AI がサイトを読み直して最初から始めます。',
   /** The answer could not be kept (the card is gone: the app restarted, or another window answered otherwise). */
   notKept: '返事を受け取れませんでした。相談で頼み直してください。',
-  /** Under the question of a run that already wrote (`question`): no buttons. */
-  askAgain: 'この作業では、もうサイトに送った書き込みがあります。下の「済んだこと」などを見てから、どうするかを相談で頼み直してください（同じものが二重にできないよう、済んでいることも書いてください）。',
+  /** Under the question of a run that held a write (`question`): no buttons. That write may have been kept back, so it claims no send. */
+  askAgain: 'どうするかは、相談で頼み直してください。下に「済んだこと」があれば、同じものが二重にできないよう、それも書いてください。',
   sent: '相談に返事を送りました。',
 } as const
 
