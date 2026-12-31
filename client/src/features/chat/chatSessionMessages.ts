@@ -7,7 +7,7 @@ import { appCardKindOf, appCardPartsOf, storedAppCardsOf } from '../../../shared
 import { FILE_LINKED_PART_TYPE, readFileLinkedPart, type FileLinkedPart } from '../../../shared/consultation-task'
 import { restoreTextWithChoices, storedChoiceFromPart, storedSteerFromPart, type StoredChoicePrompt, type StoredSteer } from './choiceHistory'
 import { restoredNotOpenedLine } from '../../../shared/browser-not-ready'
-import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
+import { FAILED_TOOL_LINE, RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
 import { toolRowOf } from './toolRows'
 import { appInstructionOf, appSentOf, readAppInstruction } from '../../../shared/app-instruction'
 import { isAutomaticStartText } from '../../../shared/automatic-start'
@@ -38,6 +38,9 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const secondOpinions: SecondOpinionRecord[] = []
   const toolLines: Record<string, StoredToolLine> = {}
   const worked = new Set<string>()
+  // Which of the reply's markers were calls that did not work, so a restored row never reads as done.
+  const failedCalls: number[] = []
+  let calls = 0
   const appInstruction = appInstructionOf(msg)
   const droppedRecords = droppedRecordsOf(msg)
   // 「とまりが伝えました」: the mark the message's id carries (relay.ts), stored as its field too.
@@ -74,7 +77,10 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     const row = toolRowOf(part)
     if (row) {
       content += `\n[Tool: ${row.toolName}]`
-      const stored = storedToolLine(row.toolName, row.line)
+      const failed = !!row.failure || !!row.line.failed || row.state === 'output-error'
+      if (failed) failedCalls.push(calls)
+      calls++
+      const stored = failed ? undefined : storedToolLine(row.toolName, row.line)
       // One label a tool: a call that did its work speaks for the ones that were stopped (browserPcOpen.ts).
       if (stored && !(row.line.stopped && worked.has(row.toolName))) toolLines[row.toolName] = stored
       if (!row.line.stopped) worked.add(row.toolName)
@@ -95,6 +101,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     ...(linkedFiles.length ? { linkedFiles } : {}),
     ...(secondOpinions.length ? { secondOpinions } : {}),
     ...(Object.keys(toolLines).length ? { toolLines } : {}),
+    ...(failedCalls.length ? { failedCalls } : {}),
     ...(appInstruction ? { appInstruction } : {}),
     ...(appSentOf(msg) ? { appSent: true as const } : {}),
     ...(appLineOf(msg) ? { appLine: true as const } : {}),
@@ -142,8 +149,9 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
   }
   // Answered (or closed) choice prompts come back collapsed, with the member's answer, where they were asked.
   const toolCalls = { n: 0 }
+  const failed = new Set(Array.isArray(msg.failedCalls) ? msg.failedCalls : [])
   for (const part of restoreTextWithChoices(msg.content, msg.choicePrompts, msg.steerInstructions)) {
-    if (part.type === 'text') parts.push(...restoreToolMarkers(part.text, msg.toolLines, toolCalls))
+    if (part.type === 'text') parts.push(...restoreToolMarkers(part.text, msg.toolLines, toolCalls, failed))
     else parts.push(part)
   }
   for (const ref of msg.consultationReferences || []) parts.push({ type: 'data-consultation-reference', data: ref })
@@ -176,14 +184,16 @@ export function sessionMessageToUIMessage(msg: SessionMessage): UIMessage {
 }
 
 /** A stored text with its `\n[Tool: name]` markers turned back into tool rows (saved again as the same markers). */
-export function restoreToolMarkers(text: string, toolLines: SessionMessage['toolLines'], counter = { n: 0 }): UIMessage['parts'] {
+export function restoreToolMarkers(text: string, toolLines: SessionMessage['toolLines'], counter = { n: 0 }, failed: ReadonlySet<number> = new Set()): UIMessage['parts'] {
   const parts: UIMessage['parts'] = []
   let from = 0
   for (const match of text.matchAll(TOOL_MARKER_RE)) {
     const at = match.index ?? 0
     if (at > from) parts.push({ type: 'text', text: text.slice(from, at) })
     const toolName = match[1]
-    parts.push({ type: RESTORED_TOOL_PART_TYPE, id: `tool-call-${counter.n++}`, data: { toolName, line: restoredNotOpenedLine(toolName, toolLines?.[toolName]?.label) ?? restoredToolLine(toolName, toolLines?.[toolName]) } } as UIMessage['parts'][number])
+    const line = failed.has(counter.n) ? FAILED_TOOL_LINE
+      : restoredNotOpenedLine(toolName, toolLines?.[toolName]?.label) ?? restoredToolLine(toolName, toolLines?.[toolName])
+    parts.push({ type: RESTORED_TOOL_PART_TYPE, id: `tool-call-${counter.n++}`, data: { toolName, line } } as UIMessage['parts'][number])
     from = at + match[0].length
   }
   if (from === 0) return [{ type: 'text', text }]

@@ -32,7 +32,7 @@ function workRows(rows: readonly ToolRow[]): ToolRow[] {
   return rows.filter(row => !(SUBAGENT_TOOL_NAMES.has(row.toolName) && parents.has(row.toolCallId)))
 }
 
-const didNotWork = (row: ToolRow) => !!row.failure || row.state === 'output-error'
+const didNotWork = (row: ToolRow) => !!row.failure || !!row.line.failed || row.state === 'output-error'
 
 /** 「ファイルを 3 件読みました」 → 「ファイルを 3 件読み」, to join the next phrase; null when it does not end that way. */
 function joinable(phrase: string): string | null {
