@@ -94,6 +94,25 @@ const sameList = (a: readonly WhoSubject[], b: readonly WhoSubject[]) => {
 }
 export { sameList as sameWhoList }
 
+/** What a record type says of who reads it, and the plugin whose roles those are (null: no plugin's). */
+export interface TypeReaders { audience?: readonly WhoSubject[]; plugin: string | null | undefined }
+
+/**
+ * Are the records of both types always read by the same people? Only when both say **the same roles, in the same order,
+ * of one plugin**, and nothing else: whoever holds a role holds it for both, today and after the holders change. A
+ * person field never counts, even under the same name: each record holds its own person. The one rule for a record of
+ * `child` following a parent whose type names its readers: the server asks it of what is stored, the kit's `check` of
+ * what is declared.
+ */
+export function sameReadersByRole(child: TypeReaders, parent: TypeReaders): boolean {
+  return !!child.plugin && child.plugin === parent.plugin && sameRoleList(child.audience ?? [], parent.audience ?? [])
+}
+
+/** Two lists of roles and nothing else, the same in the same order (whose roles they are is the caller's to know). */
+export function sameRoleList(a: readonly WhoSubject[], b: readonly WhoSubject[]): boolean {
+  return a.length > 0 && a.length === b.length && a.every((s, i) => s.type === 'role' && b[i].type === 'role' && s.id === b[i].id)
+}
+
 /**
  * The subjects with each `field` resolved against these values of the record (whom each person field holds): what a
  * record's type audience would be once a write puts `values` in. Other subjects are kept as they were resolved.

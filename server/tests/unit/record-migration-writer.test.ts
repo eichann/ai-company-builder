@@ -193,6 +193,63 @@ describe('who sees it', () => {
   })
 })
 
+describe('a parent whose type names its readers', () => {
+  /** The contract and the enrollment stored again with these audiences, by these plugins. */
+  function types(contract: [string, string], enrollment: [string, string]): void {
+    for (const [name, [audience, plugin]] of Object.entries({ edu_contract: contract, edu_enrollment: enrollment })) {
+      const t = parseTypeFile(name, TYPES[name].replace('version: 1', 'version: 2').replace(/---\n$/, `audience: ${audience}\n---\n`), { rules: true })
+      if (!t.ok) throw new Error(t.errors.join())
+      records().insertTypeVersion({ name, version: 2, definition: canonicalTypeJson(t.definition), source: 'plugin', commitSha: null, createdAt: TS, pluginId: plugin })
+    }
+    for (const [plugin, role] of [['edu', 'desk'], ['edu', 'check'], ['other', 'desk']]) {
+      run('INSERT INTO plugin_role_assignments (company_id, plugin_id, role, user_ids, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)', CO, plugin, role, '["u-bob"]', TS, 'u-owner')
+    }
+  }
+  function moved() {
+    const old = student()
+    const r = start([old])
+    const contract = value(writer.make(CO, r.id, { oldIds: [old], role: 'contract', groupKey: 'c', type: 'edu_contract', title: 'X', state: 'active', fields: {}, links: {} }))
+    const made = writer.make(CO, r.id, { oldIds: [old], role: 'enrollment', groupKey: 'e', type: 'edu_enrollment', title: '在籍', state: 'enrolled', fields: {}, links: { contract: [contract.recordId] } })
+    return { contract: contract.recordId, made }
+  }
+
+  it('the same role of the same plugin: linked, and read by the same people', () => {
+    types(['[{ role: desk }]', 'edu'], ['[{ role: desk }]', 'edu'])
+    const { contract, made } = moved()
+    const id = value(made).recordId
+    expect(readersOf(id).sort()).toEqual(['u-admin', 'u-bob', 'u-owner'])
+    expect(readersOf(contract).sort()).toEqual(readersOf(id).sort())
+  })
+
+  it.each([
+    ['another role', '[{ role: desk }]', '[{ role: check }]', 'edu'],
+    ['another plugin', '[{ role: desk }]', '[{ role: desk }]', 'other'],
+    ['another order', '[{ role: desk }, { role: check }]', '[{ role: check }, { role: desk }]', 'edu'],
+  ])('%s, the same person holding it now: nothing made', (_name, parent, child, plugin) => {
+    types([parent, 'edu'], [child, plugin])
+    expect(reason(moved().made)).toBe('wider-than-parent')
+  })
+
+  it.each([['a holder who reads both places', '["u-alice"]'], ['no holder', '[]']])('the same role, with %s: the new record\'s place must be within the parent\'s too', (_name, holders) => {
+    types(['[{ role: desk }]', 'edu'], ['[{ role: desk }]', 'edu'])
+    run("UPDATE plugin_role_assignments SET user_ids = ? WHERE plugin_id = 'edu' AND role = 'desk'", holders)
+    const [open, placed] = [student(), student({ folder: '法人研修' })]
+    const r = start([open, placed])
+    const contract = value(writer.make(CO, r.id, { oldIds: [placed], role: 'contract', groupKey: 'c', type: 'edu_contract', title: 'X', state: 'active', fields: {}, links: {} }))
+    const enrol = (old: string) => reason(writer.make(CO, r.id, { oldIds: [old], role: 'enrollment', groupKey: old, type: 'edu_enrollment', title: '在籍', state: 'enrolled', fields: {}, links: { contract: [contract.recordId] } }))
+    expect([enrol(open), enrol(placed)]).toEqual(['wider-than-parent', 'ok'])
+  })
+
+  it('a folder only the parent\'s readers read today does not stand in for the same roles', () => {
+    types(['[{ role: desk }]', 'edu'], ['[{ role: check }]', 'edu'])
+    run("UPDATE scope_rules SET subject_type = 'user', subject_id = 'u-bob' WHERE id = 'r3'")
+    const old = student({ folder: '法人研修' })
+    const r = start([old])
+    const contract = value(writer.make(CO, r.id, { oldIds: [old], role: 'contract', groupKey: 'c', type: 'edu_contract', title: 'X', state: 'active', fields: {}, links: {} }))
+    expect(reason(writer.make(CO, r.id, { oldIds: [old], role: 'enrollment', groupKey: 'e', type: 'edu_enrollment', title: '在籍', state: 'enrolled', fields: {}, links: { contract: [contract.recordId] } }))).toBe('wider-than-parent')
+  })
+})
+
 describe('the old records', () => {
   it('are never written, and a new id already taken stops everything', () => {
     audience('aud', 'group:g')

@@ -39,6 +39,9 @@ ${more}---
 `
 const AUDIENCE = 'audience: [{ field: keeper }]\n'
 const BY_ROLE = 'audience: [{ role: checker }]\n'
+const TWO_ROLES = 'audience: [{ role: checker }, { role: keeper }]\n'
+const OTHER_ORDER = 'audience: [{ role: keeper }, { role: checker }]\n'
+const ROLE_AND_FIELD = 'audience: [{ role: checker }, { field: keeper }]\n'
 const LINK = 'links:\n  of_order: { label: もとの注文, target: shop_order, cardinality: one }\n'
 const parentOf = (parent: string) => type('注文', parent)
 const childOf = (child: string) => type('確かめ', child, LINK)
@@ -49,7 +52,7 @@ function checked(parent: string, child: string) {
   roots.push(root)
   const dir = join(root, 'sample-shop@0.1.0')
   mkdirSync(join(dir, 'types'), { recursive: true })
-  writeFileSync(join(dir, 'plugin.yaml'), 'id: sample-shop\nlabel: 見本の注文\nversion: 0.1.0\nkind: official\ncontract: 2\ndescription: 見本\ntypes: [shop_order, order_check]\nroles:\n  checker: { label: 確かめる人, description: 見本 }\n')
+  writeFileSync(join(dir, 'plugin.yaml'), 'id: sample-shop\nlabel: 見本の注文\nversion: 0.1.0\nkind: official\ncontract: 2\ndescription: 見本\ntypes: [shop_order, order_check]\nroles:\n  checker: { label: 確かめる人, description: 見本 }\n  keeper: { label: 預かる人, description: 見本 }\n')
   writeFileSync(join(dir, 'types', 'shop_order.md'), parent)
   writeFileSync(join(dir, 'types', 'order_check.md'), child)
   const r = checkFolder(dir)
@@ -86,12 +89,17 @@ function serverLinks(types: ReturnType<typeof checked>['types']) {
   } finally { conn.close() }
 }
 
-test('親の型に audience があると、親に従う型はサーバーが必ず断る。check は、同じ時にだけ言う', () => {
+test('親の型に audience があると、親に従う型は、同じ役割だけの時のほかはサーバーが断る。check は、同じ時にだけ言う', () => {
   const follows = 'place_follows: of_order\n'
   const table = [
     { name: '親だけ audience', parent: AUDIENCE, child: follows, refused: true },
     { name: '両方に同じ audience', parent: AUDIENCE, child: follows + AUDIENCE, refused: true },
-    { name: '両方に同じ役割だけの audience', parent: BY_ROLE, child: follows + BY_ROLE, refused: true },
+    { name: '両方に同じ役割だけの audience', parent: BY_ROLE, child: follows + BY_ROLE, refused: false },
+    { name: '同じ役割2つ、同じ順', parent: TWO_ROLES, child: follows + TWO_ROLES, refused: false },
+    { name: '同じ役割2つ、順が違う', parent: TWO_ROLES, child: follows + OTHER_ORDER, refused: true },
+    { name: '役割が足りない', parent: TWO_ROLES, child: follows + BY_ROLE, refused: true },
+    { name: '役割と人の欄、両方同じ', parent: ROLE_AND_FIELD, child: follows + ROLE_AND_FIELD, refused: true },
+    { name: '親は役割、子は無し', parent: BY_ROLE, child: follows, refused: true },
     { name: '子だけ audience', parent: '', child: follows + AUDIENCE, refused: false },
     { name: 'どちらも無し', parent: '', child: follows, refused: false },
     { name: '従わない、ふつうのつながり', parent: AUDIENCE, child: AUDIENCE, refused: false },

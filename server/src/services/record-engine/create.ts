@@ -31,7 +31,7 @@ import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
 import { slotQuote } from '../../../shared/core/source-slot-candidates'
 import { decideSlot, similarInSlot, slotScope } from '../source-slot-candidates'
 import { meetingFolder, meetingMembers, membersList, withNamedPeople } from './members'
-import { inheritedAudience } from './audience'
+import { inheritedAudience, placeBesideParent } from './audience'
 import { inAudience } from '../record-access'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
@@ -526,7 +526,7 @@ export function creating(ctx: EngineContext) {
         } else if (bundle) {
           const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
           const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: ruled, typeAudience: null }
-          if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), task, bundle)) {
+          if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), placeBesideParent(records, task, bundle), bundle)) {
             const r = followWords(def.name, WIDER_THAN_BUNDLE)
             return bad(r.error, r.code)
           }

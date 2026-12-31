@@ -31,6 +31,7 @@ import type { MigrationResult, MigrationRunRow } from '../../ports/record-migrat
 import type { RecordAccessRow, RecordLinkRow, RecordRepository, RecordRow } from '../../ports/records'
 import { recordReaders } from '../record-access'
 import { currentTypes } from '../record-index'
+import { linksNeedAudience, placeBesideParent } from './audience'
 import { followLinkName, placeWithin } from './bundle-place'
 import { MAX_LINK_TARGETS } from './links'
 import type { RecordEngineDeps } from './types'
@@ -291,7 +292,8 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
           const follow = followLinkName(def)
           const parentIds = follow ? links.rows.filter(l => l.name === follow).map(l => l.targetId as string) : []
           const parents = records.byIds(parentIds)
-          if (parents.some(p => !withinOld(companyId, place, p))) return refuse('wider-than-parent')
+          if (parents.some(p => !withinOld(companyId, placeBesideParent(records, place, p), p))
+            || linksNeedAudience(records, def, links.rows, place)) return refuse('wider-than-parent')
           // The new type's `unique` (type-create.ts): a second record with the same values is not made; the operator
           // decides what the old one becomes (leave it, or carry it into the one already made).
           if (records.uniqueClash(def.name, null, fields)) return refuse('duplicate')

@@ -59,6 +59,8 @@ export interface CurrentType {
   version: number
   definition: TypeDefinition
   source: 'file' | 'core' | 'plugin'
+  /** The plugin whose roles the type's `audience` names (`RecordTypeRow.pluginId` of the same version); absent = none. */
+  pluginId?: string
   /** For a core type: the core's own definition in force, without what the company added. */
   core?: TypeDefinition
 }
@@ -96,7 +98,7 @@ export function currentTypes(records: RecordRepository): Map<string, CurrentType
   for (const [name, rows] of newestRows(records)) {
     const core = coreInForce(name, rows)
     if (!core) {
-      out.set(name, { version: rows.any.version, definition: storedTypeDefinition(rows.any.definition), source: rows.any.source })
+      out.set(name, { version: rows.any.version, definition: storedTypeDefinition(rows.any.definition), source: rows.any.source, ...(rows.any.pluginId ? { pluginId: rows.any.pluginId } : {}) })
       continue
     }
     const { definition, extended } = composeCoreType(core, rows.file ? storedTypeDefinition(rows.file.definition) : null)

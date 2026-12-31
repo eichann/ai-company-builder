@@ -21,6 +21,7 @@ import { WriteEffect } from '../../../shared/core/send-outcome'
 import { seenOfAnother } from '../../../shared/core/seen-on-site'
 import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
+import { linksNeedAudience } from './audience'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { inAudience, linkAllowed, type RecordReader } from '../record-access'
 import { OUT_OF_REACH, outOfReach, type EngineContext } from './context'
@@ -560,7 +561,8 @@ export function acting(ctx: EngineContext) {
           if (name === followLinkName(def) && ids.length > 0) {
             const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
             const wider = records.byIds(ids).some(t => !placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), row, t))
-            if (wider) {
+            // …nor to one whose type names its own readers, unless they are the same roles (as every other way to link).
+            if (wider || linksNeedAudience(records, def, ids.map(targetId => ({ name, targetId })), row)) {
               const r = followWords(row.type, WIDER_THAN_BUNDLE)
               return bad(r.error, r.code)
             }

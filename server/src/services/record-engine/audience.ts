@@ -7,6 +7,7 @@
  */
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { pathKey } from '../../../shared/core/paths'
+import { sameReadersByRole } from '../../../shared/core/who-subjects'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { followLinkName } from './bundle-place'
@@ -118,7 +119,7 @@ export function inheritedAudience(
   const from = links.filter(l => l.targetId !== null && takesAudienceThrough(def, l.name))
   if (from.length === 0) return place.audience
   const rows = records.byIds([...new Set(from.map(l => l.targetId as string))])
-  if (fromTypeAudience(def, rows)) return 'refused'
+  if (fromTypeAudience(records, def, rows)) return 'refused'
   if (strict) return audienceOfSources(rows, place)
   // A meeting read by a list and a folder at once (no writer makes one today): what is made from it takes the list
   // alone, so it is refused unless the folder is said too.
@@ -131,10 +132,29 @@ export function inheritedAudience(
 /**
  * A source read only by the people its type names (its 担当, its roles: `typeAudience`): what is made from it would be
  * read by its own place's readers, so it is not made, nor linked to it later — unless its type is read by the people it
- * concerns anyway. Asked by `inheritedAudience` (made) and `linksNeedAudience` (linked later): one rule.
+ * concerns anyway, or by the very same roles (`sameReadersByRole`). Asked by `inheritedAudience` (made) and
+ * `linksNeedAudience` (linked later): one rule.
  */
-const fromTypeAudience = (def: TypeDefinition, sources: readonly Pick<RecordAccessRow, 'typeAudience'>[]): boolean =>
-  !asksRule(def.name) && sources.some(r => r.typeAudience != null)
+function fromTypeAudience(records: RecordRepository, def: TypeDefinition, sources: readonly Pick<RecordAccessRow, 'type' | 'typeAudience'>[]): boolean {
+  const narrowed = sources.filter(r => r.typeAudience != null)
+  if (narrowed.length === 0 || asksRule(def.name)) return false
+  const types = currentTypes(records)
+  return narrowed.some(r => !sameTypeReaders(types, def.name, r.type))
+}
+
+/** `sameReadersByRole` of two types as stored now: the newest version of each, as the read gate's query takes them. */
+function sameTypeReaders(types: ReturnType<typeof currentTypes>, child: string, parent: string): boolean {
+  const readersOf = (name: string) => ({ audience: types.get(name)?.definition.audience, plugin: types.get(name)?.pluginId })
+  return sameReadersByRole(readersOf(child), readersOf(parent))
+}
+
+/**
+ * A record not written yet (`place`, whose type's own audience is not read with a row), as it will be read beside the
+ * parent it follows: with the parent's role holders when both types are read by the same roles, otherwise as given.
+ */
+export function placeBesideParent<P extends Pick<RecordAccessRow, 'type' | 'typeAudience'>>(records: RecordRepository, place: P, parent: Pick<RecordAccessRow, 'type' | 'typeAudience'>): P {
+  return parent.typeAudience != null && sameTypeReaders(currentTypes(records), place.type, parent.type) ? { ...place, typeAudience: parent.typeAudience } : place
+}
 
 /**
  * Would `row` with these links need an audience it does not have? (Linking later never adds one: it is refused.) Any
@@ -151,7 +171,7 @@ export function linksNeedAudience(
 
 const fromTypeAudienceLinks = (records: RecordRepository, def: TypeDefinition, links: readonly Pick<RecordLinkRow, 'name' | 'targetId'>[]): boolean => {
   const ids = [...new Set(links.filter(l => l.targetId !== null && takesAudienceThrough(def, l.name)).map(l => l.targetId as string))]
-  return ids.length > 0 && fromTypeAudience(def, records.byIds(ids))
+  return ids.length > 0 && fromTypeAudience(records, def, records.byIds(ids))
 }
 
 /** A record with an audience is not shown to others from the record itself (招待・部署に出す・非公開). 409. */

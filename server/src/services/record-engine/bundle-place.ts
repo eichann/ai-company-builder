@@ -17,6 +17,7 @@ import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { ScopeWithRules } from '../../../shared/core/permissions'
 import { implementsInterface, interfaceDef, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
+import { sameRoleList, subjectUserIds } from '../../../shared/core/who-subjects'
 import { audienceUserIds, BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import type { Role } from '../../../shared/core/roles'
@@ -50,11 +51,15 @@ export const NAMED_PERSON_CANNOT_READ = {
 const NOBODY_MEMBER = '\u0000any-member'
 const NOBODY_ADMIN = '\u0000any-admin'
 
+/** Whom the record's type's own audience names now (its 担当, its role holders). */
+const typeAudienceUserIds = (r: Pick<RecordAccessRow, 'typeAudience'>) => subjectUserIds(r.typeAudience ?? [])
+
 type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience' | 'typeAudience'>
 
 /**
  * Is every member who reads `task` also a reader of `bundle` (and `task` in `bundle`'s audience, when it has one)? `roleOf` is the company's role of a
- * member (null = not a member: left out).
+ * member (null = not a member: left out). Two read by the same roles are compared by their places alone too: who holds
+ * a role changes, so what is the same for both never stands in for the child's place being within the parent's.
  */
 export function placeWithin(
   companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => Role | null, task: Place, bundle: Place,
@@ -63,6 +68,8 @@ export function placeWithin(
   // By the audience itself, not by who is in it today: two that hold the same people now part when one changes
   // (records.md "Audiences").
   if (bundle.audience && task.audience?.id !== bundle.audience.id) return false
+  if (sameRoleList(task.typeAudience ?? [], bundle.typeAudience ?? [])
+    && !placeWithin(companyId, scopes, roleOf, { ...task, typeAudience: null }, { ...bundle, typeAudience: null })) return false
   const named = new Set<string>()
   for (const s of scopes) {
     for (const r of s.rules) {
@@ -70,7 +77,7 @@ export function placeWithin(
       if (r.subjectType === 'department' || r.subjectType === 'group') for (const id of r.memberIds ?? []) named.add(id)
     }
   }
-  for (const id of [...listedUserIds(task), ...listedUserIds(bundle), ...audienceUserIds(task.audience), ...audienceUserIds(bundle.audience), bundle.personalOwner]) if (id) named.add(id)
+  for (const id of [...listedUserIds(task), ...listedUserIds(bundle), ...audienceUserIds(task.audience), ...audienceUserIds(bundle.audience), ...typeAudienceUserIds(task), ...typeAudienceUserIds(bundle), bundle.personalOwner]) if (id) named.add(id)
   const people: Array<{ userId: string; role: Role }> = [
     { userId: NOBODY_MEMBER, role: 'member' },
     { userId: NOBODY_ADMIN, role: 'admin' },
