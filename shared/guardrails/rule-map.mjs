@@ -4,6 +4,8 @@
 //
 //   node shared/guardrails/rule-map.mjs           # print the map (markdown)
 //   node shared/guardrails/rule-map.mjs --check   # also fail on a gate no test touches, or an exception without its note
+//                                                 # (and warn of notes whose date is within 30 days)
+//   node shared/guardrails/rule-map.mjs --expiring 14   # fail when a note's date is within 14 days (exception-expiry.yml)
 //
 // What it reads: the gate files (gates/), their guarded types, the ratchet's kinds (unguarded-calls.mjs), the
 // lint rules that guard (shared/guardrails/eslint-rule.mjs and the configs' restricted rules), the structural
@@ -68,12 +70,22 @@ function summary(text) {
   return ''
 }
 
+/** A note's problem today (or null) and its date. */
+const noted = (lines, today) => ({ problem: noteProblem(lines, today), until: lines.map(l => l?.match(NOTE)).find(Boolean)?.[1] })
+
 /** Is a note good on `today` (YYYY-MM-DD)? Returns a problem or null. */
 export function noteProblem(lines, today) {
   const found = lines.map(l => l?.match(NOTE)).find(Boolean)
   if (!found) return '理由: … 期限: YYYY-MM-DD 承認: … がない'
   if (found[1] < today) return `期限 ${found[1]} を過ぎている`
   return null
+}
+
+const DAY = 24 * 60 * 60 * 1000
+
+/** The exceptions whose date is within `days` of `today` and not yet past: once it is, every merge stops. */
+export function expiringWithin(exceptions, today, days) {
+  return exceptions.filter(e => e.until && e.until >= today && Date.parse(e.until) - Date.parse(today) <= days * DAY)
 }
 
 /** Every exception to a guard in the given files ({ file → text }), each with its problem (or null). */
@@ -84,19 +96,19 @@ export function findExceptions(texts, gateFiles, today) {
     const lines = text.split('\n')
     if (file === BASELINE_PATH) {
       const header = lines.filter(l => l.startsWith('#'))
-      out.push({ file, line: 1, what: 'ratchet baseline', problem: noteProblem(header, today) })
+      out.push({ file, line: 1, what: 'ratchet baseline', ...noted(header, today) })
       continue
     }
     if (file === AREA_ALLOWANCES) {
       lines.forEach((l, i) => {
-        if (l.trim() && !l.trim().startsWith('#')) out.push({ file, line: i + 1, what: 'service-area allowance', problem: noteProblem([l], today) })
+        if (l.trim() && !l.trim().startsWith('#')) out.push({ file, line: i + 1, what: 'service-area allowance', ...noted([l], today) })
       })
       continue
     }
     if (file === MAIL_READ_ALLOWANCES) {
       const start = lines.findIndex(l => l.startsWith('const MAIL_READ_FILES'))
       for (let i = start + 1; start >= 0 && i < lines.length && !lines[i].startsWith('}'); i++) {
-        if (/:\s*[1-9]\d*,?\s*$/.test(lines[i])) out.push({ file, line: i + 1, what: 'mail-read allowance', problem: noteProblem([lines[i], lines[i - 1]], today) })
+        if (/:\s*[1-9]\d*,?\s*$/.test(lines[i])) out.push({ file, line: i + 1, what: 'mail-read allowance', ...noted([lines[i], lines[i - 1]], today) })
       }
       continue
     }
@@ -106,7 +118,7 @@ export function findExceptions(texts, gateFiles, today) {
       const rules = (m[1] ?? '').split(',').map(s => s.trim()).filter(Boolean)
       const hitsGuard = rules.length === 0 || rules.some(r => GUARD_RULES.includes(r))
       if (!hitsGuard && !gateFiles.has(file)) return
-      out.push({ file, line: i + 1, what: `eslint-disable ${rules.join(', ') || '(all)'}`, problem: noteProblem([l, lines[i - 1]], today) })
+      out.push({ file, line: i + 1, what: `eslint-disable ${rules.join(', ') || '(all)'}`, ...noted([l, lines[i - 1]], today) })
     })
   }
   return out
@@ -193,6 +205,11 @@ export function problems(map) {
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const map = collect()
   process.stdout.write(toMarkdown(map))
+  const today = new Date().toISOString().slice(0, 10)
+  const ahead = process.argv.indexOf('--expiring')
+  const soon = expiringWithin(map.exceptions, today, ahead < 0 ? 30 : Number(process.argv[ahead + 1]))
+  for (const e of soon) console.error(`::warning file=${e.file},line=${e.line}::例外の期限が ${e.until} に切れます（過ぎると全部のマージが止まります）: ${e.what}`)
+  if (ahead >= 0 && soon.length) process.exit(1)
   if (process.argv.includes('--check')) {
     const found = problems(map)
     for (const p of found) console.error(`::error::rule map: ${p}`)

@@ -1,0 +1,22 @@
+name: Exception expiry
+
+# An exception to a guard carries a date (shared/guardrails/rule-map.mjs), and once it passes every pull
+# request fails. This says so two weeks ahead: a failed scheduled run is mailed by GitHub, and it blocks
+# nothing (it is not a required check, and releases read ci.yml).
+on:
+  schedule:
+    - cron: '37 23 * * *' # 08:37 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  expiring:
+    name: Exceptions expiring within 14 days
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - run: node shared/guardrails/rule-map.mjs --expiring 14 > /dev/null
