@@ -375,7 +375,8 @@ describe('記録の「変わった」は台帳の書いた順で数え、読め�
       [colleague, { type: 'deal', cursor }],
       [member, { type: 'customer', cursor }],
       [member, { type: 'deal', cursor: '0' }],
-      [member, { type: 'deal', cursor: cursor.slice(0, -2) + (cursor.endsWith('AA') ? 'AB' : 'AA') }],
+      // Changed in the middle: the last characters of base64 carry unused bits, so another spelling there can be the same bytes.
+      [member, { type: 'deal', cursor: cursor.slice(0, 20) + (cursor[20] === 'A' ? 'B' : 'A') + cursor.slice(21) }],
     ] as const) expect(await bridge(who, 'changes.since', args)).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
   })
 
