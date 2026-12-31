@@ -4,10 +4,10 @@
 // is `policy-default`; one it asked the member about carries the answer; one
 // Codex declined on its own is `policy-denied`. Paired by the item id.
 
-import type { ToolCall, ToolEventTracker } from '../../shared/agent-events'
+import { outcomeOfAnswer, type ToolCall, type ToolEventTracker } from '../../shared/agent-events'
 import { parseSandboxViolation } from '../../shared/agents/sandbox-policy'
 
-interface CodexItem { id?: unknown; type?: unknown; command?: unknown; cwd?: unknown; changes?: unknown; server?: unknown; tool?: unknown; arguments?: unknown; status?: unknown; aggregatedOutput?: unknown }
+interface CodexItem { id?: unknown; type?: unknown; command?: unknown; cwd?: unknown; changes?: unknown; server?: unknown; tool?: unknown; arguments?: unknown; status?: unknown; aggregatedOutput?: unknown; result?: unknown }
 
 /** The item as the action log sees it (undefined: not a tool call). */
 export function codexToolCall(item: CodexItem): ToolCall | undefined {
@@ -32,7 +32,7 @@ export function recordCodexItem(tracker: ToolEventTracker | undefined, method: s
     if (item.status === 'declined') tracker.decide(item.id, call, 'policy-denied')
     // A failed command's output tells whether the sandbox (enforce) refused it.
     else if (item.status === 'failed') tracker.finish(item.id, 'error', call, undefined, item.type === 'commandExecution' ? parseSandboxViolation(item.aggregatedOutput) : undefined)
-    else tracker.finish(item.id, 'ok', call)
+    else tracker.finish(item.id, outcomeOfAnswer(item.result), call)
   }
 }
 

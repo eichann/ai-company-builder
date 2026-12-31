@@ -26,6 +26,7 @@ import { WEB_RESEARCH_SERVER, WEB_RESEARCH_TOOL } from './web-research'
 import { BROWSER_REQUEST_SERVER, BROWSER_REQUEST_TOOL } from './browser-plans'
 import { BROWSER_INSPECT_TOOL } from './browser-inspection'
 import { BROWSER_BROWSE_TOOL, BROWSER_WORK_TOOL } from './browser-browse'
+import { failureOf } from './tool-display'
 import { commandHosts, type SandboxConcern, type SandboxViolation } from './agents/sandbox-policy'
 import {
   AGENT_EVENT_VERSION,
@@ -454,6 +455,12 @@ export interface ToolCall {
   cwd?: string
   subagentType?: string
 }
+
+/**
+ * How a call that answered ended. The app's tools answer a refusal as an ordinary result, so the answer
+ * is read by the chat rows' rule (tool-display.ts `failureOf`): a refused call is not 'ok'.
+ */
+export const outcomeOfAnswer = (answer: unknown): 'ok' | 'error' => failureOf('output-available', undefined, answer) ? 'error' : 'ok'
 
 /** What an agent reports for its calls; the tracker turns it into events. Never throws. */
 export interface ToolEventTracker {

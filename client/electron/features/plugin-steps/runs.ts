@@ -27,7 +27,7 @@
 import { randomUUID } from 'crypto'
 import type { AgentInteraction, AgentInteractionResponse } from '../../../shared/agent-interaction'
 import { CLAUDE_CHOICE_TOOL, CODEX_CHOICE_TOOL, type ChoiceAnswer } from '../../../shared/choice-prompt'
-import { toolLineOf } from '../../../shared/tool-display'
+import { FAILED_TOOL_LINE, toolLineOf } from '../../../shared/tool-display'
 import { BRIDGE_ERROR, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { parseProcedurePin, pluginStepConsultationTitle, pluginStepPersonMessage, stepDeliverableFolder, type PluginStepProcedurePin } from '../../../shared/ai-turn-steps/plugin'
 import { PLUGIN_BRIDGE_REFUSED } from '../../../../shared/types/plugin-bridge'
@@ -520,10 +520,13 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     },
 
     /** One of the AI's tool calls ended (the action log's event): what it did, in the tool's fixed words, for its run. */
-    toolEvent(event: { conversationId?: string; tool: string; decision?: string }): void {
+    toolEvent(event: { conversationId?: string; tool: string; decision?: string; outcome?: string }): void {
       const run = byConversation(event.conversationId)
       if (!run || run.state !== 'running' || CHOICE_TOOLS.has(event.tool) || (event.decision !== undefined && (event.decision.endsWith('denied') || event.decision === 'stopped'))) return
-      write(run, { kind: 'activity', text: toolLineOf(event.tool, {}).label.slice(0, 200) })
+      // A call cut off before it answered ('unfinished') says nothing: neither done nor failed is known.
+      if (event.outcome !== 'ok' && event.outcome !== 'error') return
+      const line = event.outcome === 'ok' ? toolLineOf(event.tool, {}) : FAILED_TOOL_LINE
+      write(run, { kind: 'activity', text: line.label.slice(0, 200) })
     },
 
     /**
