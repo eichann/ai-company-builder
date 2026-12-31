@@ -172,6 +172,7 @@ contract.invoke config:setHelperModel
 contract.invoke config:setPermissionMode
 contract.invoke config:setServerUrl
 contract.invoke config:validateServerUrl
+contract.invoke consent:start
 contract.invoke dialog:selectDirectory
 contract.invoke docView:close
 contract.invoke docView:findQuote
@@ -609,6 +610,7 @@ main.handle config:setHelperModel @ features/settings/ipc.ts (model: ClaudeModel
 main.handle config:setPermissionMode @ features/settings/ipc.ts (mode: PermissionMode)
 main.handle config:setServerUrl @ features/settings/server-address-ipc.ts (url: string)
 main.handle config:validateServerUrl @ features/settings/server-address-ipc.ts (url: string)
+main.handle consent:start @ features/consent/ipc.ts (companyId: string, provider: string, feature: string)
 main.handle dialog:selectDirectory @ features/fs/ipc.ts ()
 main.handle docView:close @ features/doc-frames/ipc.ts (viewId, keepPlace)
 main.handle docView:findQuote @ features/doc-frames/ipc.ts (viewId, index)
@@ -1377,6 +1379,7 @@ preload sparseSetExclusions -> invoke git:sparseSetExclusions($0, $1)
 preload sparseUncommittedChanges -> invoke git:sparseUncommittedChanges($0, $1)
 preload startBrowserRecording -> invoke browserRecording:start($0, $1)
 preload startClaudeSignIn -> invoke claudeSignIn:start($0)
+preload startConsent -> invoke consent:start($0, $1, $2)
 preload startDrag -> send fs:startDrag($0)
 preload startPersonStep -> invoke pluginSteps:start($0, $1, $2, $3, $4)
 preload stopAllOkWaivers -> invoke okWaivers:stopAll($0)

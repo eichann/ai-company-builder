@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { ConsentStartResult } from './consent-need'
 import type { CalendarEntry, CalendarEntryAnswer, CalendarEntryCheck, CalendarEntryWrite } from './calendar-entry'
 import type { FileText } from './file-text'
 import type { ChatAttentionReport } from './chat-attention'
@@ -1073,6 +1074,8 @@ export interface IpcInvokeChannels {
   'slack:status': { args: [companyId: string]; result: SlackStatusResult }
   /** Opens Slack's sign-in page in the system browser (the URL never comes back). */
   'slack:connect': { args: [companyId: string, features: SlackFeature[]]; result: SlackConnectResult }
+  /** The chat's 「ブラウザで許可する」: one service's consent for one permission a refusal named; main holds the list. */
+  'consent:start': { args: [companyId: string, provider: string, feature: string]; result: ConsentStartResult }
   /** 「許可をやめる」 (revoked at Slack too). */
   'slack:disconnect': { args: [companyId: string]; result: SlackStatusResult }
   /** The member turns an allowed feature off / on (大事な知らせを DM で受け取る). */
@@ -1790,6 +1793,7 @@ export interface ElectronAPI {
   // The Slack connection (設定 → Slack): the member's view only, never a token or the sign-in URL.
   getSlackStatus: Invoke<'slack:status'>
   connectSlack: Invoke<'slack:connect'>
+  startConsent: Invoke<'consent:start'>
   disconnectSlack: Invoke<'slack:disconnect'>
   setSlackFeature: Invoke<'slack:setFeature'>
   connectGoogleAll: Invoke<'google:connectAll'>

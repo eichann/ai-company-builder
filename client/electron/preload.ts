@@ -579,6 +579,7 @@ const api: ElectronAPI = {
   disconnectCloudRunner: (companyId: string) => invoke('cloudRunner:disconnect', companyId),
   getSlackStatus: (companyId: string) => invoke('slack:status', companyId),
   connectSlack: (companyId: string, features: SlackFeature[]) => invoke('slack:connect', companyId, features),
+  startConsent: (companyId: string, provider: string, feature: string) => invoke('consent:start', companyId, provider, feature),
   disconnectSlack: (companyId: string) => invoke('slack:disconnect', companyId),
   setSlackFeature: (companyId: string, feature: SlackFeature, on: boolean) => invoke('slack:setFeature', companyId, feature, on),
   connectGoogleAll: (companyId: string) => invoke('google:connectAll', companyId),

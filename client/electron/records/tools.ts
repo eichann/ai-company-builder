@@ -22,6 +22,7 @@
  * outcome becomes a card in the reply (`client/shared/plugin-operations.ts`)
  * with 「変更前の値を書き戻す」 for the person.
  */
+import { consentOfRefusal, type ConsentNeed } from '../../shared/consent-need'
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { recordTypeViewOnly, typeRetirementsFrom, type TypeRetirements } from '../../../shared/core/type-retirement'
@@ -1959,9 +1960,10 @@ export function reusedNote(answer: unknown): string {
   return typeof note === 'string' && note.trim() !== '' && note.length <= 600 ? note : MEETING_OUTPUT_REUSED_NOTE
 }
 
-function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number; problems?: unknown } {
+function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number; problems?: unknown; consent?: ConsentNeed } {
   const version = error.details.version
-  return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}),
+  const consent = consentOfRefusal(error.details)
+  return { error: error.message, code: error.code, ...(consent ? { consent } : {}), ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}),
     // Which findings, by place, and why: no words of the minutes are in it.
     ...(error.code === 'FINDINGS_PROBLEMS' ? { problems: error.details.problems } : {}) }
 }
