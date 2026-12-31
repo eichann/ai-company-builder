@@ -79,7 +79,7 @@ describe('the event on her calendar', () => {
     expect(isScheduleEventId('abc123')).toBe(false)
   })
   it('is titled by the other side and the subject', () => {
-    expect(scheduleEventTitle('北野 太郎 <kitano@co-labo.example>', 'Re: Re: 打ち合わせの日程')).toBe('北野 太郎様 打ち合わせの日程')
+    expect(scheduleEventTitle('見本 太郎 <mihon@partner.example>', 'Re: Re: 打ち合わせの日程')).toBe('見本 太郎様 打ち合わせの日程')
     expect(scheduleEventTitle('山田さん', 'Fw: ご相談')).toBe('山田さん ご相談')
     expect(scheduleEventTitle(null, '')).toBe('打ち合わせ')
     expect(scheduleEventTitle('A', 'x'.repeat(300))).toHaveLength(SCHEDULE_LIMITS.titleMax)

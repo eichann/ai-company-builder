@@ -209,6 +209,15 @@ export function groupsOutwards(group: string | null | undefined, outer: (group: 
   return all
 }
 
+/**
+ * Whether a person may hand a story to themselves (be its 担当). Only who spoke: either keeping their own writing as how
+ * the work is now (`to` null, from their draft: nobody is added and nothing is asked of anyone), or as the one of a group or
+ * a department who looks. `from` 'version': how the work is now, passed on as it is — they have it already.
+ */
+export function mayReceiveOwn({ speaker, from, to }: { speaker: boolean; from: 'draft' | 'version'; to: 'user' | 'group' | 'department' | null }): boolean {
+  return speaker && to !== 'user' && (to !== null || from === 'draft')
+}
+
 /** A number as it is compared, however it was written. */
 export const place = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
 

@@ -33,3 +33,26 @@ export interface StoryRead {
 
 /** GET …/versions/:version. `story` null: erased. */
 export type StoryVersion = StoryVersionLine & { story: WorkStory | null }
+
+/** One handed-over story in the list of those the caller reads. */
+export interface StoryListLine {
+  id: string
+  title: string
+  /** Who told the work. */
+  speaker: string
+  /** The newest version of how the work is now. */
+  version: number
+  /**
+   * When that version was last handed to someone, of the hand-overs the caller reads: the one to the caller if there is one.
+   * None read (invited since): when the version was made.
+   */
+  handedAt: string
+  /** That hand-over's reply date (`YYYY-MM-DD`); null: none the caller reads. */
+  due: string | null
+}
+
+/** GET /api/companies/:companyId/work-stories. Newest hand-over first; `more`: there are others beyond these. */
+export interface StoryList {
+  stories: StoryListLine[]
+  more?: true
+}

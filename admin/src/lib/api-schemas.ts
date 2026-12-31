@@ -37,6 +37,7 @@ import type { FeaturesView } from '../../../shared/types/features'
 import type { CoreConnectorsView } from '../../../shared/types/core-connectors'
 import type { GoogleAdminView, GoogleRelayAdminView } from '../../../shared/types/google'
 import type { MemberGroup, MemberGroupsView } from '../../../shared/types/groups'
+import type { StoryList, StoryListLine } from '../../../shared/types/work-stories'
 import type { OutsideWorkCountsView, OutsideWorkRouteView, OutsideWorksPage } from '../../../shared/types/outside-works'
 import type { WebhookEndpointCreated, WebhookEndpointView, WebhookEndpointsAnswer } from '../../../shared/types/webhooks'
 import type { InboxSettingsView } from '../../../shared/types/inbox'
@@ -462,6 +463,11 @@ export const absenceRemovedSchema = topLevel<{ removed: true }>({ removed: bool 
 // 見える人のまとまり (groups)
 export const memberGroupSchema = topLevel<MemberGroup>({ id: str, name: str, memberIds: list, usedIn: list, createdAt: str })
 export const memberGroupsSchema = topLevel<MemberGroupsView>({ groups: list })
+// 仕事の説明: those handed over that the caller reads.
+export const workStoriesSchema = topLevel<StoryList>({
+  stories: z.array(topLevel<StoryListLine>({ id: str, title: str, speaker: str, version: num, handedAt: str, due: nullableStr })),
+  more: z.optional(z.literal(true)),
+})
 // 外から届く知らせ (webhooks.md, outside-works.md): endpoints, events, who a kind of work goes to, the works.
 export const webhookEndpointsSchema = topLevel<WebhookEndpointsAnswer>({ endpoints: list, events: list, nextBefore: nullableStr })
 export const webhookEndpointSchema = topLevel<WebhookEndpointView>({

@@ -739,11 +739,16 @@ export function createRecordService(deps: RecordServiceDeps) {
     /** 「仕事の説明」 (work-stories.ts), read by this service's own rule of who reads a record and by no other. */
     workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff' | 'invite' | 'companyDay' | 'isMember'>) {
       const off = (member: Member) => (enabled(member) ? null : refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }))
+      const reading: WorkStoryServiceDeps['reading'] = (member) => {
+        const { records, reader } = readView(member)
+        const rows = (type: string, ids: readonly string[]) => readableRows(reader, member, records, records.byIds([...ids]).filter(r => r.type === type))
+        // Every one of the type, then the rule: the caller cuts afterwards, so what is left out is never counted.
+        return { rows, all: type => rows(type, records.candidates({ types: [type] }, Number.MAX_SAFE_INTEGER).map(r => r.id)) }
+      }
       return createWorkStories({
-        ...rest, companyData: deps.companyData, clock, recordsOff: off,
+        ...rest, companyData: deps.companyData, clock, recordsOff: off, reading,
         opened(member, recordId, type) {
-          const { records, reader } = readView(member)
-          const [row] = readableRows(reader, member, records, records.byIds([recordId]).filter(r => r.type === type))
+          const [row] = reading(member).rows(type, [recordId])
           return off(member) ?? (row ? ok(row) : refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }))
         },
       })

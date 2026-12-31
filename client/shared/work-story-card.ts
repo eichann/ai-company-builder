@@ -129,13 +129,20 @@ export const STORY_WORDS = {
   handOver: (who: string) => `${who}に渡す`,
   propose: (who: string) => `${who}に提案する`,
   agree: 'これでお願いする',
+  keepOwn: '渡さない（今の仕事にする）',
+  self: '自分',
+  keep: '今の仕事として残す',
+  /** Said every time: the card does not know who is on the list, and whoever is reads the version at once, untold. */
+  keeping: 'この説明をいま見られる人には、この版も見えます。見る人は足しません。取り消せません。ほかの人には、後から渡せます。',
+  kept: '今の仕事の説明として残しました。',
+  handedOwn: (who: string) => `${who}に渡しました。見る担当はあなたで、やることに入っています。`,
   goes: '渡るのは、この図と説明の文です。書いてあることは、そのまま相手に見えます。',
   /** Said of whom it goes to, whether or not they see it already; a group is whoever is in it, now or later. */
   goesTo: (who: string, group: boolean) => `${who}${group ? 'に入っている人（後から入った人も）' : ''}と、いま見られる人みんなに見えます。渡すと、取り消せません。`,
   toAll: '見られる人みんなに見えます。取り消せません。',
   /** `what`: 書きかけ or 提案. */
-  behind: (what: string, version: number, press: StoryChoice['press']) =>
-    `この${what}は、今の仕事（${version}版）が変わる前の版から書いたものです。変わった所が入っていないことがあります。${press === null ? '' : press === 'propose' ? '相手がこの提案でお願いすると、置き換わります。' : press === 'agree' ? 'お願いすると、置き換わります。' : '渡すと、置き換わります。'}`,
+  behind: (what: string, version: number, press: StoryChoice['press'] | 'keep') =>
+    `この${what}は、今の仕事（${version}版）が変わる前の版から書いたものです。変わった所が入っていないことがあります。${press === null ? '' : press === 'propose' ? '相手がこの提案でお願いすると、置き換わります。' : press === 'agree' ? 'お願いすると、置き換わります。' : press === 'keep' ? '残すと、置き換わります。' : '渡すと、置き換わります。'}`,
   seeNow: '今の仕事を見る',
   earlier: '前の版と提案も、相手に見えます。',
   agreeing: '押すと、この中身が今の仕事の説明になります。違う所は、AI への相談でそのまま言えます。',
@@ -157,6 +164,7 @@ export const STORY_WORDS = {
   agreed: (who: string) => `今の仕事の説明になりました。${who}にやることが届いています。`,
   agreedUntold: (who: string) => `今の仕事の説明になりました。${who}は、もう見る人に入っていないので、お知らせは届きません。`,
   pass: 'ほかの人にも渡す',
+  passFirst: 'ほかの人に渡す',
   speakerGone: '話した人が会社を抜けたので、提案は送れません。変えたい時は、自分の説明を新しく始めてください。',
   nowSide: '今の仕事',
   thenSide: '前の説明',

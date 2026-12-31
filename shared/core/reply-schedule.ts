@@ -149,7 +149,7 @@ export function scheduleEventId(companyId: string, interactionId: string): strin
 }
 export const isScheduleEventId = (id: string): boolean => /^acbrs[0-9a-f]{8,1000}$/.test(id)
 
-/** The event's title: the other side and the subject (「Co-Labo AI 北野様 打ち合わせ」), one line, no 「Re:」. */
+/** The event's title: the other side and the subject (「かくう商事 見本様 打ち合わせ」), one line, no 「Re:」. */
 export function scheduleEventTitle(counterpart: string | null, subject: string): string {
   const clean = (s: string) => s.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
   const topic = clean(subject).replace(/^((re|fw|fwd)\s*[:：]\s*)+/i, '').trim()

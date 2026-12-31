@@ -1,0 +1,290 @@
+# Mentions of Google, Slack and Microsoft in the core and the app, per file (shared/testing/service-names.ts).
+# It only shrinks. Never raise a count to get a change through.
+client/electron/agents/agent-env.ts google=1
+client/electron/browser-request/inspect-tool.ts google=1
+client/electron/chat-history-store.ts slack=2
+client/electron/chat-server.ts slack=1
+client/electron/doc-view.ts google=2
+client/electron/electron-adapter.ts google=1 slack=1
+client/electron/features/calendar/ipc.ts google=1
+client/electron/features/chat/server-config.ts google=5
+client/electron/features/chat/system-prompt.ts google=1 slack=1
+client/electron/features/doc-frames/ipc.ts google=2
+client/electron/features/doc-frames/player-page.ts google=4
+client/electron/features/doc-frames/players.ts google=2
+client/electron/features/doc-frames/views.ts google=5
+client/electron/features/fs/ipc.ts slack=1
+client/electron/features/google/drive.ts google=119
+client/electron/features/google/ipc.ts google=108 gmail=3
+client/electron/features/inbox/contact-ipc.ts gmail=2
+client/electron/features/jobs/ipc.ts google=2
+client/electron/features/minutes/checker.ts google=3
+client/electron/features/minutes/meetings.ts google=6
+client/electron/features/outbound-mail/ipc.ts google=5 slack=1
+client/electron/features/record-views/ipc.ts google=1
+client/electron/features/slack/ipc.ts slack=58
+client/electron/features/tasks/ipc.ts google=12
+client/electron/features/threads/ipc.ts gmail=1 slack=1
+client/electron/features/tomari/nudge-tool.ts slack=1
+client/electron/features/tomari/wire.ts google=1
+client/electron/preload.ts google=26 slack=14
+client/electron/records/api.ts google=1
+client/electron/records/tool-providers.ts google=9
+client/electron/records/tools.ts google=7 gmail=3 slack=9
+client/electron/services/calendar-today-reads.ts google=1
+client/electron/sync/open-files.ts microsoft=1
+client/scripts/check-preloads.mjs google=1
+client/shared/acb-tool-displays.ts google=18
+client/shared/agents/sandbox-policy.ts google=1 microsoft=1
+client/shared/agents/sandbox-windows.ts google=1 microsoft=9
+client/shared/ai-turn-steps/inbox-triage.ts slack=1
+client/shared/ai-turn-steps/reply-check.ts gmail=1 slack=1
+client/shared/ai-turn-steps/task-wait-over.ts slack=1
+client/shared/ai-turn-steps/types.ts google=1
+client/shared/broker-env.ts google=3
+client/shared/broker-keys.ts google=1
+client/shared/browser-browse-script.ts google=1
+client/shared/calendar.ts google=1
+client/shared/commands/catalog.ts google=4 slack=4
+client/shared/contact-card.ts gmail=3
+client/shared/doc-drive-player.ts google=3
+client/shared/doc-drive-videos.ts google=8
+client/shared/doc-frame.ts google=4
+client/shared/drive-links.ts google=13
+client/shared/drive-overwrite.ts google=31
+client/shared/google.ts google=130 gmail=4
+client/shared/ipc-contract.ts google=71 gmail=3 slack=34
+client/shared/minutes-app.ts google=8
+client/shared/nudge-texts.ts slack=2
+client/shared/office-lock-files.ts microsoft=1
+client/shared/outbound-mail.ts google=6 slack=34
+client/shared/record-details.ts google=7 gmail=11 slack=25
+client/shared/record-outside.ts slack=1
+client/shared/record-views.ts google=3
+client/shared/slack.ts slack=72
+client/shared/task-card.ts google=3
+client/shared/tasks.ts google=7 slack=1
+client/shared/threads.ts google=1 slack=10
+client/shared/tomari-made.ts google=1
+client/shared/tomari-tools.ts google=2
+client/shared/turn-tools.ts google=2
+client/shared/work-switches.ts google=1 gmail=2 slack=3
+client/src/app/AppDialogs.tsx google=1 slack=1
+client/src/app/AppShell.tsx google=4 slack=4
+client/src/app/recordSource.tsx slack=1
+client/src/features/chat/aiTurns.ts google=1
+client/src/features/chat/api.ts google=10
+client/src/features/chat/api/calendarEntry.ts google=2
+client/src/features/chat/components/ContactReply.tsx slack=7
+client/src/features/chat/components/DriveOverwriteCard.tsx google=2
+client/src/features/chat/components/GoogleGrantNeededCard.tsx google=20
+client/src/features/chat/components/MailDraftCard.tsx google=6 slack=39
+client/src/features/chat/components/MessageParts.tsx google=6
+client/src/features/chat/components/PreparedSetCard.tsx slack=15
+client/src/features/chat/hooks/useMyGoogleRelay.ts google=8
+client/src/features/chat/hooks/useReplyTarget.ts slack=1
+client/src/features/chat/relayNeeds.ts google=11
+client/src/features/doc-review/api.ts slack=3
+client/src/features/editor/api.ts google=1
+client/src/features/editor/components/BlockedPartsBand.tsx google=4
+client/src/features/editor/components/HtmlDocumentPane.tsx google=1
+client/src/features/editor/components/MarkdownPreviewPane.tsx slack=1
+client/src/features/editor/docViewSession.ts google=2
+client/src/features/editor/htmlViewer.ts google=1
+client/src/features/files/api.ts slack=1
+client/src/features/files/components/TooLargeFileHelp.tsx google=1
+client/src/features/files/components/TreeRow.tsx slack=1
+client/src/features/files/hooks/useTreeDragDrop.ts slack=1
+client/src/features/inbox/api.ts gmail=1
+client/src/features/inbox/components/ContactCard.tsx gmail=2
+client/src/features/inbox/contactPress.ts gmail=2
+client/src/features/insights/model.ts gmail=1 slack=1
+client/src/features/jobs/components/JobsSection.tsx google=3
+client/src/features/minutes/api.ts google=6
+client/src/features/minutes/components/InviteDialog.tsx google=2
+client/src/features/minutes/components/MeetingPanel.tsx google=6
+client/src/features/minutes/hooks/useMinutesNotices.ts google=6
+client/src/features/minutes/hooks/useMinutesSlots.tsx google=1
+client/src/features/notifications/api.ts gmail=1
+client/src/features/records/components/RecordCard.tsx google=5
+client/src/features/records/components/RecordDetails.tsx google=1 gmail=1 slack=6
+client/src/features/records/components/linkRows.tsx google=1 gmail=2 slack=2
+client/src/features/settings/api.ts google=55 gmail=1 slack=28
+client/src/features/settings/components/ConnectToolsScreen.tsx google=25 slack=24
+client/src/features/settings/components/DriveTrustedFolders.tsx google=2
+client/src/features/settings/components/GoogleRelayCard.tsx google=35
+client/src/features/settings/components/GoogleSection.tsx google=39
+client/src/features/settings/components/MySwitchesSection.tsx google=10 slack=1
+client/src/features/settings/components/SettingsNav.tsx google=4 slack=4
+client/src/features/settings/components/SettingsSection.tsx google=7 slack=4
+client/src/features/settings/components/SlackSection.tsx slack=19
+client/src/features/settings/connectTools.ts google=39 gmail=1 slack=29
+client/src/features/settings/hooks/useConnectTools.ts google=44 slack=48
+client/src/features/settings/hooks/useEnvDraft.ts google=2
+client/src/features/settings/hooks/useGoogle.ts google=25 gmail=1
+client/src/features/settings/hooks/useGoogleRelay.ts google=13
+client/src/features/settings/hooks/useSlack.ts slack=23
+client/src/features/settings/sections.ts google=3 slack=3
+client/src/features/tasks/components/RecordSourcePanel.tsx slack=1
+client/src/features/tasks/components/TaskCard.tsx google=7 slack=1
+client/src/features/tasks/components/TaskListPanel.tsx google=1
+client/src/features/tasks/hooks/useCalendarToday.ts google=4
+client/src/features/threads/components/RecordThreadPanel.tsx slack=2
+client/src/features/work-story/flowPaint.ts slack=3
+client/src/shared/hooks/useDriveLinking.ts google=8
+client/src/shared/ipc/drive-links.ts google=12
+client/src/shared/lib/googlePermission.ts google=9
+client/src/shared/lib/workThrough.ts gmail=1
+client/src/shared/ui/DriveFiles.tsx google=11
+client/src/shared/ui/DriveLinkAction.tsx google=6
+client/src/shared/ui/LinkedColumn.tsx google=1
+client/src/shared/ui/ThingIcon.tsx google=5 gmail=4 slack=6
+client/src/shared/ui/driveFileRows.ts google=4
+client/vite.config.ts google=1
+server/src/lib/auth-settings.ts slack=1
+server/src/lib/config.ts google=17 slack=13
+server/src/lib/mail-charset.ts google=1 gmail=1 microsoft=1
+server/src/lib/mail-message.ts gmail=2
+server/src/ports/agent-events.ts google=1
+server/src/ports/calendar.ts google=3
+server/src/ports/chat.ts slack=2
+server/src/ports/clock.ts google=2
+server/src/ports/company-data.ts google=9
+server/src/ports/connector-roles.ts google=2 slack=2 microsoft=1
+server/src/ports/connectors.ts google=15 slack=1
+server/src/ports/google-drive.ts google=21
+server/src/ports/inbox.ts google=1 gmail=4 slack=1
+server/src/ports/mail.ts google=5 gmail=1
+server/src/ports/meeting-records.ts google=3
+server/src/ports/opened-secret.ts google=9 slack=10
+server/src/ports/outbound-mail.ts google=2 gmail=1
+server/src/ports/records.ts google=3
+server/src/ports/security-alerts.ts slack=2
+server/src/ports/slack.ts slack=36
+server/src/ports/spreadsheet-cells.ts google=3
+server/src/routes/ai-handed.ts google=4
+server/src/routes/google-drive.ts google=124
+server/src/routes/google.ts google=82
+server/src/routes/guard-tags.ts slack=1
+server/src/routes/minutes.ts google=5
+server/src/routes/oauth.ts google=3
+server/src/routes/plugins.ts google=1
+server/src/routes/record-ai-auth.ts google=2
+server/src/routes/records-ai.ts google=8
+server/src/routes/records.ts google=5
+server/src/routes/security-alerts.ts slack=1
+server/src/routes/slack-connection.ts slack=61
+server/src/routes/slack.ts slack=27
+server/src/services/admin-home.ts google=6
+server/src/services/ai-runs.ts google=2
+server/src/services/approvals.ts google=1
+server/src/services/approved-content.ts google=1 gmail=2
+server/src/services/broker-relay.ts google=13
+server/src/services/broker-tokens.ts google=4
+server/src/services/broker-vault.ts google=12 slack=22
+server/src/services/calendar.ts google=2
+server/src/services/companies.ts google=3
+server/src/services/connector-role-providers.ts slack=1
+server/src/services/connector-roles.ts google=1 slack=1
+server/src/services/core-connectors.ts google=1
+server/src/services/google-calendar.ts google=46 microsoft=2
+server/src/services/google-client.ts google=173 gmail=21
+server/src/services/google-connector.ts google=200 slack=2
+server/src/services/google-docs-text.ts google=1
+server/src/services/google-drive-view.ts google=52
+server/src/services/google-drive.ts google=354
+server/src/services/google-mail.ts google=34 gmail=83
+server/src/services/google-meetings.ts google=43
+server/src/services/google-relay.ts google=214
+server/src/services/google-writing.ts google=6 gmail=4
+server/src/services/job-runs.ts google=1
+server/src/services/jobs/cloud-runs.ts google=1
+server/src/services/key-broker.ts google=6
+server/src/services/mail/acb-sends.ts google=1 gmail=3 slack=10
+server/src/services/mail/contact-threads.ts google=1 gmail=4
+server/src/services/mail/inbox-core.ts slack=3
+server/src/services/mail/inbox-intake.ts gmail=2 slack=8
+server/src/services/mail/inbox-mailbox.ts google=2 gmail=5
+server/src/services/mail/inbox-own-reply.ts slack=2
+server/src/services/mail/inbox-polling.ts slack=2
+server/src/services/mail/inbox-thread-tidy.ts slack=3
+server/src/services/mail/inbox-triage.ts slack=1
+server/src/services/mail/inbox.ts gmail=1 slack=1
+server/src/services/mail/outbound-mail.ts google=32 gmail=30 slack=54
+server/src/services/mail/reply-schedules.ts google=2
+server/src/services/mail/threads.ts google=3 gmail=10 slack=24
+server/src/services/member-oauth.ts google=12 slack=2
+server/src/services/minutes.ts google=124
+server/src/services/notifications.ts slack=6
+server/src/services/plugins/plugin-calls.ts google=2
+server/src/services/prepared-press.ts slack=1
+server/src/services/record-engine/act.ts google=2
+server/src/services/record-engine/file-links.ts google=10
+server/src/services/record-engine/links.ts google=1
+server/src/services/record-engine/reviewed-files.ts google=12
+server/src/services/record-engine/types.ts google=3
+server/src/services/record-engine/undo.ts gmail=1
+server/src/services/run-refs.ts google=2
+server/src/services/security-alerts.ts slack=15
+server/src/services/server-clock.ts google=5 slack=1
+server/src/services/sheet-copies.ts google=9
+server/src/services/skill-uses.ts google=1
+server/src/services/slack-chat.ts slack=137
+server/src/services/slack-client.ts slack=130
+server/src/services/slack-connector.ts slack=187
+server/src/services/slack-events.ts slack=90
+server/src/services/slack-names.ts slack=55
+server/src/services/slack-notices.ts slack=21
+server/src/services/slack-writing.ts slack=89
+server/src/services/task-settings.ts google=2
+server/src/services/work-switches.ts google=3 slack=2
+shared/core/agent-sandbox.ts google=7
+shared/core/agent-stop.ts google=5
+shared/core/ai-turn-routes.ts google=5
+shared/core/approvals.ts google=1 slack=1
+shared/core/builtin-connectors.ts google=15 slack=16
+shared/core/calendar.ts google=1
+shared/core/company-folder.ts google=8
+shared/core/connector-roles.ts google=3 slack=2 microsoft=1
+shared/core/core-types.ts gmail=3 slack=14
+shared/core/features.ts slack=2
+shared/core/google-drive.ts google=85 gmail=1
+shared/core/google-relay.ts google=69
+shared/core/google.ts google=219 gmail=77 slack=1
+shared/core/identity.ts gmail=3 microsoft=2
+shared/core/intake-settings.ts gmail=2
+shared/core/job-words.ts google=7
+shared/core/jobs.ts google=1 microsoft=1
+shared/core/mail.ts slack=1
+shared/core/minutes.ts google=1
+shared/core/notification-senders.ts google=14 slack=10
+shared/core/outbound-words.ts gmail=5 slack=23
+shared/core/outside-text.ts slack=1
+shared/core/outside-words.ts google=1
+shared/core/record-ledger.ts google=2
+shared/core/record-switches.ts slack=1
+shared/core/record-types.ts gmail=4
+shared/core/record-use.ts slack=1
+shared/core/records.ts google=2
+shared/core/reply-schedule.ts google=1
+shared/core/secret-patterns.ts google=1 slack=1
+shared/core/send-outcome.ts google=2 gmail=1 slack=5
+shared/core/slack.ts slack=82
+shared/core/task-settings.ts google=2
+shared/core/thread-tidy.ts gmail=2 slack=5
+shared/core/work-combinations.ts slack=1
+shared/core/work-switches.ts google=1 slack=2
+shared/types/agent-events.ts google=3
+shared/types/core-connectors.ts google=1
+shared/types/google-drive.ts google=40
+shared/types/google.ts google=103 gmail=1
+shared/types/inbox.ts google=1 gmail=2 slack=3
+shared/types/jobs.ts google=1
+shared/types/minutes.ts google=4
+shared/types/notifications.ts gmail=4 slack=1
+shared/types/outbound-mail.ts google=5 gmail=3 slack=21
+shared/types/records.ts google=3
+shared/types/security-alerts.ts slack=3
+shared/types/slack.ts slack=38
+shared/types/threads.ts google=1 slack=2
+shared/types/work-switches.ts google=2 slack=1

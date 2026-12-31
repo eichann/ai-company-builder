@@ -25,7 +25,7 @@ export const VIEWS = {
   /** Its writer's draft is from before the work was said another way. */
   behind: viewOf({ versions: [line(1, 'now', 'u-tanaka', 'done'), line(2, 'now', 'u-tanaka', 'proposed', 1)], draft: draftOf('talking', 1) }),
   /** The maker's own words on what was handed over. */
-  proposing: viewOf({ versions: [line(1, 'now', 'u-tanaka', 'done')], draft: draftOf('proposed', 1) }),
+  proposing: viewOf({ versions: [line(1, 'now', 'u-tanaka', 'done')], draft: draftOf('proposed', 1), tasks: [{ id: 'task-1', version: 1, assignee: 'u-sato' }] }),
 }
 
 export function cardOf(view: StoryRead, me: string, asked?: number): StoryCardNow {
