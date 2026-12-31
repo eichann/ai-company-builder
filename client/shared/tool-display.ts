@@ -42,6 +42,8 @@ export interface ToolLine {
   muted?: boolean
   /** The call ended without doing its work (browser-not-ready.ts `browserNotOpenedLine`): no check mark, never grouped with ones that did. */
   stopped?: true
+  /** A restored call that did not work (`FAILED_TOOL_LINE`): counted apart from the work done. */
+  failed?: true
   /** Its server and tool (「my_crm・find_customer」): only in the expanded row, never in the line. */
   technical?: string
 }
@@ -178,6 +180,12 @@ export function restoredToolLine(toolName: string, stored: unknown): ToolLine {
   return toolLineOf(toolName, {})
 }
 
+/**
+ * The row of a restored call that did not work. History keeps which calls (`failedCalls`, by their place among the
+ * reply's markers), never the reason, so it says only that.
+ */
+export const FAILED_TOOL_LINE: ToolLine = { label: 'できませんでした', running: 'できませんでした', many: 'できませんでした（{n} 件）', stopped: true, failed: true }
+
 const JAPANESE_RE =/[぀-ヿ㐀-鿿]/
 
 /**
@@ -188,8 +196,7 @@ const JAPANESE_RE =/[぀-ヿ㐀-鿿]/
 export function failureOf(state: string, errorText: string | undefined, output: unknown): { reason?: string } | undefined {
   if (state === 'output-error') return { reason: plainReason(errorText) }
   if (state === 'output-denied') return { reason: '許可されませんでした' }
-  const refused = refusalIn(output)
-  return refused ? { reason: refused } : undefined
+  return refusalIn(output)
 }
 
 function plainReason(text: unknown): string | undefined {
@@ -206,14 +213,25 @@ export function outputTexts(output: unknown): string[] {
   return []
 }
 
-/** The ACB tools answer a refusal as `{"error":"…"}` text (records/tools.ts), possibly inside MCP content. */
-function refusalIn(output: unknown): string | undefined {
-  for (const text of outputTexts(output)) {
-    if (!text.trimStart().startsWith('{"error"')) continue
-    try {
-      const reason = plainReason((JSON.parse(text) as { error?: unknown }).error)
-      if (reason) return reason
-    } catch { /* not a refusal */ }
+/**
+ * The app's tools answer a refusal as `{"error":"…"}` (records/tools.ts), `error` first. It arrives as that text
+ * (api-key mode), inside MCP content (Codex), or already parsed: Claude Code's provider opens a lone JSON text.
+ */
+function answersIn(output: unknown): unknown[] {
+  const texts = outputTexts(output)
+  if (texts.length === 0) return [output]
+  return texts.flatMap(text => {
+    if (!text.trimStart().startsWith('{"error"')) return []
+    try { return [JSON.parse(text) as unknown] } catch { return [] }
+  })
+}
+
+/** A refusal in any wording is a call that did not work; only a Japanese sentence is shown as its reason. */
+function refusalIn(output: unknown): { reason?: string } | undefined {
+  for (const answer of answersIn(output)) {
+    if (!answer || typeof answer !== 'object' || Object.keys(answer)[0] !== 'error') continue
+    const error = (answer as { error?: unknown }).error
+    if (typeof error === 'string' && error.trim()) return { reason: plainReason(error) }
   }
   return undefined
 }

@@ -12,6 +12,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readUIMessageStream, simulateReadableStream, streamText, type UIMessage, type UIMessageChunk } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
+import { createClaudeCode } from 'ai-sdk-provider-claude-code'
 import '../src/i18n'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { createRecordTools } from '../electron/records/tools'
@@ -21,6 +22,7 @@ import { acbToolDisplays, toolDisplayTransform } from '../electron/tool-display-
 import { aiTurnStepAllowsRecordTool } from '../shared/ai-turn-steps/registry'
 import { ToolRunGroup } from '../src/features/chat/components/ToolRows'
 import { planParts } from '../src/features/chat/toolRows'
+import { turnSummaryOf } from '../src/features/chat/turnSummary'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 
 const ROOT = '/Users/sato/acb/会社'
@@ -116,4 +118,40 @@ test('restored from history — including history saved before the labels existe
   assertPlainRows(shown(sessionMessageToUIMessage(stored)), 'restored')
   delete stored.toolLines
   assertPlainRows(shown(sessionMessageToUIMessage(stored)), 'restored without toolLines')
+})
+
+/** What Claude Code's provider hands on for a tool that answered this text: its own parsing, not a copy of it. */
+function asClaudeCodeGives(text: string): unknown {
+  const provider = createClaudeCode()('sonnet') as unknown as { normalizeToolResult(result: unknown): unknown }
+  return provider.normalizeToolResult([{ type: 'text', text }])
+}
+
+test('a refused call is never counted as done, live, in the summary line or restored', () => {
+  const draft = (id: string, output: unknown) => ({ type: 'dynamic-tool', toolCallId: id, toolName: 'mcp__acb_records__colleague_message_draft', state: 'output-available', input: {}, output })
+  const refusal = (error: string) => JSON.stringify({ error, code: 'SLACK_CONSENT_NEEDED' })
+  // The three shapes a refusal arrives in (parsed, MCP content, plain text), and one the app does not word itself.
+  const outputs = [
+    asClaudeCodeGives(refusal('Slack の許可が要ります。')),
+    { content: [{ type: 'text', text: refusal('Slack の許可が要ります。') }] },
+    refusal('Slack の許可が要ります。'),
+    asClaudeCodeGives(JSON.stringify({ error: 'permission denied' })),
+  ]
+  assert.equal(typeof outputs[0], 'object', 'the provider opens the JSON: the case that was counted as done')
+  const live = { id: 'm', role: 'assistant', parts: outputs.map((output, i) => draft(`d${i}`, output)) } as unknown as UIMessage
+  const done = draft('ok', asClaudeCodeGives(JSON.stringify({ id: 'msg-1' })))
+  for (const [where, message] of [['live', live], ['restored', sessionMessageToUIMessage(uiMessageToSessionMessage(live, new Date()))]] as const) {
+    const text = shown(message)
+    assert.ok(!text.includes('作りました'), `${where}: ${text}`)
+    assert.ok(text.includes('できませんでした'), `${where}: ${text}`)
+    assert.equal(turnSummaryOf(message.parts, 0)!.line, 'うまくいかなかった作業が 4 件あります', where)
+  }
+  assert.ok(shown(live).includes('できませんでした：Slack の許可が要ります。'))
+  assert.ok(!shown(live).includes('permission denied'), 'a raw English error is never the reason')
+  // Beside a call that worked, only that one is counted; saving a restored reply again keeps which failed.
+  const both = { ...live, parts: [done, ...live.parts] } as UIMessage
+  const stored = uiMessageToSessionMessage(both, new Date(0))
+  assert.deepEqual(stored.failedCalls, [1, 2, 3, 4])
+  const restored = sessionMessageToUIMessage(stored)
+  assert.match(turnSummaryOf(restored.parts, 0)!.line, /^社内の人に送る文の下書きを 1 件作りました（うまくいかなかった作業が 4 件あります）$/)
+  assert.deepEqual(uiMessageToSessionMessage(restored, new Date(0)), stored)
 })

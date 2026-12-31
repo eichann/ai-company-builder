@@ -36,6 +36,8 @@ export interface ChatSession {
     secondOpinions?: SecondOpinionRecord[]
     /** Plain-Japanese labels of the app's tools this reply called, by tool name (tool-display.ts; the calls stay `[Tool: name]` markers in `content`). */
     toolLines?: Record<string, StoredToolLine>
+    /** The reply's calls that did not work, by their place among its `[Tool: …]` markers (0 first): restored as 「できませんでした」. */
+    failedCalls?: number[]
     /** The app composed this message for the AI (app-instruction.ts): sent, never shown or previewed as the member's words. */
     appInstruction?: AppInstruction
     /** The app sent this message in the member's place (app-instruction.ts `appSentOf`): never the member's own request. */
