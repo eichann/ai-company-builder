@@ -41,6 +41,7 @@
  * state, a section's type, the files named) is checked with the package
  * (`plugin-package.ts`).
  */
+import { STEP_FILE_RE } from './plugin-package-paths'
 import { isWhoSubjectType, type WhoSubject, type WhoSubjectType } from './who-subjects'
 import { BROWSER_RESULTS, BROWSER_RESULT_LABELS } from './browser-result'
 import { isValidSkillName } from './names'
@@ -89,7 +90,7 @@ export const PLUGIN_PEEK_STATE_GROUPS: readonly string[] = ['mine', 'waiting', '
 export const MAX_PLUGIN_FILE_ACTIONS = 3
 
 /** `steps/<file>.md`: one level, plain names. */
-export const STEP_FILE_RE = /^steps\/[a-z0-9][a-z0-9_-]{0,63}\.md$/
+export { STEP_FILE_RE }
 /** `ui/…/<file>.html` as a frame's entry: plain segments, at most three folders deep. */
 export const UI_ENTRY_RE = /^ui\/(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/){0,3}[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.html$/
 /** Connector role names (`mail.send`, `calendar.read`); the list itself is the core's. */

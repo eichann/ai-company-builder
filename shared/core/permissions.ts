@@ -1,5 +1,5 @@
 /**
- * Permission model (Phase 1: data model + read APIs; nothing is enforced yet).
+ * Permission model: who may read and write where. The server decides with these functions (its APIs and the push checker).
  *
  * A *scope* is a node a rule can attach to: the whole company (path ''), a
  * department folder, or any other folder inside the company repository. A
@@ -292,8 +292,7 @@ export function findPrivateScope<T extends { path: string; repoId: string | null
 
 /** May this member read the private scope (owner/admin always)? */
 export function canReadPrivateScope(scope: ScopeWithRules, userId: string, role: string): boolean {
-  if (FULL_ACCESS_ROLES.has(role)) return true
-  return scope.rules.length > 0 && applicableRules(scope.rules, userId, role).some(r => r.canRead)
+  return canReadGate(scope, userId, role)
 }
 
 /** May the member push to this private folder's repository at all (write somewhere in it)? */

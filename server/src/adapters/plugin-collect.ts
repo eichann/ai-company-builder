@@ -24,7 +24,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { promisify } from 'util'
 import { pluginFingerprintV2 } from '../../shared/core/plugin-fingerprint'
-import { PACKAGE_DIR_RE } from './plugin-shelf'
+import { PLUGIN_PACKAGE_DIR_RE } from '../../shared/core/plugin-package-paths'
 
 const execFileAsync = promisify(execFile)
 const sha256Hex = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex')
@@ -50,7 +50,7 @@ export function parsePluginsLock(text: string): LockEntry[] {
     const parts = line.split(/\s+/)
     if (parts.length !== 3) throw new CollectError(`plugins.lock line ${i + 1}: expected "<repo> <id>@<version> <fingerprint v2>"`)
     const [repo, pkg, fingerprint] = parts
-    if (!PACKAGE_DIR_RE.test(pkg)) throw new CollectError(`plugins.lock line ${i + 1}: "${pkg}" is not <id>@<version>`)
+    if (!PLUGIN_PACKAGE_DIR_RE.test(pkg)) throw new CollectError(`plugins.lock line ${i + 1}: "${pkg}" is not <id>@<version>`)
     if (!FINGERPRINT_RE.test(fingerprint)) throw new CollectError(`plugins.lock line ${i + 1}: the fingerprint must be 64 lowercase hex characters`)
     if (seen.has(pkg)) throw new CollectError(`plugins.lock line ${i + 1}: ${pkg} is listed twice`)
     seen.add(pkg)
@@ -139,7 +139,7 @@ export async function collectPlugins(opts: {
       toAdd.push({ pkg: e.pkg, from })
     }
     const listed = new Set(opts.entries.map(e => e.pkg))
-    const toRemove = opts.prune ? (await readdir(opts.dir)).filter(n => PACKAGE_DIR_RE.test(n) && !listed.has(n)).sort() : []
+    const toRemove = opts.prune ? (await readdir(opts.dir)).filter(n => PLUGIN_PACKAGE_DIR_RE.test(n) && !listed.has(n)).sort() : []
     if (problems.length > 0) throw new CollectError(`nothing was written:\n  ${problems.join('\n  ')}`)
 
     // 2. Write: copy beside the target (a dot folder, which the shelf skips), then rename into place.

@@ -11,6 +11,7 @@
  *   over `canonicalJson` (fixed-content.ts). It is used once.
  */
 import { canonicalJson } from './fixed-content'
+import { skillFolderPath } from './names'
 import type { LedgerValue } from './record-ledger'
 import { readOkBy } from './type-rules'
 
@@ -243,7 +244,7 @@ export function skillSharePayload(p: { place: string | null; name: string; versi
  * replace each other (approvals.md "Skills asked to be shared": an older content never replaces a newer one).
  */
 export function skillShareDestination(p: { place: string | null; name: string }): string {
-  return p.place === null ? `.claude/skills/${p.name}` : `${p.place}/.claude/skills/${p.name}`
+  return skillFolderPath(p.place, p.name)
 }
 
 export const SKILL_SHARE_SHOWN_BYTES = 1024 * 1024

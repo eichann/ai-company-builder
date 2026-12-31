@@ -19,6 +19,7 @@
  *
  * Pure (server/tests/unit/core-purity.test.ts).
  */
+import { claimedAt } from './ai-runs'
 
 /** A cloud runner's device on a run (`claimCloud`: `cloud-<runner id>`). A PC's claim may never use it. */
 export const CLOUD_DEVICE_PREFIX = 'cloud-'
@@ -69,8 +70,7 @@ export function continueWhyNot(i: {
 }): ContinueRefusal | null {
   if (!i.auto) return 'NOT_AUTO'
   if (!i.occurrenceRunsIt || i.run === null) return 'NOT_RUNNING'
-  const live = i.run.state === 'running' && i.run.claimExpiresAt !== null && Date.parse(i.run.claimExpiresAt) > i.nowMs
-  if (live) return 'HELD'
+  if (claimedAt(i.run, i.nowMs)) return 'HELD'
   // Handed over (or continued before): given back (`open`), or a temporary failure whose retry time has come — the PC may be
   // gone, so the cloud takes it up again (Codex on the runner's wiring). Lost: still `running` with its lease run out.
   const retryDue = i.run.state === 'retry_later' && !!i.run.retryAt && Date.parse(i.run.retryAt) <= i.nowMs

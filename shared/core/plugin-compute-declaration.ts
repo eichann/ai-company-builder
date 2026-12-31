@@ -43,6 +43,7 @@
  *
  * The one copy of these rules, for the server's door, the kit's checker, fake bridge and demo alike.
  */
+import { FUNCTION_FILE_RE } from './plugin-package-paths'
 import { isCalendarDate } from './business-days'
 import { COMPARISON_OPS, IN_LIST_MAX, holds, isScalar, parseComparisons, type Comparison, type ComparisonOp, type Scalar } from './comparisons'
 import { isStr, unknownKeys } from './plugin-declaration-rules'
@@ -118,7 +119,7 @@ export function rowsWithinLimits(reads: ReadonlyArray<{ rows: number; complete: 
 }
 
 /** `functions/<file>.js`: one level, plain names. */
-export const FUNCTION_FILE_RE = /^functions\/[a-z0-9][a-z0-9_-]{0,63}\.js$/
+export { FUNCTION_FILE_RE }
 
 const own = <T>(o: Readonly<Record<string, T>>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 

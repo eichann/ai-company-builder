@@ -30,6 +30,7 @@
  *   transaction as the occurrence's change; their text is built when read (notifications.ts). No notice
  *   when it ran (D9).
  */
+import { claimedAt } from '../../shared/core/ai-runs'
 import { addBusinessDays } from '../../shared/core/business-days'
 import {
   JOB_ACTOR, JOB_ON_TIME_MS, JOB_PLACEMENTS, JOB_RUN_APP_CAUSES, JOB_SERVER_STEP, isJobStopCause, type JobStopCause, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceTaskId, storedJobDefinition,
@@ -396,7 +397,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         continue
       }
       if (!expired) continue
-      const held = run !== null && run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs
+      const held = run !== null && claimedAt(run, nowMs)
       if (held) continue
       transactions.run(() => {
         const at = clock.now()

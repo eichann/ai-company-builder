@@ -22,7 +22,10 @@ import { PROGRAM_FILE_RE } from '../../shared/core/plugin-program-declaration'
  * Problems are reported with the folder name and a fixed reason; file
  * contents are never logged or returned.
  */
-import { PACKAGE_MAX_BYTES } from '../../shared/core/plugin-package-paths'
+import {
+  PACKAGE_MAX_BYTES, PLUGIN_PACKAGE_DIR_RE, PLUGIN_SCRIPT_NAME_RE, PLUGIN_STEP_NAME_RE, PLUGIN_TYPE_NAME_RE, PLUGIN_UI_DIR_RE, PLUGIN_UI_FILE_RE,
+  PLUGIN_UI_MAX_DIRS,
+} from '../../shared/core/plugin-package-paths'
 import { createHash } from 'crypto'
 import { lstat, readdir, readFile } from 'fs/promises'
 import { join } from 'path'
@@ -35,18 +38,10 @@ const MAX_UI_BYTES = 10 * 1024 * 1024
 const MAX_TYPES = 50
 const MAX_STEPS = 100
 const MAX_UI_FILES = 200
-const MAX_UI_DEPTH = 3
 const MAX_PACKAGES = 500
-const TYPE_FILE_RE = /^([a-z][a-z0-9_]{0,39})\.md$/
-const STEP_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.md$/
-const FUNCTION_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.js$/
 const MAX_FUNCTIONS = 30
 const MAX_PROGRAMS = 10
 const MAX_PROGRAM_BYTES = 1024 * 1024
-const UI_DIR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
-const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(?:html|js|mjs|css|json|svg|png|jpg|jpeg|gif|webp|woff|woff2)$/
-/** A shelf folder's name: `<id>@<version>` (also what collect-plugins writes). */
-export const PACKAGE_DIR_RE = /^[a-z][a-z0-9-]{0,39}@\d{1,4}\.\d{1,5}\.\d{1,6}$/
 
 class ShelfProblem extends Error {}
 
@@ -99,11 +94,11 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       const path = `${rel}/${name}`
       const st = await lstat(join(base, path))
       if (st.isDirectory()) {
-        if (depth >= MAX_UI_DEPTH || !UI_DIR_RE.test(name)) throw new ShelfProblem('ui/ holds plain folders, at most three deep')
+        if (depth >= PLUGIN_UI_MAX_DIRS || !PLUGIN_UI_DIR_RE.test(name)) throw new ShelfProblem('ui/ holds plain folders, at most three deep')
         await walkUi(path, depth + 1)
         continue
       }
-      if (!UI_FILE_RE.test(name)) throw new ShelfProblem('ui/ holds only html, js, css, json, image and font files')
+      if (!PLUGIN_UI_FILE_RE.test(name)) throw new ShelfProblem('ui/ holds only html, js, css, json, image and font files')
       if (ui.length >= MAX_UI_FILES) throw new ShelfProblem('too many ui files')
       const bytes = await readSmallBytes(join(base, path), MAX_UI_FILE_BYTES)
       uiBytes += bytes.length
@@ -121,7 +116,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       const entries = await folder(join(base, name), 'types')
       if (entries.length > MAX_TYPES) throw new ShelfProblem('too many type files')
       for (const t of entries) {
-        const m = TYPE_FILE_RE.exec(t)
+        const m = PLUGIN_TYPE_NAME_RE.exec(t)
         if (!m) throw new ShelfProblem('types/ holds only <name>.md files')
         types[m[1]] = await text(`types/${t}`, true)
       }
@@ -131,7 +126,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       const entries = await folder(join(base, name), 'steps')
       if (entries.length > MAX_STEPS) throw new ShelfProblem('too many step files')
       for (const f of entries) {
-        if (!STEP_FILE_RE.test(f)) throw new ShelfProblem('steps/ holds only <name>.md files')
+        if (!PLUGIN_STEP_NAME_RE.test(f)) throw new ShelfProblem('steps/ holds only <name>.md files')
         steps[`steps/${f}`] = await text(`steps/${f}`, false)
       }
       continue
@@ -140,7 +135,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       const entries = await folder(join(base, name), 'functions')
       if (entries.length > MAX_FUNCTIONS) throw new ShelfProblem('too many function files')
       for (const f of entries) {
-        if (!FUNCTION_FILE_RE.test(f)) throw new ShelfProblem('functions/ holds only <name>.js files')
+        if (!PLUGIN_SCRIPT_NAME_RE.test(f)) throw new ShelfProblem('functions/ holds only <name>.js files')
         functions[`functions/${f}`] = await text(`functions/${f}`, false)
       }
       continue
@@ -192,7 +187,7 @@ export function diskPluginShelf(root: string | null): PluginShelfSource {
         try {
           const st = await lstat(join(root, dir))
           if (!st.isDirectory()) throw new ShelfProblem('not a package folder')
-          if (!PACKAGE_DIR_RE.test(dir)) throw new ShelfProblem('the folder name must be <id>@<version>')
+          if (!PLUGIN_PACKAGE_DIR_RE.test(dir)) throw new ShelfProblem('the folder name must be <id>@<version>')
           packages.push((await readPackage(root, dir)).package)
         } catch (err) {
           problems.push({ dir, reason: err instanceof ShelfProblem ? err.message : 'the package cannot be read' })
@@ -211,7 +206,7 @@ export function diskPluginShelf(root: string | null): PluginShelfSource {
       }
     },
     async files(dir) {
-      if (!root || !PACKAGE_DIR_RE.test(dir)) return null
+      if (!root || !PLUGIN_PACKAGE_DIR_RE.test(dir)) return null
       try {
         const st = await lstat(join(root, dir))
         if (!st.isDirectory()) return null

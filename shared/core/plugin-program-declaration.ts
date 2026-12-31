@@ -17,6 +17,7 @@
  *
  * `async function main(input)` answers `{ files: [{ name, data }], note? }`. No format of a file is part of this.
  */
+import { PROGRAM_FILE_RE } from './plugin-package-paths'
 import { ATTACH_LIMITS, attachFileName } from './attach-limits'
 import { COMPUTE_VALUE_KINDS, type ComputeValueKind } from './plugin-compute-declaration'
 import { isStr, unknownKeys } from './plugin-declaration-rules'
@@ -62,7 +63,7 @@ export function programOutputName(raw: unknown): string | null {
   return ext !== undefined && (PROGRAM_OUTPUT_EXTENSIONS as readonly string[]).includes(ext) ? name : null
 }
 
-export const PROGRAM_FILE_RE = /^programs\/[a-z0-9][a-z0-9_-]{0,63}\.js$/
+export { PROGRAM_FILE_RE }
 
 const PREFIX = 'run-'
 /** The AI's tool name; null when longer than an agent takes (64). */

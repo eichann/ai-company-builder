@@ -39,6 +39,7 @@ import { EXTERNAL_NAME_RE, checkPluginPathTemplate, isStr, strList, unknownKeys 
 import { settingDurationMinutes } from './plugin-settings'
 import { ONTOLOGY_NAME_RE } from './record-types'
 import { STEP_FILE_RE } from './plugin-flow-declaration'
+import { METHOD_OVERRIDE_HEADERS } from './upstream-path'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 type Raw = { [k: string]: YamlValue }
@@ -59,7 +60,7 @@ const POLL_EVERY_MAX_MINUTES = 1440
 const RESERVED_HEADERS: readonly string[] = [
   'host', 'connection', 'keep-alive', 'content-length', 'content-type', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'cookie', 'set-cookie',
   'proxy-authorization', 'proxy-authenticate', 'proxy-connection', 'forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto',
-  'x-http-method', 'x-http-method-override', 'x-method-override',
+  ...METHOD_OVERRIDE_HEADERS,
 ]
 /** The idempotency style `header` sends this one; no other header may take its place. */
 const IDEMPOTENCY_HEADER = 'idempotency-key'

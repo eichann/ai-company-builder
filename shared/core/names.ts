@@ -53,6 +53,11 @@ export function sanitizeSkillNameInput(input: string): string {
 }
 
 /** Longest scope path the permission API accepts (UTF-16 code units). */
+/** The folder of a Skill at a place (`place` null: the company's own), as the company repository holds it. */
+export function skillFolderPath(place: string | null, name: string): string {
+  return place === null ? `.claude/skills/${name}` : `${place}/.claude/skills/${name}`
+}
+
 export const MAX_SCOPE_PATH_LENGTH = 1024
 /** Longest folder name in a scope path (UTF-8 bytes, the file-system limit). */
 export const MAX_SCOPE_SEGMENT_BYTES = 255

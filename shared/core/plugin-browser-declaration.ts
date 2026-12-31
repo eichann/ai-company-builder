@@ -26,7 +26,7 @@ import {
 } from './browser-operation'
 import { noFlow, type CommonPart, type PluginManifest } from './plugin-declaration'
 import { unknownKeys } from './plugin-declaration-rules'
-import { checkUpstreamPath } from './upstream-path'
+import { checkUpstreamPath, METHOD_OVERRIDE_HEADERS } from './upstream-path'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** The one top-level key of a browser connector besides the common ones. */
@@ -82,8 +82,7 @@ export const BROWSER_CHECKER_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/
 export const BROWSER_BODY_KEY_RE = /^[A-Za-z0-9_][A-Za-z0-9_.[\]-]{0,99}$/
 /** A body key that makes some frameworks treat a POST as another method (Rails, Laravel): never declared, never let through. */
 export const isMethodOverrideKey = (key: string): boolean => key.toLowerCase() === '_method'
-/** Headers that make some servers treat a request as another method: a request carrying one is refused. */
-export const METHOD_OVERRIDE_HEADERS: readonly string[] = ['x-http-method-override', 'x-http-method', 'x-method-override']
+export { METHOD_OVERRIDE_HEADERS }
 /** A plan's `id` value: digits or a plain ASCII token. */
 export const BROWSER_ID_VALUE_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** A fixed path on the operated host (a write's `path`, a fact's `source`). */

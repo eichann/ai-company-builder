@@ -20,7 +20,7 @@
  */
 import { isAgentConfig } from './agent-config'
 import { isInstructionFile, mayChangeInstructionFile } from './instruction-files'
-import { isValidSkillName, utf8ByteLength } from './names'
+import { isValidSkillName, skillFolderPath, utf8ByteLength } from './names'
 import { FULL_ACCESS_ROLES } from './permissions'
 import { diskKey, lookalikeKey } from './paths'
 import { autorunFindingsInText } from './skill-autorun'
@@ -151,8 +151,8 @@ export function shelfTextFileName(kind: Exclude<ShelfKind, 'skill'>, name: strin
  * `departmentFolder` null = the whole company.
  */
 export function shelfPlacePath(kind: ShelfKind, departmentFolder: string | null, name: string, file: string): string {
+  if (kind === 'skill') return `${skillFolderPath(departmentFolder ? departmentFolder.normalize('NFC') : null, name)}/${file}`
   const prefix = departmentFolder ? `${departmentFolder.normalize('NFC')}/` : ''
-  if (kind === 'skill') return `${prefix}.claude/skills/${name}/${file}`
   if (kind === 'rule') return `${prefix}.claude/rules/${file}`
   return `${prefix}${file}`
 }

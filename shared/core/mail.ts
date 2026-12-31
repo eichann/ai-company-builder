@@ -19,7 +19,7 @@
  *   server's. Nothing here sends.
  */
 import type { PressLine } from './run-correction'
-import { addBusinessDays, addDays, isCalendarDate } from './business-days'
+import { addBusinessDays, addDays, isCalendarDate, REPLY_WAIT_BUSINESS_DAYS } from './business-days'
 import { canonicalJson } from './fixed-content'
 import type { SourceKind } from './source-slots'
 import type { DraftSchedule } from './reply-schedule'
@@ -358,7 +358,7 @@ export function countLinks(body: string): number {
  * the member picked — by default the third business day after sending (weekends, Japanese public
  * holidays and the company's own holidays are off) — at `AWAIT_REPLY_TIME` (company clock).
  */
-export const AWAIT_REPLY_BUSINESS_DAYS = 3
+export const AWAIT_REPLY_BUSINESS_DAYS = REPLY_WAIT_BUSINESS_DAYS
 export const AWAIT_REPLY_TIME = '09:00'
 /** The furthest day the member may pick (days after today). */
 export const AWAIT_REPLY_MAX_DAYS = 180

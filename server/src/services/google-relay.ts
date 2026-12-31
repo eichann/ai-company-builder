@@ -22,6 +22,7 @@
  *
  * Also the admin's settings (owner/admin) and the member's own view (records of their own calls).
  */
+import { METHOD_OVERRIDE_HEADERS } from '../../shared/core/upstream-path'
 import { mayHaveLeft, sendOutcomeOf, type SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { SHEET_TAB_WARNING } from '../../shared/core/plugin-sheets-declaration'
@@ -55,7 +56,7 @@ export const GOOGLE_RELAY_BROKER_SERVICE = 'google'
 export const GOOGLE_RELAY_TOOL = `broker:${GOOGLE_RELAY_BROKER_SERVICE}`
 /** A JSON body is read up to this size (a script's rows; Google's own request limit is larger). */
 const MAX_BODY_BYTES = 10 * 1024 * 1024
-const METHOD_OVERRIDE_HEADERS = new Set(['x-http-method-override', 'x-http-method', 'x-method-override'])
+const OVERRIDE_HEADERS = new Set(METHOD_OVERRIDE_HEADERS)
 const ADMIN_RECORDS = 100
 const OWN_RECORDS = 50
 /** A sheet found inside the company is not looked up again for this long (per company, member, sheet). */
@@ -496,7 +497,7 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       if ('refused' in first) return first.refused
 
       // 3. What: a listed call, never a deletion; listed query parameters only.
-      if (call.headers.some(([n]) => METHOD_OVERRIDE_HEADERS.has(n))) return out(403, 'ACB_NOT_RELAYED', 'この操作は、ACB の中継では通しません。', meta)
+      if (call.headers.some(([n]) => OVERRIDE_HEADERS.has(n))) return out(403, 'ACB_NOT_RELAYED', 'この操作は、ACB の中継では通しません。', meta)
       if (!parsed.ok) {
         return parsed.refusal === 'deletion'
           ? out(403, 'ACB_DELETE_REFUSED', '表・シート・セルの中身を消す操作は、ACB の中継では通しません。', meta)
