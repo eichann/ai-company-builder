@@ -16,6 +16,7 @@
  *   browser-operation.ts  the company's browser-operation setting (「ブラウザ操作」): sites, request rule, login storage
  *   key-broker.ts         the API key broker (「API キー」): services, rules, input validation
  *   yaml-lite.ts          the strict YAML subset of type definitions and record files
+ *   watch-reading.ts      a member's own way of reading a thing's state on a site (watch.yaml)
  *   record-types.ts       type definitions (.acb/types/<name>.md): parse, validate, compare versions
  *   records.ts            record files (id / type / links frontmatter): parse, title, summary, ids
  *   record-ledger.ts      the state engine's ledger and replaying a record at a version
@@ -59,6 +60,7 @@ export * from './agent-stop'
 export * from './browser-operation'
 export * from './key-broker'
 export * from './yaml-lite'
+export * from './watch-reading'
 export * from './record-types'
 export * from './records'
 export * from './record-ledger'
