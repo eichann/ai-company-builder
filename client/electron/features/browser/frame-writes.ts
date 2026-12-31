@@ -650,8 +650,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const verb = unplanned ? CW.pressUnplannedVerb : frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
       const shown = rows === null ? null : unplanned ? pressAlone(rows) : frame.showAll ? pressWithEarlier(rows, lastSent) : rows
       // A work that carries files, and nothing of them in this send (a drop the page ignored, a file it turned into text):
-      // said, so the press is not taken for one that attaches it. Added last: it is no field of the page's.
-      const items = shown && deps.attachments && attached.length === 0 ? [...shown, { label: ATTACH_FIELD_HEADING, value: ATTACH_NONE_LINE, byAi: false }] : shown
+      // said, so the press is not taken for one that attaches it. First, so it is not read as part of what was sent
+      // before (which may name the file); added after the rows are composed: it is no field of the page's.
+      const items = shown && deps.attachments && attached.length === 0 ? [{ label: ATTACH_FIELD_HEADING, value: ATTACH_NONE_LINE, byAi: false }, ...shown] : shown
       // Nothing to show, or a value the person would not see: never pressed.
       if (rows !== null && (items === null || pressHidesValue(items))) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: items === null ? 'nothing-to-show' : 'not-all-shown' }, 'refused')
