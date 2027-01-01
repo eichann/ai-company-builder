@@ -77,7 +77,10 @@ export function readChase(answer: string, page: PointPage, number: string): Chas
   const askedBy = v.askedBy === null || v.askedBy === undefined ? null : onLine(page, v.askedBy, key, true)
   if ((v.askedBy !== null && v.askedBy !== undefined && askedBy === null) || (askedBy?.length ?? 0) > NAME) return unsure
   if (means !== 'waiting') return { kind: 'read', state, askedBy, standing: { is: means === 'done' ? 'done' : 'cannot_go_on', said: state } }
-  const people = [...new Set((Array.isArray(v.waitingFor) ? v.waitingFor : []).flatMap(p => onLine(page, p, key, true) ?? []).filter(n => n.length <= NAME && /\p{L}/u.test(n)))]
+  // One of them not confirmed and the rest are not 「everyone waited for」: then who it is has not been read.
+  const pointed = (Array.isArray(v.waitingFor) ? v.waitingFor : []).map(p => onLine(page, p, key, true))
+  const all = pointed.every((n): n is string => n !== null && n.length <= NAME && /\p{L}/u.test(n))
+  const people = all ? [...new Set(pointed as string[])] : []
   return {
     kind: 'read', state, askedBy,
     standing: { is: 'waiting', turn: people.length > 0 && people.length <= 10 ? { is: 'read', now: [{ number: null, step: null, people }], route: null } : { is: 'unread' } },

@@ -40,6 +40,13 @@ test('words that are not on the pointed line are nothing, and a name is never cu
   assert.deepEqual(answer('佐倉 花子', '差し戻し'), { kind: 'unsure' })
 })
 
+test('one of the people pointed at not confirmed: who is waited for is not read, never the rest alone', () => {
+  const page = pageOf(LIST)
+  const line = at(page, '', 'R-7').line
+  const answer = JSON.stringify({ state: { line, words: '承認待ち', means: 'waiting' }, waitingFor: [{ line, words: '佐倉 花' }, { line, words: '高木 一' }], askedBy: null })
+  assert.deepEqual(readChase(answer, page, 'R-7'), { kind: 'read', state: '承認待ち', askedBy: null, standing: { is: 'waiting', turn: { is: 'unread' } } })
+})
+
 test('a page without the number, an answer that cannot be read, or a state not chosen is 「分からない」, never 「ない」', () => {
   const page = pageOf(LIST)
   for (const answer of ['', 'no', JSON.stringify({ state: null, waitingFor: [] })]) assert.deepEqual(readChase(answer, page, 'R-7'), { kind: 'unsure' })
