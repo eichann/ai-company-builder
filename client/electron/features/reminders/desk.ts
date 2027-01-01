@@ -9,8 +9,7 @@
 // - the number comes from the record's own field and nowhere else (`list` hands it over when it is there), so an app closed
 //   right after the press loses nothing. A record that has a number already is not offered: it is of something else;
 // - a request that surely did not go takes its 催促 back; one whose fate is not known keeps it (it stays still without a number);
-// - a request pressed without one waits until what an earlier try left is surely gone: only this app run remembers it (`leftOver`);
-// - one that could not be taken back after a request that did not go is given no number, and goes the next time the server answers (this app run);
+// - one that could not be taken back then (`leftOver`) is given no number, and goes the next time the server answers (this app run);
 // - an older server, a company that takes no messages in, no service connected: nothing to entrust, the card says so in one line,
 //   and the request goes as it always did.
 // To throw it away: this folder, its lines in main.ts, and `remind` of the request's tool.
@@ -27,7 +26,6 @@ import type { Answered, RemindersHttp } from './api'
 import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, needOf, offerOf, onRecordOf, planAgain, rowOf, shownOf, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
 
 export const REMINDER_DESK_WORDS = {
-  stillWaiting: '前に任せた催促を取り消せたか確かめられないため、まだ送っていません。少し待ってから、もう一度押してください。',
   // To the AI, before anything is opened.
   noRecord: '催促のもとになる記録が見つかりません。record には、番号を残す記録の id を入れてください。サイトには何もしていません。',
   noNumberField: 'この記録の種類では、サイトの様子を見て催促することができません。remind を外して、もう一度頼んでください。サイトには何もしていません。',
@@ -133,14 +131,12 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
 
   /**
    * A request goes with no 催促 entrusted by its press: one of an earlier try at the same record (how that ended was not known, so
-   * it was left waiting) must not get this one's number. Null: none is left. Else the request waits: an app started again, or
-   * another PC, would give that one the number.
+   * it was left waiting) must not get this one's number. It cannot be asked now: the request goes, and that one is stopped
+   * before it could be given the number.
    */
-  async function clearWaiting(companyId: string, recordId: string): Promise<string | null> {
+  async function clearWaiting(companyId: string, recordId: string): Promise<void> {
     const key = recordKey(companyId, recordId)
-    if (await clearRecord(companyId, recordId)) return null
-    leftOver.add(key)
-    return REMINDER_DESK_WORDS.stillWaiting
+    if (!await clearRecord(companyId, recordId)) leftOver.add(key)
   }
 
   /**
@@ -313,8 +309,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
             const why = await takeBack()
             if (why !== null) return why
           }
-          const waits = mine() ? await clearWaiting(companyId, plan.recordId) : null
-          if (waits !== null) return waits
+          if (mine()) await clearWaiting(companyId, plan.recordId)
           // Nothing to choose is no 「no」: what must be allowed first may still be, and entrusted after the press.
           if (choice === undefined) return null
           declined = true

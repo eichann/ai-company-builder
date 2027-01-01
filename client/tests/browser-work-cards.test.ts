@@ -90,8 +90,6 @@ interface World {
   onCall?: () => void
   /** An earlier request's write in doubt, which the server's start names for this run. */
   earlier?: true
-  /** 催促 beside the request (none: the world knows nothing of them). */
-  reminders?: Parameters<typeof wireBrowserWork>[0]['reminders']
   /** The server's id of the run made n-th for this Skill (default: always the Skill's own). */
   runId?: (skill: Skill, n: number, kind: 'run' | 'preview') => string
 }
@@ -183,7 +181,7 @@ function world(o: World) {
   const wire = () => wireBrowserWork({
     aiSwitch: () => true, userId: () => state.member, context, stopped: () => state.stopped,
     window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), registered: () => true,
-    api: new Proxy(api, { get: (all, name) => { o.onCall?.(); return Reflect.get(all, name) } }) as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, ...(o.reminders ? { reminders: o.reminders } : {}), log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
+    api: new Proxy(api, { get: (all, name) => { o.onCall?.(); return Reflect.get(all, name) } }) as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
   })
   return { calls, sent, sure, told, heard, state, context, wire, wiring: wire() }
 }
@@ -195,12 +193,12 @@ async function until(what: string, seen: () => boolean): Promise<void> {
   assert.fail(`never came: ${what}`)
 }
 /** A request of the consultation: its words when over, and the member's stop. */
-function request(w: ReturnType<typeof world>, over: { skill?: string | null; site?: string; task?: string; conversationId?: string; decision?: string; trial?: true; remind?: string; onCard?: (id: string) => void } = {}) {
+function request(w: ReturnType<typeof world>, over: { skill?: string | null; site?: string; task?: string; conversationId?: string; decision?: string; trial?: true; onCard?: (id: string) => void } = {}) {
   const turn = new AbortController()
   const skill = over.skill === undefined ? 'coupons' : over.skill
   const words = w.wiring.work({
     companyId: COMPANY, conversationId: over.conversationId ?? 'conv-1', companyRoot: null, site: over.site ?? SKILLS[skill ?? 'coupons'].host, task: over.task ?? `${skill ?? '品物'} を1つ作って`, skill, items: [], values: [{ label: '名前', value: '冬' }],
-    ...(over.decision ? { decision: over.decision } : {}), ...(over.trial ? { trial: true } : {}), ...(over.remind ? { remind: { record: over.remind, title: '見本', steps: [] } } : {}), signal: turn.signal, onCard: over.onCard ?? (() => {}),
+    ...(over.decision ? { decision: over.decision } : {}), ...(over.trial ? { trial: true } : {}), signal: turn.signal, onCard: over.onCard ?? (() => {}),
   }).then(r => r.words)
   return { words, stop: () => turn.abort() }
 }
@@ -259,19 +257,6 @@ test('each card comes up, is listed as what it is, takes only its own press, onc
     await nothingToPress(w.wiring, 'refused')
     assert.deepEqual(w.sent, [SKILLS.coupons.host], `${kind}: nothing sent again`)
   }
-})
-
-test('［申請する］ waits while what an earlier try’s 催促 left at the record is not known to be gone; pressed again, it goes', async () => {
-  let waits: string | null = '前の催促を確かめられません'
-  const w = world({ card: 'press', reminders: { prepare: async () => null, clearWaiting: async () => waits } })
-  const { words } = request(w, { remind: 'r1' })
-  await cardUp(w, 'press')
-  assert.deepEqual(await w.wiring.press(COMPANY, RUN, 3, true), { ok: false, message: waits })
-  assert.deepEqual([w.sent, waitingKinds(w.wiring)], [[], ['press']], 'nothing left, and the card stays')
-  waits = null
-  assert.equal((await w.wiring.press(COMPANY, RUN, 3, true))?.ok, true)
-  await words
-  assert.deepEqual(w.sent, [SKILLS.coupons.host])
 })
 
 test('a send the server says was made before: the one card asks to send it again, with when and who; an answer without that shows no card', async () => {

@@ -725,8 +725,9 @@ export function createWorkCards(deps: WorkCardsDeps) {
       if (typeof pressed !== 'boolean' || !e.press || !e.answerPress || e.press.seq !== seq) return { ok: false, message: CW.pressGone }
       // Entrusted first, then sent: it lies still until the request has its number, and one that did not go takes it back.
       const answered = (async (): Promise<{ why: string } | 'pressed' | 'denied' | 'failed' | 'gone'> => {
-        const why = pressed ? await e.reminder?.press(choice) ?? (e.noReminder === undefined ? null : await deps.reminders?.clearWaiting(companyId, e.noReminder)) ?? null : null
+        const why = pressed ? await e.reminder?.press(choice) ?? null : null
         if (why !== null) return { why }
+        if (pressed && e.noReminder !== undefined) await deps.reminders?.clearWaiting(companyId, e.noReminder)
         const came = e.answerPress && e.press?.seq === seq ? await e.answerPress(pressed) : 'gone' as const
         if (came === 'pressed') e.pressWent = true
         else if (!e.pressWent) await e.reminder?.notSent()
