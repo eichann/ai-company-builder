@@ -250,13 +250,13 @@ function heldParts(sent: Uint8Array[], path = '/apply', field = 'contract'): Hel
   }
 }
 
-function fileWorld(o: { frames?: WorkFrame[]; approved?: Map<string, typeof COPY & { readers?: number | 'some' }> | null; ask?: (q: PressAsk) => void }) {
+function fileWorld(o: { permit?: () => BrowserLinesAnswer | null; frames?: WorkFrame[]; approved?: Map<string, typeof COPY & { readers?: number | 'some' }> | null; ask?: (q: PressAsk) => void }) {
   const permits: Array<{ files?: Record<string, string>; press?: { seq: number; fingerprint: string } }> = []
   const asked: PressAsk[] = []
   const writer = createFrameWriter({
     companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stopped: () => false, stepsSoFar: () => 0,
     api: {
-      async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async framePermit(_c, _r, body) { permits.push(body); const over = o.permit?.(); if (over) return over; return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
       async frameReport() { return { kind: 'ok', value: {} } },
     },
     promise: () => ({
@@ -613,4 +613,14 @@ test('a list row already sent is not asked about: one press is one write, never 
   const { writer } = world({ frames: [ASIDE], list: true, press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'pressed', seq: 7 } } }, permit: () => ({ kind: 'refused', code: 'BROWSER_ALREADY_SENT' }) })
   await writer.hold(onPage(sent))
   assert.deepEqual([sent.length, asked.length], [0, 0])
+})
+
+test('asked again, a write carrying a file shows the very card it was first pressed on, files and all', async () => {
+  const sent: Uint8Array[] = []
+  let n = 0
+  const { writer, asked } = fileWorld({ permit: () => (n++ === 0 ? { kind: 'refused', code: 'BROWSER_ALREADY_SENT' } : null) })
+  assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+  assert.deepEqual(asked.map(q => q.resend === true), [false, true])
+  assert.deepEqual(asked[1].items, asked[0].items)
+  assert.ok(asked[1].items.some(i => i.label === '契約書'))
 })

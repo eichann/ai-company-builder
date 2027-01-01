@@ -144,7 +144,8 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
     sendsForStep(of, host, target, exceptRun, exceptListOf) {
       return conn.prepare(`SELECT w.permitted_at AS permittedAt, w.settled_at AS settledAt,
           w.state = 'unknown' AND w.reason IS 'no-answer' AS unanswered,
-          r.user_id AS userId, w.state IN ('done', 'verified') AS done FROM browser_write_ledger l
+          r.user_id AS userId, (w.state IN ('done', 'verified') OR EXISTS (SELECT 1 FROM browser_frame_write_confirms y
+            WHERE y.company_id = l.company_id AND y.run_id = l.run_id AND y.seq = l.seq AND y.answer = 'done')) AS done FROM browser_write_ledger l
         JOIN browser_frame_writes w ON w.company_id = l.company_id AND w.run_id = l.run_id AND w.seq = l.seq
         JOIN browser_frame_runs r ON r.company_id = l.company_id AND r.id = l.run_id
         JOIN plugin_step_consultations s ON s.company_id = r.company_id AND s.user_id = r.user_id AND s.conversation_id = r.conversation_id

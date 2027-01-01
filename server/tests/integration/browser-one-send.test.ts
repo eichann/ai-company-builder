@@ -679,6 +679,18 @@ describe('sending again takes the member\'s own press, for one write, once', () 
     expect(reg.data.resend.unsure).toBe(true)
   })
 
+  it('a send its member said did arrive is told as sent', async () => {
+    const id = record(), a = await begun(sato, id)
+    const first = await run(sato.userId, a)
+    const sent = await first.send()
+    await first.report(sent.write, 'unknown')
+    await first.end()
+    later(40_000)
+    await ok(sato.userId, 'POST', `/browser-frame-runs/${first.id}/confirm`, { write: sent.write, answer: 'done' })
+    const theirs = await run(mori.userId, await begun(mori, id))
+    expect((await register(theirs)).data.resend.unsure).toBe(false)
+  })
+
   it('an ordinary press does not send again, and a resend press sends nowhere else', async () => {
     const r = await refused()
     expect((await call(r.user, 'POST', `${at(r)}/presses`, { frame: 1, fingerprint: FP })).code).toBe('BROWSER_PRESS_NOT_PERSON')

@@ -621,8 +621,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let headings: ReadonlyMap<string, BrowserFieldHeading> | null = null
     let attached: PressCardItem[] = []
     let cardSeen: string | null = null
-    /** The card's rows of a write the person sends, kept for a card that asks to send it again. */
-    let cardItems: PressCardItem[] | null = null
+    /** The card a write the person sends was asked with: what a card that asks to send it again shows, files and all. */
+    let firstAsk: PressAsk | null = null
     if (frame.confirm === 'person') {
       const fingerprint = pressPort && !byList ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
       if (frame.showAll && held.page) {
@@ -670,12 +670,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: (pressPort || byList) && promise ? 'unreadable' : 'no-permit' }, 'refused')
         return fail
       }
-      cardItems = items
       cardSeen = JSON.stringify([shape.method, shape.path, shape.query, (rows ?? []).map(r => [r.label, r.value]), (built?.files ?? []).map(f => f.file.sha256)])
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), ...(sentCards.has(cardSeen) ? { again: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, request, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
+      const answer = await pressPort.ask(firstAsk = { frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), ...(sentCards.has(cardSeen) ? { again: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, request, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -794,14 +793,20 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const pressAgain = async (): Promise<'pressed' | 'no' | 'denied'> => {
       const again = deps.press?.() ?? null
       // A `confirm: person` write pressed once already (where it goes was not declared) is asked again, as sent before.
-      if (!again || holder || declined.has(line)) return 'no'
+      // A file is shown on the person's own card only: a write carrying one and never asked that way is not asked at all.
+      if (!again || holder || declined.has(line) || (!firstAsk && (built || frame.files))) return 'no'
       const fingerprint = heldFingerprint(held, d => again.sha256Hex(d), built?.body)
+      if (fingerprint === null) return 'no'
       h.asking = true
       asking++
       try {
-        const rows = cardItems ?? pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null)
-        if (!rows || pressHidesValue(rows) || fingerprint === null) return 'no'
-        const answer = await again.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...rows] : rows, verb: CW.resendVerb, fingerprint, request, resend: true, ...(held.page ? { page: held.page } : {}), ...pictured })
+        let card = firstAsk
+        if (!card) {
+          const rows = pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null)
+          if (!rows || pressHidesValue(rows)) return 'no'
+          card = { frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...rows] : rows, verb: CW.resendVerb, fingerprint, request, ...(held.page ? { page: held.page } : {}), ...pictured }
+        }
+        const answer = await again.ask({ ...card, verb: CW.resendVerb, fingerprint, request, resend: true })
           .catch(() => ({ kind: 'failed' as const }))
         if (answer.kind === 'denied') declined.add(line)
         if (answer.kind !== 'pressed') return answer.kind === 'denied' ? 'denied' : 'no'
