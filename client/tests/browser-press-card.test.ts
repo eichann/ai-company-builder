@@ -198,7 +198,10 @@ test('the renderer keeps the press main sends (else the card never shows ［申�
   for (const good of [{ ...press, items: [] }, { ...press, items: [{ label: '理由', value: 'あ'.repeat(5000), byAi: true }] }]) {
     assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: good })), readBrowserCard)?.press, good)
   }
-  for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: 'x' }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
+  // A write sent before: when and who; out of shape, never a card that leaves that unsaid.
+  const again = { ...press, sent: { at: '2026-12-01T03:00:00.000Z', by: null, unsure: true } }
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: again })), readBrowserCard)?.press, again)
+  for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: 'x' }, { ...press, sent: { at: 1, by: null, unsure: true } }, { ...press, sent: { at: 'x' } }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
     const got = readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: bad })), readBrowserCard)
     assert.ok(got, 'the card itself still shows')
     assert.equal(got.press, undefined)
@@ -575,4 +578,39 @@ test('a file the app keeps is handed to the card to be shown; one of the company
     assert.equal((await writer.hold(heldParts([]))).kind, 'fulfill')
     assert.equal(((asked[0] as PressAsk).kept ?? []).length, want)
   }
+})
+
+/** An ordinary write (no `confirm: person`): the person is asked only when the server says it was sent before. */
+const ASIDE: WorkFrame = { ...ORDER, confirm: undefined, show: undefined, button: undefined }
+/** The window's page, which says what its fields are called (without it a value is not shown, so nothing is asked). */
+const onPage = (sent: string[]) => Object.assign(held(sent, BODY), { page: { headings: async () => new Map() } as unknown as HeldPageWrite['page'] })
+const sentOnce = () => {
+  let n = 0
+  return (): BrowserLinesAnswer => (n++ === 0 ? { kind: 'refused', code: 'BROWSER_ALREADY_SENT' } : { kind: 'ok', value: { write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } })
+}
+
+test('a write already sent is held and asked about; the press sends that very write, once', async () => {
+  const sent: string[] = [], asked: PressAsk[] = []
+  const { writer, permits } = world({ frames: [ASIDE], press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'pressed', seq: 7 } } }, permit: sentOnce() })
+  assert.equal((await writer.hold(onPage(sent))).kind, 'fulfill')
+  assert.deepEqual(sent, [BODY])
+  assert.deepEqual(asked.map(q => [q.resend, q.verb, q.items.some(i => i.value === 'コピー用紙')]), [[true, CW.resendVerb, true]])
+  // The first permit names no press; the second names the person's, and the write as held.
+  assert.deepEqual(permits.map(p => p.press?.seq), [undefined, 7])
+  assert.equal(permits[1].press?.fingerprint, asked[0].fingerprint)
+})
+
+test('a person who says no to sending again sends nothing, and the page trying again does not ask twice', async () => {
+  const sent: string[] = [], asked: PressAsk[] = []
+  const { writer } = world({ frames: [ASIDE], press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'denied' } } }, permit: () => ({ kind: 'refused', code: 'BROWSER_ALREADY_SENT' }) })
+  await writer.hold(onPage(sent))
+  await writer.hold(onPage(sent))
+  assert.deepEqual([sent.length, asked.length], [0, 1])
+})
+
+test('a list row already sent is not asked about: one press is one write, never a list', async () => {
+  const sent: string[] = [], asked: PressAsk[] = []
+  const { writer } = world({ frames: [ASIDE], list: true, press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'pressed', seq: 7 } } }, permit: () => ({ kind: 'refused', code: 'BROWSER_ALREADY_SENT' }) })
+  await writer.hold(onPage(sent))
+  assert.deepEqual([sent.length, asked.length], [0, 0])
 })

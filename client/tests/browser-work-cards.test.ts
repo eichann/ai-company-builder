@@ -14,6 +14,7 @@
  * - "not known whether it was sent" never becomes "not sent" by a press, a lost answer or another write's state;
  * - another member, or the app started again, has none of it.
  */
+import { BROWSER_WORK_CARD_WORDS as CARD } from '../shared/browser-frame-writes'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
@@ -256,6 +257,26 @@ test('each card comes up, is listed as what it is, takes only its own press, onc
     await nothingToPress(w.wiring, 'refused')
     assert.deepEqual(w.sent, [SKILLS.coupons.host], `${kind}: nothing sent again`)
   }
+})
+
+test('a send the server says was made before: the one card asks to send it again, with when and who; an answer without that shows no card', async () => {
+  const again = { at: '2026-12-01T03:00:00.000Z', by: '佐藤', unsure: false }
+  const answers = (second: object) => {
+    let n = 0
+    return async () => (n++ === 0 ? refused('BROWSER_ALREADY_SENT') : ok({ press: 3, pressToken: 'e'.repeat(64), expiresAt: new Date(Date.now() + 20 * MIN).toISOString(), ...second }))
+  }
+  const w = world({ card: 'press', register: answers({ resend: again }) })
+  const { words } = request(w)
+  await cardUp(w, 'press')
+  const press = view(w.wiring).press
+  assert.deepEqual([press?.sent, press?.verb], [again, CARD.resendVerb])
+  await yes.press(w.wiring)
+  await words
+  assert.deepEqual(w.sent, [SKILLS.coupons.host])
+
+  const bare = world({ card: 'press', register: answers({}) })
+  await request(bare).words
+  assert.deepEqual([bare.told, bare.sent], [[], []])
 })
 
 test('a press out of its shape answers nothing: the card waits on', async () => {

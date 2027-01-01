@@ -143,7 +143,8 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
     },
     sendsForStep(of, host, target, exceptRun, exceptListOf) {
       return conn.prepare(`SELECT w.permitted_at AS permittedAt, w.settled_at AS settledAt,
-          w.state = 'unknown' AND w.reason IS 'no-answer' AS unanswered FROM browser_write_ledger l
+          w.state = 'unknown' AND w.reason IS 'no-answer' AS unanswered,
+          r.user_id AS userId, w.state IN ('done', 'verified') AS done FROM browser_write_ledger l
         JOIN browser_frame_writes w ON w.company_id = l.company_id AND w.run_id = l.run_id AND w.seq = l.seq
         JOIN browser_frame_runs r ON r.company_id = l.company_id AND r.id = l.run_id
         JOIN plugin_step_consultations s ON s.company_id = r.company_id AND s.user_id = r.user_id AND s.conversation_id = r.conversation_id
@@ -154,7 +155,7 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
           AND NOT EXISTS (SELECT 1 FROM browser_requests row JOIN browser_requests now ON now.company_id = row.company_id AND now.user_id = row.user_id AND now.origin = row.origin
             WHERE row.company_id = l.company_id AND row.sending_run_id = l.run_id AND now.user_id = ? AND now.id = ?)`)
         .all(companyId, host, target, exceptRun, of.recordId, of.pluginId, of.step, exceptListOf?.userId ?? null, exceptListOf?.applicationId ?? null)
-        .map(x => { const s = x as { permittedAt: string; settledAt: string | null; unanswered: number }; return { ...s, unanswered: s.unanswered === 1 } })
+        .map(x => { const s = x as { permittedAt: string; settledAt: string | null; unanswered: number; userId: string; done: number }; return { ...s, unanswered: s.unanswered === 1, done: s.done === 1 } })
     },
     insertTrial(runId, createdAt) {
       conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(companyId, runId, createdAt)
@@ -249,6 +250,12 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
       conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at,
         registered_mono_ms, registered_boot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(companyId, runId, p.seq, p.frameIdx, p.fingerprint, p.pressTokenHash, p.state, p.registeredAt, p.expiresAt, p.registeredMonoMs, p.registeredBoot)
+    },
+    resendPress(runId, seq) {
+      return (conn.prepare('SELECT target, seen FROM browser_frame_resend_presses WHERE company_id = ? AND run_id = ? AND seq = ?').get(companyId, runId, seq) as { target: string; seen: number } | undefined) ?? null
+    },
+    insertResendPress(runId, seq, row) {
+      conn.prepare('INSERT INTO browser_frame_resend_presses (company_id, run_id, seq, target, seen) VALUES (?, ?, ?, ?, ?)').run(companyId, runId, seq, row.target, row.seen)
     },
     setPressState(runId, seq, from, to, change = {}) {
       return conn.prepare(`UPDATE browser_frame_presses SET state = ?, pressed_by = COALESCE(?, pressed_by), pressed_at = COALESCE(?, pressed_at),

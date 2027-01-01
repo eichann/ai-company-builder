@@ -179,9 +179,19 @@ export interface BrowserSendRules {
   stepSkills(member: { companyId: string; userId: string }, conversationId: string | null): { own: string[]; others: string[] }
   /**
    * Another work of the same record's step already sent to this destination, or may have (asked inside the permit's
-   * transaction). `listRow`: the application this write is a list's row of — earlier rows of that list are the same work.
+   * transaction): the latest such send, or null when this one may go. `listRow`: the application this write is a list's
+   * row of — earlier rows of that list are the same work.
    */
-  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): boolean
+  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): SentBefore | null
+}
+
+/** The latest send that closes a destination: when it was permitted, whose work, and whether none is known to have gone in. */
+export interface SentBefore {
+  at: string
+  userId: string
+  unsure: boolean
+  /** How many sends close it: one more since the person was asked, and their answer no longer holds. */
+  count: number
 }
 
 export interface BrowserFrameRepository {
@@ -204,7 +214,14 @@ export interface BrowserFrameRepository {
     settledAt: string | null
     /** Closed because no report came: `settledAt` is when it was closed, not when the send was over. */
     unanswered: boolean
+    userId: string
+    /** Known to have gone in. */
+    done: boolean
   }>
+  /** What a press that says 「もう一度送る」 is for; null: an ordinary press. */
+  resendPress(runId: string, seq: number): { target: string; seen: number } | null
+  /** Only beside its press's insert. */
+  insertResendPress(runId: string, seq: number, row: { target: string; seen: number }): void
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

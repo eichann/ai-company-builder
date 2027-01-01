@@ -234,6 +234,8 @@ export interface BrowserFramePressRegistered {
   press: number
   pressToken: string
   expiresAt: string
+  /** A press that sends again (`resend` was asked): the send the person is told of. `by` null: not a member now. */
+  resend?: { at: string; by: string | null; unsure: boolean }
 }
 
 /** The answer to the person's press (`POST …/presses/:press/press { pressToken, fingerprint }`; pressing again: the same). */

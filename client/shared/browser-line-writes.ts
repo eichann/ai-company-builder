@@ -416,7 +416,7 @@ export interface BrowserWriteView {
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; again?: true; shots?: PressShot[] }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; again?: true; /** This record's work already sent here: the card says when and who, and its button sends it again. */ sent?: { at: string; by: string | null; unsure: boolean }; shots?: PressShot[] }
   /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
   picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
@@ -557,6 +557,9 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   }
   if (p.unplanned !== undefined && p.unplanned !== true) return null
   if (p.again !== undefined && p.again !== true) return null
+  const sent = p.sent as { at?: unknown; by?: unknown; unsure?: unknown } | undefined
+  // Out of shape drops the card: a send made before is never pressed with that left unsaid.
+  if (sent !== undefined && !(sent && typeof sent === 'object' && isStrMax(sent.at, 40) && (sent.by === null || isStrMax(sent.by, 100)) && typeof sent.unsure === 'boolean')) return null
   // Pictures out of shape drop the card whole: a send is never pressed with a file the person was to see left unsaid.
   if (p.shots !== undefined && !(Array.isArray(p.shots) && p.shots.length <= 10)) return null
   const shots: PressShot[] = []
@@ -569,5 +572,5 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     if (keptUnshown(view) && !(warnings as string[] | undefined)?.length) return null
     shots.push({ name: shot.name, view, ...(warnings ? { warnings: warnings as string[] } : {}) })
   }
-  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(p.again ? { again: true as const } : {}), ...(shots.length > 0 ? { shots } : {}) }
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(p.again ? { again: true as const } : {}), ...(sent ? { sent: { at: sent.at as string, by: sent.by as string | null, unsure: sent.unsure as boolean } } : {}), ...(shots.length > 0 ? { shots } : {}) }
 }

@@ -21,7 +21,10 @@
  *                                               `confirm: person` frame's needs `press: { seq, fingerprint }`, pressed;
  *                                               `files: { field: sha256 }` only for the fields the frame declares)
  *   POST /browser-frame-runs/:runId/presses     { frame, fingerprint }: a held write of a `confirm: person` frame, registered
- *                                               for the person's press; its one-time `pressToken` is answered here only
+ *                                               for the person's press; its one-time `pressToken` is answered here only.
+ *                                               With `resend: { request }`: any frame's write another work of the record
+ *                                               already sent — the press then lets that destination go once more, and the
+ *                                               answer says the earlier send (`resend: { at, by, unsure }`)
  *   POST /browser-frame-runs/:runId/presses/:press/press  { pressToken, fingerprint }: the person's ［申請する］ on the
  *                                               card (this PC's key; the member's session only — never in AI_ROUTES)
  *   POST /browser-frame-runs/:runId/report      { write, result: done | not_sent | unknown | refused, reason?, created?,

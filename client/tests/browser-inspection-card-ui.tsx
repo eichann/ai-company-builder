@@ -163,6 +163,8 @@ const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? 
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
   // `?files=1`: the send carries files only the app holds: a PDF of three pages from another site, and a CSV.
   ...(params.get('files') === '1' ? { shots: [{ name: '受け取ったファイル.pdf', view: { pages: [1, 2, 3].map(() => ({ mediaType: 'image/jpeg' as const, base64: PICTURE })) }, warnings: ['受け取ったファイル.pdfには、別のサイトが出した物があります'] }, { name: '明細.csv', view: { text: '日付,金額\n12/01,500' } }, { name: '一部.pdf', view: { pages: [{ mediaType: 'image/jpeg' as const, base64: PICTURE }, null] }, warnings: ['一部.pdfの2ページ目は中身を確かめられていません'] }, { name: '開けない.pdf', view: { unseen: true as const }, warnings: ['このファイルは中身を確かめられていません（開けない.pdf・2 KB）'] }] } : {}),
+  // `?sent=1`: another work of this record already sent here, so the button sends it again.
+  ...(params.get('sent') === '1' ? { verb: 'もう一度送る', sent: { at: '2026-12-01T02:05:00.000Z', by: '佐藤', unsure: false } } : {}),
   // `?again=1`: this run already sent a write that read the same.
   ...(params.get('again') === '1' ? { again: true as const } : {}),
   // `?unplanned=1`: a send the plan did not name.

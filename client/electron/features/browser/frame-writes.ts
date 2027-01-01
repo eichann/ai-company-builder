@@ -75,7 +75,8 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; /** This run already sent a write to this target whose card read the same: the card says so. */ again?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write to be shown on the card (those the app keeps; every pictured one of an unreviewed run). */ kept?: AttachedFile[]; shots?: PressShot[] }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; /** This run already sent a write to this target whose card read the same: the card says so. */ again?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write to be shown on the card (those the app keeps; every pictured one of an unreviewed run). */ kept?: AttachedFile[]; shots?: PressShot[];
+  /** The write itself, for the server to tell where it goes when it was sent before. */ request?: BrowserFramePermitRequest; /** The permit already said it was sent before: ask to send it again. */ resend?: true; /** Set by the wiring from the server's answer: the send before this one. */ sent?: { at: string; by: string | null; unsure: boolean } }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -84,7 +85,8 @@ export interface PressAsk { frame: number; does: string; address: string; items:
  * one-time value of the registration never leaves the wiring.
  */
 export interface WriterPress {
-  ask(q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }>
+  /** `verb`: the button's words, where they are not the ones asked with (a write sent before: 「もう一度送る」). */
+  ask(q: PressAsk): Promise<{ kind: 'pressed'; seq: number; verb?: string } | { kind: 'denied' } | { kind: 'failed' }>
   /** sha256 of bytes, as lower-case hex (the fingerprint's hash; main's crypto). */
   sha256Hex(data: Uint8Array): string
 }
@@ -327,6 +329,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   let sentEmpty: SentEmpty = { empty: new Map(), carried: new Set() }
   /** Held writes waiting for the person's answer on the card (no permit asked yet). */
   let asking = 0
+  /** The writes the person said not to send again: a page that tries again does not bring the card back. */
+  const declined = new Set<string>()
   /** When the last question on the card was answered (`performance.now()`; 0: none yet): the send after it starts its own wait. */
   let askEnded = 0
 
@@ -617,6 +621,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let headings: ReadonlyMap<string, BrowserFieldHeading> | null = null
     let attached: PressCardItem[] = []
     let cardSeen: string | null = null
+    /** The card's rows of a write the person sends, kept for a card that asks to send it again. */
+    let cardItems: PressCardItem[] | null = null
     if (frame.confirm === 'person') {
       const fingerprint = pressPort && !byList ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
       if (frame.showAll && held.page) {
@@ -664,11 +670,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: (pressPort || byList) && promise ? 'unreadable' : 'no-permit' }, 'refused')
         return fail
       }
+      cardItems = items
       cardSeen = JSON.stringify([shape.method, shape.path, shape.query, (rows ?? []).map(r => [r.label, r.value]), (built?.files ?? []).map(f => f.file.sha256)])
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), ...(sentCards.has(cardSeen) ? { again: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), ...(sentCards.has(cardSeen) ? { again: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, request, ...(held.page ? { page: held.page } : {}), ...pictured, ...(built?.files.some(f => f.file.kept || f.file.view) ? { kept: built.files.flatMap(f => (f.file.kept || f.file.view ? [f.file] : [])) } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -685,7 +692,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       pressRef = { seq: answer.seq, fingerprint }
       repliesShown = Math.max(repliesShown, replied)
-      h.pressed = verb
+      h.pressed = answer.verb ?? verb
       }
     }
     // A run for one application: only a write the application's holder lets go, named in the permit.
@@ -736,7 +743,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     }
     let askedMono = 0
     let askedWall = 0
-    const outcome = await held.send({
+    const attempt = () => held.send({
       stopped: () => deps.stopped(),
       // The permit, after the write session is prepared (its seconds never eat into the permit's 5).
       ready: async () => {
@@ -750,7 +757,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         // The press's fingerprint made again from the write held now (never the one the card was made from).
         let press: { seq: number; fingerprint: string } | undefined
         if (pressRef) {
-          const fpNow = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
+          // Any press: a `confirm: person` write's, or the one that sends again.
+          const port = deps.press?.() ?? null
+          const fpNow = port ? heldFingerprint(held, d => port.sha256Hex(d), built?.body) : null
           if (fpNow === null || fpNow !== pressRef.fingerprint) return false
           press = { seq: pressRef.seq, fingerprint: fpNow }
         }
@@ -778,6 +787,51 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       },
     // A write carrying a file: the bytes built from the copy (what the fingerprint and the permit's `files` are made of).
     }, built?.body)
+    /**
+     * The permit said another work of this record already sent here: the person may send this one write again. Their press
+     * is registered for exactly it, as any press is; a list's row is not asked (one press is one write).
+     */
+    const pressAgain = async (): Promise<'pressed' | 'no' | 'denied'> => {
+      const again = deps.press?.() ?? null
+      // A `confirm: person` write pressed once already (where it goes was not declared) is asked again, as sent before.
+      if (!again || holder || declined.has(line)) return 'no'
+      const fingerprint = heldFingerprint(held, d => again.sha256Hex(d), built?.body)
+      h.asking = true
+      asking++
+      try {
+        const rows = cardItems ?? pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null)
+        if (!rows || pressHidesValue(rows) || fingerprint === null) return 'no'
+        const answer = await again.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...rows] : rows, verb: CW.resendVerb, fingerprint, request, resend: true, ...(held.page ? { page: held.page } : {}), ...pictured })
+          .catch(() => ({ kind: 'failed' as const }))
+        if (answer.kind === 'denied') declined.add(line)
+        if (answer.kind !== 'pressed') return answer.kind === 'denied' ? 'denied' : 'no'
+        pressRef = { seq: answer.seq, fingerprint }
+        h.pressed = answer.verb ?? CW.resendVerb
+        return 'pressed'
+      } finally {
+        asking--
+        askEnded = performance.now()
+        h.asking = false
+      }
+    }
+    let outcome = await attempt()
+    // Read through a function: the assignment is inside the permit's callback, which the compiler does not follow.
+    const saidSentBefore = () => (refusedAs as string | null) === 'sent-before'
+    if (!outcome.sent && !originalMayHaveGone && saidSentBefore() && !closed && !halted && !over && deps.going()) {
+      const again = await pressAgain()
+      if (closed || halted || over || !deps.going()) {
+        keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
+        return fail
+      }
+      if (again === 'denied') {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'not-pressed' }, 'refused')
+        return fail
+      }
+      if (again === 'pressed') {
+        refusedAs = null
+        outcome = await attempt()
+      }
+    }
     const permitted = permit as BrowserFramePermit | null
     if (!outcome.sent) {
       // Never left: told `not_sent` when a unit was taken (no permit: nothing to tell) — unless the page's original may

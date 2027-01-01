@@ -201,12 +201,18 @@ const ASK_MS = 10 * 60_000
 const ASK_LEAST_MS = 30_000
 /** What a question in the preview leaves of the plan's time for the person's ［任せる］. */
 const PRESS_ROOM_MS = 3 * 60_000
+/** The send before this one, as a press that sends again is answered with it; null: an ordinary press. */
+const resentOf = (v: unknown): NonNullable<PressAsk['sent']> | null => {
+  const r = v as Record<string, unknown> | null | undefined
+  return r && typeof r.at === 'string' && Number.isFinite(Date.parse(r.at)) && (r.by === null || (typeof r.by === 'string' && r.by.length <= 100)) && typeof r.unsure === 'boolean'
+    ? { at: r.at, by: r.by, unsure: r.unsure } : null
+}
 /** The registration's answer (`POST …/presses`), read strictly; null when it is not one. */
-const pressRegisteredOf = (v: unknown): { press: number; pressToken: string; expiresAt: string } | null => {
+const pressRegisteredOf = (v: unknown): { press: number; pressToken: string; expiresAt: string; resend?: NonNullable<PressAsk['sent']> } | null => {
   const r = v as Record<string, unknown> | null
   return r && Number.isSafeInteger(r.press) && (r.press as number) >= 1 && typeof r.pressToken === 'string' && /^[0-9a-f]{64}$/.test(r.pressToken)
     && typeof r.expiresAt === 'string' && Number.isFinite(Date.parse(r.expiresAt))
-    ? { press: r.press as number, pressToken: r.pressToken, expiresAt: r.expiresAt } : null
+    ? { press: r.press as number, pressToken: r.pressToken, expiresAt: r.expiresAt, ...(resentOf(r.resend) ? { resend: resentOf(r.resend)! } : {}) } : null
 }
 const frameStartOf = (v: unknown): BrowserFrameRunStart | null => {
   const r = v as BrowserFrameRunStart | null
@@ -666,7 +672,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
        * server (its one-time value kept in this closure only), the card shown until the press's time, the run's time or the
        * work's operating time, whichever is first; the person's ［申請する］ sent with that value and the fingerprint.
        */
-      const askPress = async (q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> => {
+      const askPress = async (q: PressAsk): Promise<{ kind: 'pressed'; seq: number; verb?: string } | { kind: 'denied' } | { kind: 'failed' }> => {
         const api = deps.api
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
         // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
@@ -674,13 +680,20 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // Before the press is registered: none of its time goes by for it.
         const picture = await q.picture?.().catch(() => 'failed' as const) ?? null
         const shots = pressShots(q.kept ?? [])
-        const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        const register = (again: boolean) => api.framePressRegister!(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint, ...(again && q.request ? { resend: { request: q.request } } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        let reg = await register(q.resend === true)
+        // Said already at the registration (the whole destination is declared): the one card asks to send it again.
+        const sentAlready = !q.resend && reg.kind === 'refused' && reg.code === 'BROWSER_ALREADY_SENT'
+        if (sentAlready) reg = await register(true)
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
-        if (!r) return { kind: 'failed' }
+        // Asked to send again, only a press that says so (with the send before it) is shown.
+        if (!r || ((q.resend || sentAlready) && !r.resend)) return { kind: 'failed' }
         if (cut.signal.aborted || !current()) return { kind: 'denied' }
         const token = r.pressToken
         const until = Math.min(Date.parse(r.expiresAt), now() + BROWSER_PRESS_HOLD_MS, Date.parse(run.expiresAt) || now() + BROWSER_PRESS_HOLD_MS, workUntil.at)
-        return up.pressed({ ...q, ...(shots.length > 0 ? { shots } : {}) }, picture, r.press, { until, signal: cut.signal }, () => api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })))
+        const asked = r.resend ? { ...q, verb: CW.resendVerb, sent: r.resend } : q
+        const out = await up.pressed({ ...asked, ...(shots.length > 0 ? { shots } : {}) }, picture, r.press, { until, signal: cut.signal }, () => api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })))
+        return out.kind === 'pressed' && r.resend ? { ...out, verb: CW.resendVerb } : out
       }
       const writerPress: WriterPress = { ask: askPress, sha256Hex: (d) => createHash('sha256').update(d).digest('hex') }
       const writerPromise: WriterPromise | null = promised
