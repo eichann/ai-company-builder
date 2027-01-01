@@ -18,7 +18,7 @@ import { ROW_PICTURE_LIMITS } from '../shared/browser-row-picture'
 import { createKeptFiles } from '../electron/features/browser/keep-received'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
 import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
-import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
+import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
 
 const HOST = 'op.test', SITE = `https://${HOST}`, SECRET = '青木ひみつ'
