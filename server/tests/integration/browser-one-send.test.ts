@@ -15,6 +15,8 @@ import { dirname, join } from 'path'
 import { Hono } from 'hono'
 import { performance } from 'perf_hooks'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { AI_ROUTES } from '../../../shared/core/ai-turn-routes'
+import { BROWSER_PRESS_HOLD_MS } from '../../../shared/core/browser-press'
 
 const currentUser = vi.hoisted(() => ({ id: 'os-owner' }))
 vi.mock('../../src/lib/auth', () => ({
@@ -633,5 +635,159 @@ describe('a write in doubt is answered from any of its member\'s PCs', () => {
     await pc(sato.userId)
     expect(keys[sato.userId]).not.toBe(firstPc)
     expect((await answer(sato.userId)).status).toBe(200)
+  })
+})
+
+describe('sending again takes the member\'s own press, for one write, once', () => {
+  const FP = 'b'.repeat(64)
+  const request = { method: 'POST', path: '/requests', fields: {} }
+  /** Sato's work sent; Mori's is refused and stands ready to ask. */
+  async function refused(result = 'done') {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    expect(await work(sato, a, result)).toBe('ok')
+    const theirs = await run(mori.userId, b)
+    expect((await theirs.send()).code).toBe('BROWSER_ALREADY_SENT')
+    return theirs
+  }
+  const at = (r: Run) => `/browser-frame-runs/${r.id}`
+  const register = (r: Run, more: object = {}) => call(r.user, 'POST', `${at(r)}/presses`, { frame: 1, fingerprint: FP, resend: { request }, ...more })
+  const press = (r: Run, reg: Json, user = r.user) => call(user, 'POST', `${at(r)}/presses/${reg.press}/press`, { pressToken: reg.pressToken, fingerprint: FP })
+  const permit = (r: Run, reg: Json | null, more: object = {}) => call(r.user, 'POST', `${at(r)}/permit`, { frame: 1, request, ...(reg ? { press: { seq: reg.press, fingerprint: FP } } : {}), ...more })
+  const pressed = async (r: Run) => {
+    const reg = (await register(r)).data
+    expect((await press(r, reg)).status).toBe(200)
+    return reg
+  }
+
+  it('says who sent and when, lets nothing go before the press, and one write after it, once', async () => {
+    const r = await refused()
+    const reg = await register(r)
+    expect(reg.data.resend, JSON.stringify(reg.json)).toEqual({ at: expect.any(String), by: sato.userId, unsure: false, later: false, count: 1 })
+    expect((await permit(r, reg.data)).code).toBe('BROWSER_PRESS_REQUIRED')
+    expect((await press(r, reg.data)).status).toBe(200)
+    expect((await permit(r, null)).code).toBe('BROWSER_ALREADY_SENT')
+    const sent = await permit(r, reg.data)
+    expect(sent.status, JSON.stringify(sent.json)).toBeLessThan(300)
+    await r.report(sent.data.write, 'done')
+    expect((await permit(r, reg.data)).code).toBe('BROWSER_PRESS_USED')
+    expect((await permit(r, null)).code).toBe('BROWSER_ALREADY_SENT')
+  })
+
+  it('a send that may not have arrived is told as unsure', async () => {
+    const r = await refused('unknown')
+    const reg = await register(r)
+    expect(reg.data.resend.unsure).toBe(true)
+  })
+
+  it('one send known to have gone in is told as sent, and a later one not known is told beside it', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    const sent = await permit(r, reg)
+    await r.report(sent.data.write, 'unknown')
+    await r.end()
+    later(40_000)
+    const third = await run(sato.userId, await begun(sato, db.prepare('SELECT record_id FROM plugin_step_consultations WHERE company_id = ? AND user_id = ? ORDER BY rowid DESC LIMIT 1').get(CO, mori.userId).record_id))
+    expect((await register(third)).data.resend).toMatchObject({ by: sato.userId, unsure: false, later: true, count: 2 })
+  })
+
+  it('the run that sent again and writes once more is told of its own send too', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    const sent = await permit(r, reg)
+    await r.report(sent.data.write, 'done')
+    expect((await permit(r, null)).code).toBe('BROWSER_ALREADY_SENT')
+    expect((await register(r)).data.resend).toEqual({ at: expect.any(String), by: mori.userId, unsure: false, later: false, count: 2 })
+  })
+
+  it('a send its member said did arrive is told as sent', async () => {
+    const id = record(), a = await begun(sato, id)
+    const first = await run(sato.userId, a)
+    const sent = await first.send()
+    await first.report(sent.write, 'unknown')
+    await first.end()
+    later(40_000)
+    await ok(sato.userId, 'POST', `/browser-frame-runs/${first.id}/confirm`, { write: sent.write, answer: 'done' })
+    const theirs = await run(mori.userId, await begun(mori, id))
+    expect((await register(theirs)).data.resend.unsure).toBe(false)
+  })
+
+  it('an ordinary press does not send again, and a resend press sends nowhere else', async () => {
+    const r = await refused()
+    expect((await call(r.user, 'POST', `${at(r)}/presses`, { frame: 1, fingerprint: FP })).code).toBe('BROWSER_PRESS_NOT_PERSON')
+    const reg = await pressed(r)
+    expect((await permit(r, reg, { press: { seq: reg.press, fingerprint: 'c'.repeat(64) } })).code).toBe('BROWSER_PRESS_MISMATCH')
+    expect((await permit(r, reg, { frame: 2, request: { method: 'POST', path: '/requests/7/file', fields: {} } })).code).toBe('BROWSER_PRESS_MISMATCH')
+    expect((await permit(r, reg)).status).toBeLessThan(300)
+  })
+
+  it('a resend press never lets a list\'s row go', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    const part = `hmac:${randomBytes(32).toString('hex')}`
+    const drafted = await ok(mori.userId, 'POST', '/browser-requests', { origin: 'conv-list', capability: 'list-row', item: 'row-1', host: HOST, pages: 1, payload: part, parts: [part] })
+    const requests = [{ id: drafted.id, version: drafted.version }]
+    const card = await ok(mori.userId, 'POST', '/browser-request-presses', { requests })
+    await ok(mori.userId, 'POST', '/browser-request-presses/press', { pressToken: card.pressToken, requests })
+    await ok(mori.userId, 'POST', `${at(r)}/requests/${drafted.id}/admit`, {})
+    expect((await permit(r, reg, { application: { id: drafted.id, page: 1, part } })).code).toBe('BROWSER_PRESS_MISMATCH')
+  })
+
+  it('a press for one record\'s file sends to no other address of the same frame', async () => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    expect(await work(sato, a, 'done', '/requests/7/file')).toBe('ok')
+    const r = await run(mori.userId, b)
+    const file = (n: number) => ({ frame: 2, request: { method: 'POST', path: `/requests/${n}/file`, fields: {} } })
+    const reg = (await register(r, { frame: 2, resend: { request: file(7).request } })).data
+    expect((await press(r, reg)).status).toBe(200)
+    expect((await permit(r, reg, file(8))).code).toBe('BROWSER_PRESS_MISMATCH')
+    expect((await permit(r, reg, file(7))).status).toBeLessThan(300)
+  })
+
+  it('only the run\'s own member presses, from the PC the run is on', async () => {
+    const r = await refused()
+    const reg = (await register(r)).data
+    expect((await press(r, reg, sato.userId)).code).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    const own = keys[mori.userId]
+    await pc(mori.userId)
+    expect((await press(r, reg)).status).toBeGreaterThanOrEqual(400)
+    keys[mori.userId] = own
+    expect((await permit(r, reg)).status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('a press left too long sends nothing', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    later(BROWSER_PRESS_HOLD_MS + 1000)
+    expect((await permit(r, reg)).code).toBe('BROWSER_PRESS_EXPIRED')
+  })
+
+  it('a send made since the person was asked is not covered by their answer', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    // Another work's send, as the ledger would hold it: the same destination, once more.
+    const copy = (table: string, set: Record<string, string>) => {
+      const cols = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(c => c.name)
+      db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) SELECT ${cols.map(c => set[c] ?? c).join(', ')} FROM ${table} WHERE company_id = ? AND run_id = (SELECT id FROM browser_frame_runs WHERE company_id = ? AND user_id = ?) AND seq = 1`).run(CO, CO, sato.userId)
+    }
+    copy('browser_frame_writes', { seq: '2', state: "'permitted'", settled_at: 'NULL' })
+    copy('browser_write_ledger', { seq: '2' })
+    expect((await permit(r, reg)).code).toBe('BROWSER_ALREADY_SENT')
+    expect((await register(r)).status).toBeLessThan(300)
+  })
+
+  it('is not asked where nothing was sent, nor past a send its own member has not answered', async () => {
+    const id = record(), a = await begun(sato, id)
+    const first = await run(sato.userId, a)
+    expect((await register(first)).code).toBe('BROWSER_RESEND_NOT_NEEDED')
+    const sent = await first.send()
+    await first.report(sent.write, 'unknown')
+    await first.end()
+    later(40_000)
+    const again = await run(sato.userId, await begun(sato, id))
+    expect((await register(again)).code).toBe('BROWSER_WRITE_IN_DOUBT')
+  })
+
+  it('no AI pass reaches a press', () => {
+    expect(AI_ROUTES.filter(route => /browser-frame-runs/.test(route) && /press|permit/.test(route))).toEqual([])
   })
 })

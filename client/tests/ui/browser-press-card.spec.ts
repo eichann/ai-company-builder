@@ -58,6 +58,16 @@ test('a second card that reads the same as one already sent says so on top; a fi
   expectNoPageErrors(state)
 })
 
+test('a send made before: said with when and who on top, and the one button sends it again', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', sent: '1' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card).toContainText('この件は、もう送っています')
+  await expect(card.getByRole('note')).toContainText('佐藤さんが送りました。これまでに2回送っていて、押すと3回目です。サイトに届いていないことを確かめてから押してください。')
+  await card.getByRole('button', { name: 'もう一度送る' }).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+  expectNoPageErrors(state)
+})
+
 test('［やめる］ says no for the registration it shows; nothing is pressed', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
   await page.locator('[data-press-card]').getByRole('button', { name: 'やめる' }).click()

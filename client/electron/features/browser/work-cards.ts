@@ -142,7 +142,7 @@ interface Entry {
   /** The writes in doubt (their numbers) not answered yet: with every one 「されていなかった」 the 催促 go, with one done they stay. */
   reminderHangsOn?: Set<number> | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[]; unplanned?: true; again?: true; shots?: PressShot[] } & Pictured | null
+  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[]; unplanned?: true; again?: true; sent?: PressAsk['sent']; shots?: PressShot[] } & Pictured | null
   /**
    * The card's ［申請する］ (true) or ［やめる］ (false), waited for by the writer (set while `press` is up): `pressed` once the
    * server took the press, `denied`, `failed` (not taken), `gone` (the wait ended meanwhile). The one-time value stays in
@@ -275,7 +275,7 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
     sentences: [...e.sentences], ...(e.about ? { about: e.about() } : {}), ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
     ...(e.ask ? { ask: { seq: e.ask.seq, does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}), ...(e.ask.afterReply ? { afterReply: true as const } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
-    ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })), ...(e.press.shots ? { shots: e.press.shots } : {}), ...(e.press.unplanned ? { unplanned: true as const } : {}), ...(e.press.again ? { again: true as const } : {}) } } : {}),
+    ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })), ...(e.press.shots ? { shots: e.press.shots } : {}), ...(e.press.unplanned ? { unplanned: true as const } : {}), ...(e.press.again ? { again: true as const } : {}), ...(e.press.sent ? { sent: e.press.sent } : {}) } } : {}),
     ...((e.press ?? e.ask)?.picture ? { picture: (e.press ?? e.ask)!.picture! } : {}),
     ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
     // That there are none is said where the request is pressed for, not again afterwards.
@@ -522,7 +522,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
             end({ kind: 'failed' })
             return 'failed' as const
           }
-          e.press = { picture, seq, does: q.does, address: q.address, verb: q.verb, items: q.items, ...(q.shots ? { shots: q.shots } : {}), ...(q.unplanned ? { unplanned: true as const } : {}), ...(q.again ? { again: true as const } : {}) }
+          e.press = { picture, seq, does: q.does, address: q.address, verb: q.verb, items: q.items, ...(q.shots ? { shots: q.shots } : {}), ...(q.unplanned ? { unplanned: true as const } : {}), ...(q.again ? { again: true as const } : {}), ...(q.sent ? { sent: q.sent } : {}) }
           // Which of the member's own values goes as an amount (the target's `money` field), so the card writes it as one afterwards too.
           e.mine = e.mine.map(v => (q.items.some(i => i.money && i.label === v.label && i.value === pressMoneyText(v.value)) ? { ...v, money: true as const } : v))
           e.answerPress = answer

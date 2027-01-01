@@ -179,9 +179,24 @@ export interface BrowserSendRules {
   stepSkills(member: { companyId: string; userId: string }, conversationId: string | null): { own: string[]; others: string[] }
   /**
    * Another work of the same record's step already sent to this destination, or may have (asked inside the permit's
-   * transaction). `listRow`: the application this write is a list's row of — earlier rows of that list are the same work.
+   * transaction): the latest such send, or null when this one may go. `listRow`: the application this write is a list's
+   * row of — earlier rows of that list are the same work.
    */
-  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): boolean
+  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): SentBefore | null
+}
+
+/** What the person is told of a closed destination: every send of it there has been, the run asking included. */
+export interface SentBefore {
+  /** The latest send known to have gone in; where none is, the latest. */
+  at: string
+  userId: string
+  /** None is known to have gone in. */
+  unsure: boolean
+  /** Another send was made after the one told of, and is not known to have gone in. */
+  later: boolean
+  count: number
+  /** The latest send (its run and seq): another one since the person was asked, and their answer no longer holds. */
+  last: string
 }
 
 export interface BrowserFrameRepository {
@@ -195,7 +210,7 @@ export interface BrowserFrameRepository {
   worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]
   /**
    * The writes to this destination that went in, or may have, among the works of consultations started from this very
-   * record's step (anyone's), leaving out `exceptRun`'s. Not counted: `not_sent`, a refused write read again and found
+   * record's step (anyone's), in the order they were made, leaving out `exceptRun`'s ('': none). Not counted: `not_sent`, a refused write read again and found
    * unchanged, one its person answered was not done; and, with `exceptListOf`, the rows of the same list as that member's
    * application (the same `origin`).
    */
@@ -204,7 +219,16 @@ export interface BrowserFrameRepository {
     settledAt: string | null
     /** Closed because no report came: `settledAt` is when it was closed, not when the send was over. */
     unanswered: boolean
+    userId: string
+    /** Known to have gone in. */
+    done: boolean
+    runId: string
+    seq: number
   }>
+  /** What a press that says 「もう一度送る」 is for; null: an ordinary press. */
+  resendPress(runId: string, seq: number): { target: string; seen: string } | null
+  /** Only beside its press's insert. */
+  insertResendPress(runId: string, seq: number, row: { target: string; seen: string }): void
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

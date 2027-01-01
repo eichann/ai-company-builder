@@ -84,7 +84,7 @@ import type { TokenDigest } from '../ports/key-broker'
 import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
 import { createBrowserRequests } from './browser-requests'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
-import type { BrowserFrameRepository, BrowserSendRules, FramePressRow, FrameRow, FrameRunRow, FrameRunStep, FrameWriteRow } from '../ports/browser-frames'
+import type { BrowserFrameRepository, BrowserSendRules, SentBefore, FramePressRow, FrameRow, FrameRunRow, FrameRunStep, FrameWriteRow } from '../ports/browser-frames'
 import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserDraftTrialResult, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -195,7 +195,8 @@ export const BROWSER_FRAME_WORDS = {
   confirmDone: 'この書き込みについては、もう答えてあります',
   stepOnly: 'ここへの送信は会社の手順で行うものなので、この相談からは送れません。その仕事の画面で、手順を始めてから頼んでください',
   stepUnread: '会社の手順で使う Skill が今は読めないため、この相談からは送れません。少し待ってからもう一度頼むか、管理者に相談してください',
-  sentBefore: 'この件はもう送っているか、届いたか分からないため、二重に届かないように送りません。サイトで届いているか確かめてください。届いていないときは、この件を送る前に戻すボタンがあれば押してから、もう一度頼んでください。ボタンがなければ、ACB からはまだ送り直せません',
+  sentBefore: 'この件はもう送っているか、届いたか分からないため、二重に届かないように送りません。サイトで届いているか確かめてください。届いていないときは、カードの［もう一度送る］を押してください。ボタンが出ないときは、ACB を新しくしてから、もう一度頼んでください（一覧の行には出ません）',
+  resendNotNeeded: 'この件はまだ送っていないため、送り直しの確認は要りません',
   inDoubt: '前にこの送り先へ送った書き込みの結果が分からないままです。済んでいたかどうかを答えてから、もう一度頼んでください',
   promiseBroken: 'この書き込みは、この作業で約束した値と違うので送りません',
   promiseAsk: 'この書き込みには、この作業の約束にないものがあります。カードで本人に確かめてください',
@@ -1082,11 +1083,13 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           // An application's page instead: the member pressed that application (`pagePermitRefusal` below asks for it).
           if (!press && (!application || ownPressOnly(member.companyId, run, frame))) return refuse('conflict', W.pressRequired, { code: 'BROWSER_PRESS_REQUIRED' })
         }
+        // A press that says 「もう一度送る」: for this one destination, and never a list row's.
+        const resend = press ? r.resendPress(run.id, press.seq) : null
         if (press) {
-          if (frame.confirm !== 'person') return bad()
+          if (frame.confirm !== 'person' && !resend) return bad()
           const pressed = pressCheck(member.companyId, run.id, press.seq, press.fingerprint, 'permit')
           if (!pressed.ok) return pressed
-          if (pressed.value.frameIdx !== frameIdx) return refuse('conflict', W.pressMismatch, { code: 'BROWSER_PRESS_MISMATCH' })
+          if (pressed.value.frameIdx !== frameIdx || (resend && (application || resend.target !== targetOf(request)))) return refuse('conflict', W.pressMismatch, { code: 'BROWSER_PRESS_MISMATCH' })
         }
         // The write ledger (`LedgerGuard`, LedgerLife.tla): an earlier write to this very target of this member's account,
         // in any run however old, whose result nobody knows → no permit until the person answers or the site's answer
@@ -1100,7 +1103,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         // Asked again here: a step may have come to name the Skill, or its destination, after the run started.
         const closed = stepOnly(run, [{ ...frame, fields: JSON.parse(frame.fields) as Record<string, string> }])
         if (closed) return closed
-        if (deps.sendRules?.sentBefore(member, run, target, application?.id ?? null)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
+        // The person's 「もう一度送る」 lets it go, unless something was sent since what they were told of.
+        const sent = deps.sendRules?.sentBefore(member, run, target, application?.id ?? null)
+        if (sent && !(resend && sent.last === resend.seen)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
         // the person first (the app does it on the card). Nothing is taken either way. A run whose frames declare what a write
@@ -1146,8 +1151,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     async registerPress(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFramePressRegistered>> {
       const found = ownRun(member, runId)
       if (!found) return missing()
-      if (!isMap(body) || !keysWithin(body, ['frame', 'fingerprint']) || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      if (!isMap(body) || !keysWithin(body, ['frame', 'fingerprint', 'resend']) || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
       if (typeof body.fingerprint !== 'string' || !BROWSER_PRESS_FINGERPRINT_RE.test(body.fingerprint)) return bad()
+      // `resend: { request }`: the person is to be asked to send, once more, what another work already sent.
+      const resend = own(body, 'resend') ? body.resend : null
+      const again = own(body, 'resend') && isMap(resend) && keysWithin(resend, ['request']) ? requestOf(resend.request) : null
+      if (own(body, 'resend') && !again) return bad()
       const frameIdx = body.frame as number
       const fingerprint = body.fingerprint
       const skillNow = found.source === 'skill' ? await deps.skills.approvedFrames(member, found.skill as string) : null
@@ -1162,15 +1171,27 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
         const frame = r.frames(run.id).find(f => f.idx === frameIdx)
         if (!frame) return bad()
-        if (frame.confirm !== 'person') return refuse('conflict', W.pressNotPerson, { code: 'BROWSER_PRESS_NOT_PERSON' })
+        // Any frame's write may be sent again by the person's press; otherwise only a `confirm: person` one is pressed.
+        if (!again && frame.confirm !== 'person') return refuse('conflict', W.pressNotPerson, { code: 'BROWSER_PRESS_NOT_PERSON' })
         if (frame.used >= frame.max) return refuse('conflict', W.usedUp, { code: 'BROWSER_FRAME_USED_UP' })
         const passed = gate(member, run.host, deviceKey, run)
         const refused: Refusal | null = !passed.ok ? passed : sameSource(member, run, skillNow)
         if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
         // Already sent: said before the person is shown a button, where the whole destination is declared (the permit decides).
-        if (!frame.path.includes('{') && (frame.query === null || !browserSkillQueryHasPlaceholder(frame.query))) {
+        if (!again && !frame.path.includes('{') && (frame.query === null || !browserSkillQueryHasPlaceholder(frame.query))) {
           const declared = targetOf({ method: frame.method, path: frame.query === null ? frame.path : `${frame.path}?${frame.query}`, fields: JSON.parse(frame.fields) as Record<string, string> })
           if (deps.sendRules?.sentBefore(member, run, declared, null)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
+        }
+        // Sending again: for the very destination of this request, only when it really was sent, and never past a write
+        // in doubt (the person answers that one first).
+        let told: { target: string; sent: SentBefore } | null = null
+        if (again) {
+          if (browserFrameMismatch({ method: frame.method, path: frame.path, query: frame.query, max: frame.max, fields: JSON.parse(frame.fields) as Record<string, string> }, again, madeIds(r.made(run.id)))) return bad()
+          const target = targetOf(again)
+          if (r.ledgerDoubts(run.host, ledgerAccountOf(run.userId), target, run.id).some(d => d.target === target)) return refuse('conflict', W.inDoubt, { code: 'BROWSER_WRITE_IN_DOUBT' })
+          const sent = deps.sendRules?.sentBefore(member, run, target, null) ?? null
+          if (!sent) return refuse('conflict', W.resendNotNeeded, { code: 'BROWSER_RESEND_NOT_NEEDED' })
+          told = { target, sent }
         }
         const all = r.presses(run.id)
         for (const p of all) if (p.state === 'waiting' || p.state === 'pressed') r.setPressState(run.id, p.seq, p.state, 'gone')
@@ -1181,7 +1202,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           seq, frameIdx, fingerprint, pressTokenHash: tokenDigest.digest(pressToken), state: 'waiting', registeredAt: iso(now), expiresAt,
           registeredMonoMs: monotonic.monoMs(), registeredBoot: monotonic.bootId, pressedBy: null, pressedAt: null, usedWrite: null,
         })
-        return ok({ press: seq, pressToken, expiresAt })
+        if (!told) return ok({ press: seq, pressToken, expiresAt })
+        r.insertResendPress(run.id, seq, { target: told.target, seen: told.sent.last })
+        return ok({ press: seq, pressToken, expiresAt, resend: { at: told.sent.at, by: deps.asks?.nameOf(member.companyId, told.sent.userId) ?? null, unsure: told.sent.unsure, later: told.sent.later, count: told.sent.count } })
       })
     },
 

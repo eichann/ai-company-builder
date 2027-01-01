@@ -17,6 +17,7 @@
  *   AI's word or a page's text.
  * - **The AI's words** (`BROWSER_WRITE_WORDS`): fixed sentences; never a site's value, a plan's value or a result's detail.
  */
+import type { BrowserSentBefore } from '../../shared/types/browser-frames'
 import type { RecordLine } from './browser-for-record'
 import { keptUnshown, readKeptView, type KeptView } from './browser-kept'
 import { BROWSER_BROWSE_LIMITS } from './browser-browse'
@@ -417,7 +418,7 @@ export interface BrowserWriteView {
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; again?: true; shots?: PressShot[] }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true; again?: true; /** This record's work already sent here: the card says when and who, and its button sends it again. */ sent?: BrowserSentBefore; shots?: PressShot[] }
   /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
   picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
@@ -539,6 +540,14 @@ function readReceipts(v: unknown): Pick<BrowserWriteResultView, 'receipts'> {
   return { receipts: out }
 }
 
+/** What a press that sends again is told of the sends before it, read strictly (the server's answer and main's card). */
+export function readSentBefore(v: unknown): BrowserSentBefore | null {
+  const r = v as Record<string, unknown> | null | undefined
+  return r && typeof r === 'object' && isStrMax(r.at, 40) && Number.isFinite(Date.parse(r.at)) && (r.by === null || isStrMax(r.by, 100)) && typeof r.unsure === 'boolean'
+    && typeof r.later === 'boolean' && Number.isSafeInteger(r.count) && (r.count as number) >= 1
+    ? { at: r.at, by: r.by, unsure: r.unsure, later: r.later, count: r.count as number } : null
+}
+
 /** A write card's press as main sends it: its registration's number, the write's line, the verb and the rows as sent. */
 function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   if (!v || typeof v !== 'object') return null
@@ -558,6 +567,9 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   }
   if (p.unplanned !== undefined && p.unplanned !== true) return null
   if (p.again !== undefined && p.again !== true) return null
+  const sent = p.sent === undefined ? undefined : readSentBefore(p.sent)
+  // Out of shape drops the card: a send made before is never pressed with that left unsaid.
+  if (sent === null) return null
   // Pictures out of shape drop the card whole: a send is never pressed with a file the person was to see left unsaid.
   if (p.shots !== undefined && !(Array.isArray(p.shots) && p.shots.length <= 10)) return null
   const shots: PressShot[] = []
@@ -570,5 +582,5 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     if (keptUnshown(view) && !(warnings as string[] | undefined)?.length) return null
     shots.push({ name: shot.name, view, ...(warnings ? { warnings: warnings as string[] } : {}) })
   }
-  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(p.again ? { again: true as const } : {}), ...(shots.length > 0 ? { shots } : {}) }
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}), ...(p.again ? { again: true as const } : {}), ...(sent ? { sent } : {}), ...(shots.length > 0 ? { shots } : {}) }
 }

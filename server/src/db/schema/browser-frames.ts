@@ -414,6 +414,26 @@ export function migrateBrowserFramePresses(conn: Database.Database): void {
     BEGIN
       SELECT RAISE(ABORT, 'a press is kept as made');
     END;
+    -- A press that says 「もう一度送る」 (services/browser-frames.ts): the one destination it is for, and the latest send there had
+    -- been when the person was told (its run and seq, not a time: a clock set back changes nothing). Kept as made.
+    CREATE TABLE IF NOT EXISTS browser_frame_resend_presses (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      target TEXT NOT NULL,
+      seen TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id, seq),
+      FOREIGN KEY (company_id, run_id, seq) REFERENCES browser_frame_presses(company_id, run_id, seq) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_frame_resend_presses_fixed BEFORE UPDATE ON browser_frame_resend_presses
+    BEGIN
+      SELECT RAISE(ABORT, 'a press is kept as made');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_resend_presses_no_delete BEFORE DELETE ON browser_frame_resend_presses
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a press is kept as made');
+    END;
   `)
 }
 

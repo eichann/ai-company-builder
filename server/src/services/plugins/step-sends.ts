@@ -48,15 +48,21 @@ export function createStepSends(deps: { companyData: CompanyDataSource; shelf: P
     sentBefore(member, run, target, listRow) {
       const bound = boundOf(member, run.conversationId)
       const { browserFrames, records, plugins } = deps.companyData.forCompany(member.companyId)
-      if (!bound || !plugins.installs().some(i => i.pluginId === bound.pluginId && i.enabled)) return false
+      if (!bound || !plugins.installs().some(i => i.pluginId === bound.pluginId && i.enabled)) return null
       const step = installedSteps(member.companyId).find(s => s.verified && s.pluginId === bound.pluginId && s.name === bound.step)?.step
-      if (step && (!isStateStep(step) || step.manySends)) return false
+      if (step && (!isStateStep(step) || step.manySends)) return null
       const sends = browserFrames.sendsForStep(bound, run.host, target, run.id, listRow === null ? null : { userId: member.userId, applicationId: listRow })
-      if (sends.length === 0) return false
+      if (sends.length === 0) return null
+      // What the person is told, in the order they were made: this run's own sends too ('' leaves no run out).
+      const all = browserFrames.sendsForStep(bound, run.host, target, '', listRow === null ? null : { userId: member.userId, applicationId: listRow })
+      const done = all.filter(s => s.done).at(-1)
+      const last = all[all.length - 1]
+      const shown = done ?? last
+      const closed = { at: shown.permittedAt, userId: shown.userId, unsure: !done, later: shown !== last, count: all.length, last: `${last.runId}:${last.seq}` }
       // The step cannot be read (its files are gone or changed, or a new version dropped it): nothing says it may send again.
       if (!step) {
         logError('plugins', 'a send was refused: the step it came from cannot be read', undefined, { companyId: logId(member.companyId) })
-        return true
+        return closed
       }
       // When the last of them was over: a move made while a write may still be leaving says nothing of it. A report says
       // when. Without one it is the permit plus the time a write has, and no later: the run is closed long after that.
@@ -66,8 +72,9 @@ export function createStepSends(deps: { companyData: CompanyDataSource; shelf: P
       }))
       // A person's own move back to the step's state after that: never an AI's, and never the server's move from a work's
       // result (`siteRunId`).
-      return !records.ledger(bound.recordId).some(e => e.actorKind === 'human' && !e.siteRunId && e.fromState !== e.toState
+      const reopened = records.ledger(bound.recordId).some(e => e.actorKind === 'human' && !e.siteRunId && e.fromState !== e.toState
         && e.toState === step.for.state && Date.parse(e.at) > over)
+      return reopened ? null : closed
     },
   }
 }
