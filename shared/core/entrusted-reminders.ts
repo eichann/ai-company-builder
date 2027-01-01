@@ -452,8 +452,9 @@ export function judgeLook(f: ReminderFacts): ReminderVerdict {
   if (searched) {
     const by = f.look.askedBy
     if (by === undefined) return hold('unsure')
-    const me = f.roster.members.find(m => m.userId === f.roster.self)?.name
-    if (by !== null && !(me && sameWords(by, me))) return hold('not_asker')
+    // Two members of the same name: the page may mean the other one.
+    const asker = by === null ? [] : f.roster.members.filter(m => m.name !== null && sameWords(m.name, by))
+    if (by !== null && !(asker.length === 1 && asker[0].userId === f.roster.self)) return hold('not_asker')
   }
   const s = f.look.standing
   switch (s.is) {

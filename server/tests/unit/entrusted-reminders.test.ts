@@ -455,6 +455,14 @@ describe('探して読む催促：相手は、見に行くたびの名前から�
     expect([posted, people(id), row(id).endedAt]).toEqual([[], [], null])
   })
 
+  it('画面の出した人の名前が、本人とほかのメンバーで同じなら、送らず、済みと読めても止めない', async () => {
+    members = [...members, 'x-sakura']
+    const id = await made(plan)
+    hour(2)
+    for (const standing of [on('kashiwagi'), { is: 'done' } as Standing]) expect(await see(id, standing, 'sakura')).toEqual({ is: 'held', why: 'not_asker' })
+    expect([posted, row(id).endedAt]).toEqual([[], null])
+  })
+
   it('画面の出した人が本人なら、そのまま進む', async () => {
     const id = await made(plan)
     await see(id, on('kashiwagi'), 'sakura')
