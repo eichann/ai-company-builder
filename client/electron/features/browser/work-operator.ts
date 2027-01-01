@@ -6,7 +6,7 @@ import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurfac
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, parseWorkAnswer, readHeldWrite, type PlanTimes, workMaterial, workPersonButtons, workRefusedWords, type HeldWritePage, type WorkApprovedPlan, type WorkFrame, type WorkPerson } from '../../../shared/browser-frame-writes'
 import type { WorkStopReason } from '../../../shared/browser-work-outcome'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
-import { browserRunBudget } from '../../../../shared/core/browser-run-budget'
+import { browserRunBudget, browserRunStalled } from '../../../../shared/core/browser-run-budget'
 import type { OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { readPageValues, type SentPages } from './page-values'
 import type { AfterSendLook, FrameWriter } from './frame-writes'
@@ -242,7 +242,8 @@ export function createOperatorRuns(deps: OperatorDeps) {
     const answered = started.value as { budget?: unknown; operateMs?: unknown } | null
     const budget = browserRunBudget(answered?.budget)
     const told = typeof answered?.operateMs === 'number' && Number.isFinite(answered.operateMs) ? Math.max(0, answered.operateMs) : budget.operateMs
-    const deadline = now() + Math.min(budget.operateMs, told)
+    const startedAt = now()
+    const deadline = startedAt + Math.min(budget.operateMs, told)
     o.onDeadline?.(deadline)
     const log = o.log ?? []
     const writer = o.writer
@@ -332,7 +333,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
           fillLost: () => writer.fillLost(), askSend: async n => { const ready = await writer.askSend(n); return { ready, told: ASK_SEND_TOLD[ready ? 'ready' : 'no'] } },
         } : { ...NO_PAGE_WRITES, acting: n => { acting = n }, halted: () => (mayHaveLeft ? 'in-doubt' : null) },
         going: {
-          current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
+          current: o.current, whyNot: o.whyNot, steps: budget.steps, stalled: (step, staleLooks) => browserRunStalled(budget, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
         ...(o.askPerson ? { askPerson: async (q: { question: string; options: readonly string[] }) => {

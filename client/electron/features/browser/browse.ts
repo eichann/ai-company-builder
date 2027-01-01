@@ -9,6 +9,7 @@
 // headings by number (`browseWordsForAi`); what the operator read is on the member's card alone, kept here in memory
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
+import { BROWSER_RUN_BUDGETS, browserRunStalled } from '../../../../shared/core/browser-run-budget'
 import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
 import { OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
@@ -198,7 +199,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     const cut = new AbortController()
     const onTurn = () => cut.abort()
     input.signal.addEventListener('abort', onTurn, { once: true })
-    const deadline = now() + L.totalMs
+    const startedAt = now()
+    const deadline = startedAt + L.totalMs
     const timer = setTimeout(() => cut.abort(), L.totalMs)
     // The emergency stop ends the operator's step at once (its CLI killed), not only after its answer (review L5).
     const watchStop = setInterval(() => { if (deps.stopped(companyId)) cut.abort() }, STOP_CHECK_MS)
@@ -297,7 +299,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         ...(files ? { files } : {}),
         going: {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
-          current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
+          current, whyNot: () => 'context-changed', steps: L.rounds, stalled: (step, staleLooks) => browserRunStalled(BROWSER_RUN_BUDGETS.standard, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: cut.signal,
           ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },

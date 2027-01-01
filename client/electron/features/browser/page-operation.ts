@@ -114,6 +114,8 @@ export interface PageOperationGoing {
   nextStep(): Promise<PageOperationRefused | null>
   /** The same, between two fields of one step: it takes no step of the run's. */
   nextField(): Promise<PageOperationRefused | null>
+  /** Whether the run has stopped getting anywhere (`browserRunStalled`): asked at each look, with how many in a row showed nothing new. */
+  stalled(step: number, staleLooks: number): boolean
   /** How many steps in all, and the milliseconds left now. */
   steps: number
   timeLeft(): number
@@ -202,6 +204,8 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
   let notes = ''
   // What was wrong with the last answer, when it was out of its form (fixed words), or null: told with the next step.
   let retry: string | null = null
+  /** The rule the last answer broke, while `retry` stands. */
+  let broke: ReturnType<typeof answerProblemOf> | null = null
   /** How many times in a row the operator gave no answer. */
   let unanswered = 0
   /** The plan carried a label once already (`plan-label`): a second one ends the run. */
@@ -327,6 +331,9 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
   }
   /** Whether the page's field already holds what the action puts in. */
   const holds = async (field: BrowserFillField) => typedIn(fieldNow(field, (await o.win.fieldsNow?.([field.ref]).catch(() => null))?.[0] ?? null))
+  /** Every screen looked at, as the operator is told of it (no ref, no picture), and how many looks in a row showed none new. */
+  const screens = new Set<string>()
+  let staleLooks = 0
   for (let round = 1; round <= o.going.steps; round++) {
     // The page's writes are decided before the operator sees the page again, so its material never shows a frame's unit
     // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
@@ -354,6 +361,9 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (o.writes.halted()) return writesHalted()
     if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
     saw(shown)
+    const screen = JSON.stringify([shown.address, shown.title, shown.textBefore, shown.text, shown.elements.map(e => [e.role, e.name, e.value, e.checked, e.selected])])
+    staleLooks = screens.has(screen) ? staleLooks + 1 : 0
+    screens.add(screen)
     // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
     if (browserPageAsksSignIn(shown)) {
       o.record.trail.end('stop', null)
@@ -367,6 +377,12 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     const left = o.going.timeLeft()
     if (left <= 0) return outOfTime()
+    // A run that stood still on answers out of form ends as one: that is what stopped it.
+    if (o.going.stalled(round, staleLooks)) {
+      if (broke === null) return { kind: 'end', reason: 'rounds', end: stopped('rounds') }
+      o.record.trail.problem(broke)
+      return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+    }
     const step = await o.operator.ask({
       signal: o.going.signal, timeoutMs: Math.min(BL.roundMs, left),
       material: o.task.material({ page, history, notes, round, rounds: o.going.steps, retry }),
@@ -389,11 +405,12 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and
       // the time end a run for it (owner's policy 2026-12-24), the card's trail naming the rule.
       const problem = answerProblemOf(parsed.problem)
-      if (round < o.going.steps) { retry = workRetrySentence(problem); continue }
+      if (round < o.going.steps) { retry = workRetrySentence(problem); broke = problem; continue }
       o.record.trail.problem(problem)
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
     retry = null
+    broke = null
     if (parsed.sends) o.task.sendCount?.(parsed.sends)
     if (parsed.notes !== undefined) notes = parsed.notes
     o.record.trail.notes(parsed.notes)

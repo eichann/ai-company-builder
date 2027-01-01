@@ -3,6 +3,10 @@
  * (agent-browser.md "Room for a Skill run"; knows no site). **The one copy of these times**: the server holds its lock and
  * ends its rows by them, the app's operator loop stops by them, and `browser-run-budget.test.ts` checks that they agree.
  *
+ * - **Past `free`, only while the screen goes on** (owner 2027-01-01: long lists and forms were cut off): `free` is what a run
+ *   has whatever the page does; past either of it the app goes on, up to `steps` and `operateMs`, only while a look shows a
+ *   screen not seen before (`browserRunStalled`). So a run that stands still or goes round ends, and the ceilings end one
+ *   whose page changes without end. The server holds the ceilings; only the app sees the page.
  * - **A budget** is per operator run (one `POST /browser-runs`): at most `steps` of the operator's answers (each one
  *   `continue` on the server), the app stops operating `operateMs` after the run started, and the server holds the
  *   domain's lock for at most `runMs` from the start (the lease still ends a silent run sooner). `runMs` leaves the app
@@ -33,13 +37,23 @@ export interface BrowserRunBudget {
   operateMs: number
   /** The server holds the domain this long after the run started, at most, renewed or not. */
   runMs: number
+  /** Up to these the app goes on whether or not the screen moved. */
+  free: Readonly<{ steps: number; operateMs: number }>
 }
 
+/** Looks in a row, each of a screen already seen in the run, that end one past its `free` part. */
+export const BROWSER_RUN_STALE_LOOKS = 6
+
+/** Whether a run past its `free` part has stopped getting anywhere: `step` is the one about to be asked, `ranMs` since its start. */
+export const browserRunStalled = (budget: Readonly<BrowserRunBudget>, at: { step: number; ranMs: number; staleLooks: number }): boolean =>
+  (at.step > budget.free.steps || at.ranMs > budget.free.operateMs) && at.staleLooks >= BROWSER_RUN_STALE_LOOKS
+
 export const BROWSER_RUN_BUDGETS: Readonly<Record<'standard' | 'skill' | 'skill_preview', Readonly<BrowserRunBudget>>> = Object.freeze({
-  standard: Object.freeze({ steps: 20, operateMs: 5 * 60_000, runMs: 6 * 60_000 }),
-  skill: Object.freeze({ steps: 60, operateMs: 15 * 60_000, runMs: 17 * 60_000 }),
+  standard: Object.freeze({ steps: 60, operateMs: 12 * 60_000, runMs: 13 * 60_000, free: Object.freeze({ steps: 20, operateMs: 5 * 60_000 }) }),
+  /** No longer than this: it must end within its frames run (`BROWSER_FRAME_RUN_TIMES`). */
+  skill: Object.freeze({ steps: 60, operateMs: 15 * 60_000, runMs: 17 * 60_000, free: Object.freeze({ steps: 60, operateMs: 15 * 60_000 }) }),
   /** The preview of an approved company Skill's run (owner 2026-11-27: a heavy site's preview ran out of 20 steps). */
-  skill_preview: Object.freeze({ steps: 40, operateMs: 10 * 60_000, runMs: 11 * 60_000 }),
+  skill_preview: Object.freeze({ steps: 60, operateMs: 10 * 60_000, runMs: 11 * 60_000, free: Object.freeze({ steps: 40, operateMs: 10 * 60_000 }) }),
 })
 export type BrowserRunBudgetName = keyof typeof BROWSER_RUN_BUDGETS
 export const BROWSER_RUN_BUDGET_NAMES: readonly BrowserRunBudgetName[] = ['standard', 'skill', 'skill_preview']

@@ -35,6 +35,7 @@ import {
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
+import { BROWSER_RUN_BUDGETS, BROWSER_RUN_STALE_LOOKS } from '../../shared/core/browser-run-budget'
 import { createOperatorTrail, readBrowserOperatorTrail } from '../shared/browser-operator-trail'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { BROWSER_CATALOG_NONE } from '../shared/browser-tool-catalog'
@@ -536,8 +537,29 @@ test('answers that would act outside what is offered act on nothing; the operato
   }
   const { w, run, materials } = world({ answers: new Array(100).fill('nope') })
   assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
-  assert.equal(materials.length, BROWSER_BROWSE_LIMITS.rounds)
+  assert.equal(materials.length, BROWSER_RUN_BUDGETS.standard.free.steps, 'a run that stands still is not extended')
   assert.deepEqual([w.acted.length, w.finished.map(f => f.reason)], [0, ['bad-answer']])
+})
+
+test('past the steps a run has anyway it goes on only while the screen shows something new, up to the ceiling; the member\'s stop still ends it', async () => {
+  const { free, steps } = BROWSER_RUN_BUDGETS.standard
+  const WAIT_ONE = '{"do":"wait","seconds":1}'
+  const asked = async (screen: (look: number) => number, over: Partial<World> = {}, signal?: AbortSignal) => {
+    const t = world({ answers: new Array(100).fill(WAIT_ONE), ...over })
+    let looks = 0
+    ;(t.w.window as BrowserBrowseSurface).snapshot = async () => ({ ...page(), text: `${screen(++looks)}ページ目` })
+    await t.run({ ...(signal ? { signal } : {}) })
+    return { calls: t.materials.length, reasons: t.w.finished.map(f => f.reason) }
+  }
+  // A list gone through page by page: the ceiling, not the free steps.
+  assert.deepEqual(await asked(n => n), { calls: steps, reasons: ['rounds'] })
+  // Standing still, and going round between two screens: ended right past the free steps.
+  assert.deepEqual(await asked(() => 1), { calls: free.steps, reasons: ['rounds'] })
+  assert.deepEqual(await asked(n => n % 2), { calls: free.steps, reasons: ['rounds'] })
+  // Still moving at the free steps' end, then no longer: a few looks more, and it ends.
+  assert.equal((await asked(n => Math.min(n, 30))).calls, 30 + BROWSER_RUN_STALE_LOOKS - 1)
+  const stop = new AbortController()
+  assert.equal((await asked(n => n, { onStep: n => { if (n === 39) stop.abort() } }, stop.signal)).calls, 40)
 })
 
 /** The point world (an image and a viewport), whose press by position reaches the search field. */

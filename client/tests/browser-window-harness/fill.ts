@@ -115,7 +115,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
       read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
     },
     writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillLost: () => (lost && told.length > 1 ? 'kept-back' : null) },
-    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, nextField: async () => null, steps: 20, timeLeft: () => 100_000, signal: new AbortController().signal },
+    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, nextField: async () => null, steps: 20, stalled: () => false, timeLeft: () => 100_000, signal: new AbortController().signal },
     record: { trail, log: log as never },
   })
   const values = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.f')].map(e => e.value)`)
