@@ -146,9 +146,12 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       if (turn?.kind !== 'turn' || turn.now.some(t => t.people === null)) return { say: W.noName }
       const [everybody, holidays] = await Promise.all([deps.http.members(companyId), deps.http.holidays(companyId)])
       if (!everybody || deps.userId() !== me) return { say: W.failed }
-      const steps = planSteps(turn.now.map((t): ReadStep => ({
+      const waiting = turn.now.map((t): ReadStep => ({
         number: t.number, name: t.step ?? '承認', asks: t.people!.length > 1 ? 'one' : 'all', people: t.people!.map(seenAs => ({ seenAs })),
-      })), everybody, me)
+      }))
+      // Where the page shows every step, each is kept: the server names nobody off a table other than the one shown
+      // (`turnsNow`). Only those waited for now have people, so no other step is ever reminded.
+      const steps = planSteps(turn.route?.map(r => waiting.find(w => w.number === r.number) ?? { number: r.number, name: r.step, asks: 'all' as const, people: [] }) ?? waiting, everybody, me)
       const plan: ReminderPlan = {
         title: ask.title, recordId: '', subject: got.seen.number, subjectIn: null, reading: own.hash, site: new URL(own.reading.screen).hostname, watched: [], onlyOne: false,
         steps, times: firstTimes(steps, companyToday(now(), DEFAULT_COMPANY_TIME_ZONE), holidays), texts: [...DEFAULT_TEXTS], waitHours: DEFAULT_WAIT_HOURS,
@@ -166,7 +169,9 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       if (!h || h.companyId !== companyId || h.userId !== deps.userId()) return null
       if (h.recordId) return { is: 'done', recordId: h.recordId }
       const offer: ReminderOffer = offerOf(h.preview, { via: deps.service.name, on: true, members: h.members, ownTexts: true, namesNoOne: false })
-      return { is: 'offer', title: h.ask.title, number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer, ...(h.needs ? { needs: h.needs } : {}) }
+      // A step with nobody here is one not waited for now (above), not one the site names nobody for.
+      const skipped = offer.skipped.map(s => ({ ...s, why: 'later' as const }))
+      return { is: 'offer', title: h.ask.title, number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer: { ...offer, skipped }, ...(h.needs ? { needs: h.needs } : {}) }
     },
 
     revise(companyId: string, id: string, hash: string, change: ReminderChange): string | null {

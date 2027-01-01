@@ -32,7 +32,7 @@ export interface ReminderOffer {
   /** The site names the steps alone, not who is in them: a change of approver cannot be noticed. */
   stepNamesOnly: boolean
   /** Steps nobody is reminded in (none of them in `steps`), by the site's name for them: no one is in it, or they only look. */
-  skipped: Array<{ name: string; why: 'nobody' | 'only_look' }>
+  skipped: Array<{ name: string; why: 'nobody' | 'only_look' | 'later' }>
   /** The colleagues a name on the site may be taken for, to put a wrong or a missing one right. */
   members: Array<{ id: string; name: string }>
   /** What to know before the press, in words (too few times to reach the 2nd step, perhaps): never folded. */
@@ -203,7 +203,7 @@ export const REMINDER_WORDS = {
   stops: '送らないとき・止まるとき',
   onlyWhenSeen: 'この PC で様子を確かめられた時だけ送ります。PC を閉じている間は送りません。',
   /** One quiet line for all of them. */
-  skipped: (steps: ReminderOffer['skipped']) => `催促しません：${([['nobody', '人がいません'], ['only_look', '確認だけ']] as const).flatMap(([why, said]) => {
+  skipped: (steps: ReminderOffer['skipped']) => `催促しません：${([['nobody', '人がいません'], ['only_look', '確認だけ'], ['later', 'いまの番ではありません']] as const).flatMap(([why, said]) => {
     const of = steps.filter(s => s.why === why).map(s => s.name)
     return of.length > 0 ? [`${of.join('・')}（${said}）`] : []
   }).join('、')}`,
@@ -332,7 +332,7 @@ export function readReminderOffer(v: unknown): ReminderOffer | null {
   const texts = some(textsOf(o.texts))
   const letters = steps && lettersOf(o.letters, steps)
   const warnings = textsOf(o.warnings)
-  const skipped = each(o.skipped, x => (isText(x.name) && (x.why === 'nobody' || x.why === 'only_look') ? { name: x.name, why: x.why as 'nobody' | 'only_look' } : null))
+  const skipped = each(o.skipped, x => (isText(x.name) && (x.why === 'nobody' || x.why === 'only_look' || x.why === 'later') ? { name: x.name, why: x.why as ReminderOffer['skipped'][number]['why'] } : null))
   const members = each(o.members, m => (isText(m.id) && isText(m.name) ? { id: m.id, name: m.name } : null))
   if (!isText(o.hash) || !isText(o.via) || !steps || !times || !texts || !letters || typeof o.waitHours !== 'number' || typeof o.on !== 'boolean' || typeof o.watchesSource !== 'boolean' || typeof o.stepNamesOnly !== 'boolean' || !warnings || !skipped || !members) return null
   // Everyone it can go to is drawn with every text, in the steps' order: nobody gets one the member was not shown.
