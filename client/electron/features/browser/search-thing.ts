@@ -25,7 +25,7 @@ export interface SearchAsk {
   companyId: string
   host: string
   number: string
-  /** The member asked just now, in front of the PC: their own window is used, as any of their read tasks does. */
+  /** The member asked just now, in front of the PC: their own window is used, like their other read tasks. */
   asked: boolean
   signal: AbortSignal
 }
