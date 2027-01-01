@@ -6,23 +6,25 @@ import { CHASE_DESK_WORDS, createChaseDesk } from '../electron/features/reminder
 import { chasedInReminders } from '../electron/features/reminders/chased-store'
 import type { RemindersHttp } from '../electron/features/reminders/api'
 import type { ReminderPlan } from '../electron/features/reminders/plan'
-import { REMINDER_REFUSALS } from '../../shared/core/entrusted-reminders'
+import { REMINDER_REFUSALS, renderedReminders, turnsNow } from '../../shared/core/entrusted-reminders'
+import { readReminderOffer } from '../shared/reminder-views'
 import { readHtml } from './site-page'
 
 const WATCH = 'screen: https://site.example/list\nwords:\n  waiting: [承認待ち]\n  done: [承認済み]\nstate_heading: [状態]\nkey_heading: [申請番号]\nturn:\n  step: [段階]\n  who: [承認者]\n'
 
-function world(entrusted: ReminderPlan[] = []) {
+const LIST_PAGE = (state: string) => `<table><tr><th>申請番号</th><th>状態</th><th>段階</th><th>承認者</th></tr><tr><td>R-7</td><td>${state}</td><td>課長承認</td><td>佐倉 花</td></tr></table>`
+
+function world(entrusted: ReminderPlan[] = [], pageOf = LIST_PAGE, at = 'R-7') {
   const made: string[] = []
   let watch = WATCH, state = '承認待ち'
   const http = {
     members: async () => [{ id: 'me', name: '申請 太郎' }, { id: 'boss', name: '佐倉 花' }],
     holidays: async () => [],
-    preview: async (_c: string, plan: ReminderPlan) => ({ ok: true, value: { hash: 'sha256:s', content: { ...plan, timeZone: 'Asia/Tokyo', people: [{ member: 'boss', name: '佐倉 花' }] }, rendered: rendered } }),
+    preview: async (_c: string, plan: ReminderPlan) => ({ ok: true, value: { hash: 'sha256:s', content: { ...plan, timeZone: 'Asia/Tokyo', people: [{ member: 'boss', name: '佐倉 花' }] }, rendered: renderedReminders({ ...plan, people: [{ member: 'boss', name: '佐倉 花' }], watched: {} }) } }),
     entrust: async (_c: string, press: { plan: ReminderPlan }) => { entrusted.push(press.plan); return { ok: true, value: {} } },
     list: async () => ({ ok: true, value: entrusted.map(p => ({ endedAt: null, subject: p.subject, content: p })) }),
     createTask: async (_c: string, input: { title: string }) => { made.push(input.title); return { ok: true, value: { record: { id: 'task-1' } } } },
   } as unknown as RemindersHttp
-  let rendered: unknown[] = []
   const asked: boolean[] = []
   const allowed: string[] = []
   const desk = createChaseDesk({
@@ -30,8 +32,8 @@ function world(entrusted: ReminderPlan[] = []) {
     readingTexts: async () => [{ name: 'apply', text: watch }],
     look: async ask => {
       asked.push(ask.asked === true)
-      const page = pointPage(readHtml(`<table><tr><th>申請番号</th><th>状態</th><th>段階</th><th>承認者</th></tr><tr><td>R-7</td><td>${state}</td><td>課長承認</td><td>佐倉 花</td></tr></table>`)!)
-      const line = page.lines.findIndex(l => l.text.includes('R-7'))
+      const page = pointPage(readHtml(pageOf(state))!)
+      const line = page.lines.findIndex(l => l.text.includes(at))
       const got = ask.read(JSON.stringify({ answers: [{ item: 1, line: line + 1, words: state }] }), page)!
       return { kind: 'read', seen: got.seen, pictures: ask.pictures ? [] : null }
     },
@@ -41,7 +43,6 @@ function world(entrusted: ReminderPlan[] = []) {
     assert.ok('id' in got, got.say)
     const card = desk.card('co', got.id)
     assert.ok(card?.is === 'offer')
-    rendered = card.offer.letters.map(l => ({ step: l.step, member: 'boss', texts: l.texts }))
     return { id: got.id, card }
   }
   return { desk, offer, http, asked, allowed, made, entrusted, setWatch: (t: string) => { watch = t }, setState: (s: string) => { state = s } }
@@ -162,4 +163,30 @@ test('a press the server refuses makes no やること', async () => {
   w.http.preview = async () => ({ ok: false, code: 'REMINDER_UNREACHABLE', say: '送る先がありません。' })
   assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), '送る先がありません。')
   assert.equal(w.made.length, 0)
+})
+
+const STEPS_WATCH = WATCH.replace('  who: [承認者]\n', '  who: [承認者]\n  state: [結果]\n  waiting: [確認中]\n  done: [承認]\n  later: [未処理]\n')
+const stepsPage = (first: string, second: string, third: string) => (state: string) =>
+  `<table><tr><th>申請番号</th><td>R-7</td></tr><tr><th>状態</th><td>${state}</td></tr></table><table><tr><th>段階</th><th>承認者</th><th>結果</th></tr>` +
+  `<tr><td>一次確認</td><td>高井 実</td><td>${first}</td></tr><tr><td>課長承認</td><td>佐倉 花</td><td>${second}</td></tr><tr><td>部長承認</td><td>森 一</td><td>${third}</td></tr></table>`
+
+test('a page with the table of its steps: the server judges the entrusted plan as shown, reminds the step that waits, and nobody once another one waits', async () => {
+  let page = stepsPage('承認', '確認中', '未処理')
+  const w = world([], state => page(state), '状態')
+  w.setWatch(STEPS_WATCH)
+  const a = await w.offer()
+  assert.deepEqual(a.card.offer.steps.map(s => s.name), ['課長承認'])
+  assert.deepEqual(a.card.offer.skipped, [{ name: '一次確認', why: 'later' }, { name: '部長承認', why: 'later' }])
+  assert.deepEqual(readReminderOffer(a.card.offer)?.skipped, a.card.offer.skipped, 'the card reads it')
+  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
+  const plan = w.entrusted[0]
+  const look = await w.desk.lookOf('co', { subject: 'R-7', reading: plan.reading! })
+  const judged = async () => {
+    const got = await look.look(new AbortController().signal)
+    assert.ok(got.kind === 'kept', got.kind)
+    return turnsNow(plan, got.turn!, false)
+  }
+  assert.deepEqual(await judged(), [{ step: 1, member: 'boss' }])
+  page = stepsPage('承認', '承認', '確認中')
+  assert.equal(await judged(), 'not_shown')
 })
