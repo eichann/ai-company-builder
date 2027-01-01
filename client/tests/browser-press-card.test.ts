@@ -199,7 +199,7 @@ test('the renderer keeps the press main sends (else the card never shows ［申�
     assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: good })), readBrowserCard)?.press, good)
   }
   // A write sent before: when and who; out of shape, never a card that leaves that unsaid.
-  const again = { ...press, sent: { at: '2026-12-01T03:00:00.000Z', by: null, unsure: true } }
+  const again = { ...press, sent: { at: '2026-12-01T03:00:00.000Z', by: null, unsure: true, later: false, count: 1 } }
   assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: again })), readBrowserCard)?.press, again)
   for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: 'x' }, { ...press, sent: { at: 1, by: null, unsure: true } }, { ...press, sent: { at: 'x' } }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
     const got = readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: bad })), readBrowserCard)
@@ -623,4 +623,28 @@ test('asked again, a write carrying a file shows the very card it was first pres
   assert.deepEqual(asked.map(q => q.resend === true), [false, true])
   assert.deepEqual(asked[1].items, asked[0].items)
   assert.ok(asked[1].items.some(i => i.label === '契約書'))
+})
+
+test('asked again, a write whose fields cannot be told apart (the page does not say them) is not asked at all: a value would be hidden', async () => {
+  const sent: string[] = [], asked: PressAsk[] = []
+  const { writer } = world({ frames: [ASIDE], press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'pressed', seq: 7 } } }, permit: () => ({ kind: 'refused', code: 'BROWSER_ALREADY_SENT' }) })
+  await writer.hold(held(sent, BODY))
+  assert.deepEqual([sent.length, asked.length, writer.records().map(r => r.why)], [0, 0, ['sent-before']])
+})
+
+test('the window\'s connection lost while the permit answers: no card to send again, and it is unknown', async () => {
+  const sent: string[] = [], asked: PressAsk[] = []
+  let writer: ReturnType<typeof world>['writer'] | null = null
+  writer = world({ frames: [ASIDE], press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'pressed', seq: 7 } } }, permit: () => { writer?.abandon('detached'); return { kind: 'refused', code: 'BROWSER_ALREADY_SENT' } } }).writer
+  await writer.hold(onPage(sent))
+  assert.deepEqual([sent.length, asked.length, writer.records().map(r => r.outcome)], [0, 0, ['unknown']])
+})
+
+test('asked again after this work sent the same once, the card does not carry the first card\'s own 「2回送ります」', async () => {
+  const sent: string[] = [], asked: PressAsk[] = []
+  let n = 0
+  const { writer } = world({ press: { sha256Hex: sha, ask: async q => { asked.push(q); return { kind: 'pressed', seq: asked.length } } }, permit: () => (++n === 2 ? { kind: 'refused', code: 'BROWSER_ALREADY_SENT' } : { kind: 'ok', value: { write: n, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } }) })
+  await writer.hold(onPage(sent))
+  await writer.hold(onPage(sent))
+  assert.deepEqual(asked.map(q => [q.resend === true, q.again === true]), [[false, false], [false, true], [true, false]])
 })

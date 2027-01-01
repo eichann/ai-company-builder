@@ -62,7 +62,7 @@ test('a send made before: said with when and who on top, and the one button send
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', sent: '1' }))
   const card = page.locator('[data-press-card]')
   await expect(card).toContainText('この件は、もう送っています')
-  await expect(card.getByRole('note')).toContainText('佐藤さんが送りました。サイトに届いていないことを確かめてから押してください。')
+  await expect(card.getByRole('note')).toContainText('佐藤さんが送りました。これまでに2回送っていて、押すと3回目です。サイトに届いていないことを確かめてから押してください。')
   await card.getByRole('button', { name: 'もう一度送る' }).click()
   await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
   expectNoPageErrors(state)

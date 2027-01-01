@@ -26,6 +26,7 @@
 // write that left without an answer is `unknown`, the run sends nothing more (`halted`), and nothing here resends — the
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
+import type { BrowserSentBefore } from '../../../../shared/types/browser-frames'
 import {
   BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressAlone, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, stoppedSendContents, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type PlanTimes, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
@@ -76,7 +77,7 @@ export interface WriterPromise {
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
 export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; /** This run already sent a write to this target whose card read the same: the card says so. */ again?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture>; /** The files of this write to be shown on the card (those the app keeps; every pictured one of an unreviewed run). */ kept?: AttachedFile[]; shots?: PressShot[];
-  /** The write itself, for the server to tell where it goes when it was sent before. */ request?: BrowserFramePermitRequest; /** The permit already said it was sent before: ask to send it again. */ resend?: true; /** Set by the wiring from the server's answer: the send before this one. */ sent?: { at: string; by: string | null; unsure: boolean } }
+  /** The write itself, for the server to tell where it goes when it was sent before. */ request?: BrowserFramePermitRequest; /** The permit already said it was sent before: ask to send it again. */ resend?: true; /** Set by the wiring from the server's answer: the send before this one. */ sent?: BrowserSentBefore }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -793,14 +794,16 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const pressAgain = async (): Promise<'pressed' | 'no' | 'denied'> => {
       const again = deps.press?.() ?? null
       // A `confirm: person` write pressed once already (where it goes was not declared) is asked again, as sent before.
-      // A file is shown on the person's own card only: a write carrying one and never asked that way is not asked at all.
-      if (!again || holder || declined.has(line) || (!firstAsk && (built || frame.files))) return 'no'
+      // A write carrying a file is only ever a `confirm: person` one (refused above otherwise): its first card shows it.
+      if (!again || holder || declined.has(line)) return 'no'
       const fingerprint = heldFingerprint(held, d => again.sha256Hex(d), built?.body)
       if (fingerprint === null) return 'no'
       h.asking = true
       asking++
       try {
-        let card = firstAsk
+        // 「2回送ります」 of the first card is left off: the server counts every send, this run's too.
+        let card: PressAsk | null = firstAsk
+        if (card) card = { ...card, again: undefined }
         if (!card) {
           const rows = pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null)
           if (!rows || pressHidesValue(rows)) return 'no'
@@ -822,7 +825,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let outcome = await attempt()
     // Read through a function: the assignment is inside the permit's callback, which the compiler does not follow.
     const saidSentBefore = () => (refusedAs as string | null) === 'sent-before'
-    if (!outcome.sent && !originalMayHaveGone && saidSentBefore() && !closed && !halted && !over && deps.going()) {
+    if (!outcome.sent && saidSentBefore() && !closed && !halted && !over && deps.going()) {
       const again = await pressAgain()
       if (closed || halted || over || !deps.going()) {
         keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')

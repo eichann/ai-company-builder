@@ -1105,7 +1105,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (closed) return closed
         // The person's 「もう一度送る」 lets it go, unless something was sent since what they were told of.
         const sent = deps.sendRules?.sentBefore(member, run, target, application?.id ?? null)
-        if (sent && !(resend && sent.count <= resend.seen)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
+        if (sent && !(resend && sent.last === resend.seen)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of
         // the person first (the app does it on the card). Nothing is taken either way. A run whose frames declare what a write
@@ -1203,8 +1203,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           registeredMonoMs: monotonic.monoMs(), registeredBoot: monotonic.bootId, pressedBy: null, pressedAt: null, usedWrite: null,
         })
         if (!told) return ok({ press: seq, pressToken, expiresAt })
-        r.insertResendPress(run.id, seq, { target: told.target, seen: told.sent.count })
-        return ok({ press: seq, pressToken, expiresAt, resend: { at: told.sent.at, by: deps.asks?.nameOf(member.companyId, told.sent.userId) ?? null, unsure: told.sent.unsure } })
+        r.insertResendPress(run.id, seq, { target: told.target, seen: told.sent.last })
+        return ok({ press: seq, pressToken, expiresAt, resend: { at: told.sent.at, by: deps.asks?.nameOf(member.companyId, told.sent.userId) ?? null, unsure: told.sent.unsure, later: told.sent.later, count: told.sent.count } })
       })
     },
 

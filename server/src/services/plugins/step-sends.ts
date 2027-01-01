@@ -53,8 +53,12 @@ export function createStepSends(deps: { companyData: CompanyDataSource; shelf: P
       if (step && (!isStateStep(step) || step.manySends)) return null
       const sends = browserFrames.sendsForStep(bound, run.host, target, run.id, listRow === null ? null : { userId: member.userId, applicationId: listRow })
       if (sends.length === 0) return null
-      const latest = sends.reduce((a, b) => (b.permittedAt > a.permittedAt ? b : a))
-      const closed = { at: latest.permittedAt, userId: latest.userId, unsure: !latest.done, count: sends.length }
+      // What the person is told, in the order they were made: this run's own sends too ('' leaves no run out).
+      const all = browserFrames.sendsForStep(bound, run.host, target, '', listRow === null ? null : { userId: member.userId, applicationId: listRow })
+      const done = all.filter(s => s.done).at(-1)
+      const last = all[all.length - 1]
+      const shown = done ?? last
+      const closed = { at: shown.permittedAt, userId: shown.userId, unsure: !done, later: shown !== last, count: all.length, last: `${last.runId}:${last.seq}` }
       // The step cannot be read (its files are gone or changed, or a new version dropped it): nothing says it may send again.
       if (!step) {
         logError('plugins', 'a send was refused: the step it came from cannot be read', undefined, { companyId: logId(member.companyId) })

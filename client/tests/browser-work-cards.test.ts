@@ -260,7 +260,7 @@ test('each card comes up, is listed as what it is, takes only its own press, onc
 })
 
 test('a send the server says was made before: the one card asks to send it again, with when and who; an answer without that shows no card', async () => {
-  const again = { at: '2026-12-01T03:00:00.000Z', by: '佐藤', unsure: false }
+  const again = { at: '2026-12-01T03:00:00.000Z', by: '佐藤', unsure: false, later: false, count: 1 }
   const answers = (second: object) => {
     let n = 0
     return async () => (n++ === 0 ? refused('BROWSER_ALREADY_SENT') : ok({ press: 3, pressToken: 'e'.repeat(64), expiresAt: new Date(Date.now() + 20 * MIN).toISOString(), ...second }))

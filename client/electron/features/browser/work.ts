@@ -21,6 +21,7 @@
 //
 // Beside this file, each with one thing to own: the member's cards and every press on them (work-cards.ts), one run of the
 // operator in the window (work-operator.ts), the page's writes (frame-writes.ts), what became of them (browser-work-outcome.ts).
+import { readSentBefore } from '../../../shared/browser-line-writes'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { pressShots } from './kept-view'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
@@ -201,18 +202,12 @@ const ASK_MS = 10 * 60_000
 const ASK_LEAST_MS = 30_000
 /** What a question in the preview leaves of the plan's time for the person's ［任せる］. */
 const PRESS_ROOM_MS = 3 * 60_000
-/** The send before this one, as a press that sends again is answered with it; null: an ordinary press. */
-const resentOf = (v: unknown): NonNullable<PressAsk['sent']> | null => {
-  const r = v as Record<string, unknown> | null | undefined
-  return r && typeof r.at === 'string' && Number.isFinite(Date.parse(r.at)) && (r.by === null || (typeof r.by === 'string' && r.by.length <= 100)) && typeof r.unsure === 'boolean'
-    ? { at: r.at, by: r.by, unsure: r.unsure } : null
-}
 /** The registration's answer (`POST …/presses`), read strictly; null when it is not one. */
 const pressRegisteredOf = (v: unknown): { press: number; pressToken: string; expiresAt: string; resend?: NonNullable<PressAsk['sent']> } | null => {
   const r = v as Record<string, unknown> | null
   return r && Number.isSafeInteger(r.press) && (r.press as number) >= 1 && typeof r.pressToken === 'string' && /^[0-9a-f]{64}$/.test(r.pressToken)
     && typeof r.expiresAt === 'string' && Number.isFinite(Date.parse(r.expiresAt))
-    ? { press: r.press as number, pressToken: r.pressToken, expiresAt: r.expiresAt, ...(resentOf(r.resend) ? { resend: resentOf(r.resend)! } : {}) } : null
+    ? { press: r.press as number, pressToken: r.pressToken, expiresAt: r.expiresAt, ...(readSentBefore(r.resend) ? { resend: readSentBefore(r.resend)! } : {}) } : null
 }
 const frameStartOf = (v: unknown): BrowserFrameRunStart | null => {
   const r = v as BrowserFrameRunStart | null

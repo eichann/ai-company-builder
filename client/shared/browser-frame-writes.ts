@@ -1703,7 +1703,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressUnplannedVerb: '送る',
   resendVerb: 'もう一度送る',
   resendHeadline: (unsure: boolean) => (unsure ? 'この件は、届いたか分かりません' : 'この件は、もう送っています'),
-  resendLine: (when: string, by: string | null, unsure: boolean) => `${when}に${by ? `${by}さんが` : ''}${unsure ? '送ろうとしました' : '送りました'}。サイトに届いていないことを確かめてから押してください。`,
+  resendLine: (when: string, by: string | null, unsure: boolean, later: boolean, count: number) => `${when}に${by ? `${by}さんが` : ''}${unsure ? '送ろうとしました' : '送りました'}。${later ? 'そのあとに送った分は、届いたか分かりません。' : ''}これまでに${count}回送っていて、押すと${count + 1}回目です。サイトに届いていないことを確かめてから押してください。`,
   pressAddressOnly: '送り先で確かめてください',
   pressBefore: 'この作業がサイトへ直前に送った分を、下に出します。それより前に送った分は出ていません',
   pressBeforeField: (label: string) => `直前に送った中身・${label}`,

@@ -185,13 +185,18 @@ export interface BrowserSendRules {
   sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): SentBefore | null
 }
 
-/** The latest send that closes a destination: when it was permitted, whose work, and whether none is known to have gone in. */
+/** What the person is told of a closed destination: every send of it there has been, the run asking included. */
 export interface SentBefore {
+  /** The latest send known to have gone in; where none is, the latest. */
   at: string
   userId: string
+  /** None is known to have gone in. */
   unsure: boolean
-  /** How many sends close it: one more since the person was asked, and their answer no longer holds. */
+  /** Another send was made after the one told of, and is not known to have gone in. */
+  later: boolean
   count: number
+  /** The latest send (its run and seq): another one since the person was asked, and their answer no longer holds. */
+  last: string
 }
 
 export interface BrowserFrameRepository {
@@ -205,7 +210,7 @@ export interface BrowserFrameRepository {
   worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]
   /**
    * The writes to this destination that went in, or may have, among the works of consultations started from this very
-   * record's step (anyone's), leaving out `exceptRun`'s. Not counted: `not_sent`, a refused write read again and found
+   * record's step (anyone's), in the order they were made, leaving out `exceptRun`'s ('': none). Not counted: `not_sent`, a refused write read again and found
    * unchanged, one its person answered was not done; and, with `exceptListOf`, the rows of the same list as that member's
    * application (the same `origin`).
    */
@@ -217,11 +222,13 @@ export interface BrowserFrameRepository {
     userId: string
     /** Known to have gone in. */
     done: boolean
+    runId: string
+    seq: number
   }>
   /** What a press that says 「もう一度送る」 is for; null: an ordinary press. */
-  resendPress(runId: string, seq: number): { target: string; seen: number } | null
+  resendPress(runId: string, seq: number): { target: string; seen: string } | null
   /** Only beside its press's insert. */
-  insertResendPress(runId: string, seq: number, row: { target: string; seen: number }): void
+  insertResendPress(runId: string, seq: number, row: { target: string; seen: string }): void
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

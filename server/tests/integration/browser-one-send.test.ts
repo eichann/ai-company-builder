@@ -662,7 +662,7 @@ describe('sending again takes the member\'s own press, for one write, once', () 
   it('says who sent and when, lets nothing go before the press, and one write after it, once', async () => {
     const r = await refused()
     const reg = await register(r)
-    expect(reg.data.resend, JSON.stringify(reg.json)).toEqual({ at: expect.any(String), by: sato.userId, unsure: false })
+    expect(reg.data.resend, JSON.stringify(reg.json)).toEqual({ at: expect.any(String), by: sato.userId, unsure: false, later: false, count: 1 })
     expect((await permit(r, reg.data)).code).toBe('BROWSER_PRESS_REQUIRED')
     expect((await press(r, reg.data)).status).toBe(200)
     expect((await permit(r, null)).code).toBe('BROWSER_ALREADY_SENT')
@@ -679,7 +679,7 @@ describe('sending again takes the member\'s own press, for one write, once', () 
     expect(reg.data.resend.unsure).toBe(true)
   })
 
-  it('the send told of is the latest one: an earlier success says nothing about it', async () => {
+  it('one send known to have gone in is told as sent, and a later one not known is told beside it', async () => {
     const r = await refused()
     const reg = await pressed(r)
     const sent = await permit(r, reg)
@@ -687,7 +687,16 @@ describe('sending again takes the member\'s own press, for one write, once', () 
     await r.end()
     later(40_000)
     const third = await run(sato.userId, await begun(sato, db.prepare('SELECT record_id FROM plugin_step_consultations WHERE company_id = ? AND user_id = ? ORDER BY rowid DESC LIMIT 1').get(CO, mori.userId).record_id))
-    expect((await register(third)).data.resend).toMatchObject({ by: mori.userId, unsure: true })
+    expect((await register(third)).data.resend).toMatchObject({ by: sato.userId, unsure: false, later: true, count: 2 })
+  })
+
+  it('the run that sent again and writes once more is told of its own send too', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    const sent = await permit(r, reg)
+    await r.report(sent.data.write, 'done')
+    expect((await permit(r, null)).code).toBe('BROWSER_ALREADY_SENT')
+    expect((await register(r)).data.resend).toEqual({ at: expect.any(String), by: mori.userId, unsure: false, later: false, count: 2 })
   })
 
   it('a send its member said did arrive is told as sent', async () => {

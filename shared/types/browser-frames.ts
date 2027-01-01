@@ -230,12 +230,18 @@ export interface BrowserFramePermit {
  * number in the run and the one-time `pressToken` the card's ［申請する］ sends back — answered here only, never again (the
  * app's main process keeps it for the card; never in an AI tool's answer or a log) — and until when it can be pressed.
  */
+/**
+ * The sends already made where a press would send: `count` of them; `at` / `by` the latest known to have gone in, or with
+ * `unsure` (none is) the latest; `later`: one made after that is not known to have gone in. `by` null: not a member now.
+ */
+export interface BrowserSentBefore { at: string; by: string | null; unsure: boolean; later: boolean; count: number }
+
 export interface BrowserFramePressRegistered {
   press: number
   pressToken: string
   expiresAt: string
-  /** A press that sends again (`resend` was asked): the send the person is told of. `by` null: not a member now. */
-  resend?: { at: string; by: string | null; unsure: boolean }
+  /** A press that sends again (`resend` was asked): what the person is told. */
+  resend?: BrowserSentBefore
 }
 
 /** The answer to the person's press (`POST …/presses/:press/press { pressToken, fingerprint }`; pressing again: the same). */
