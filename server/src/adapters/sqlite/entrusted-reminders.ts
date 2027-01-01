@@ -62,7 +62,7 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
           FROM entrusted_reminder_rounds WHERE company_id = ? AND reminder_id = ? ORDER BY round`).all(companyId, id) as ReminderRoundRow[]
     },
     people(id) {
-      return conn.prepare(`SELECT step, member, turn, since_at AS since, turn_no AS turnNo, quiet_at AS quietAt, quiet_why AS quietWhy
+      return conn.prepare(`SELECT step, member, turn, since_at AS since, turn_no AS turnNo, quiet_at AS quietAt, quiet_why AS quietWhy, name, destination
           FROM entrusted_reminder_people WHERE company_id = ? AND reminder_id = ? ORDER BY step, member`).all(companyId, id) as ReminderPersonRow[]
     },
     sends(id) {
@@ -84,6 +84,14 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
     holdRound(id, round, reason) {
       conn.prepare("UPDATE entrusted_reminder_rounds SET reason = ? WHERE company_id = ? AND reminder_id = ? AND round = ? AND state = 'waiting'")
         .run(reason, companyId, id, round)
+    },
+    addPerson(id, person) {
+      conn.prepare('INSERT OR IGNORE INTO entrusted_reminder_people (company_id, reminder_id, step, member, name, destination) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(companyId, id, person.step, person.member, person.name, person.destination)
+    },
+    reached(id, member, destination) {
+      conn.prepare('UPDATE entrusted_reminder_people SET destination = ? WHERE company_id = ? AND reminder_id = ? AND member = ? AND destination IS NOT NULL')
+        .run(destination, companyId, id, member)
     },
     seeTurns(id, now) {
       conn.transaction(() => {
@@ -146,8 +154,13 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
       return (row as ReturnType<EntrustedReminderRepository['lastTo']> | undefined) ?? null
     },
     clearContent(before, at) {
-      return conn.prepare('UPDATE entrusted_reminders SET content = NULL, subject = NULL, end_said = NULL, content_cleared_at = ? WHERE company_id = ? AND ended_at < ? AND content IS NOT NULL')
-        .run(at, companyId, before).changes
+      return conn.transaction(() => {
+        conn.prepare(`UPDATE entrusted_reminder_people SET name = NULL, destination = NULL WHERE company_id = ?
+            AND reminder_id IN (SELECT id FROM entrusted_reminders WHERE company_id = ? AND ended_at < ? AND content IS NOT NULL)`)
+          .run(companyId, companyId, before)
+        return conn.prepare('UPDATE entrusted_reminders SET content = NULL, subject = NULL, end_said = NULL, content_cleared_at = ? WHERE company_id = ? AND ended_at < ? AND content IS NOT NULL')
+          .run(at, companyId, before).changes
+      })()
     },
   }
 }
