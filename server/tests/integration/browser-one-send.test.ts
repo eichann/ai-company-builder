@@ -679,6 +679,17 @@ describe('sending again takes the member\'s own press, for one write, once', () 
     expect(reg.data.resend.unsure).toBe(true)
   })
 
+  it('the send told of is the latest one: an earlier success says nothing about it', async () => {
+    const r = await refused()
+    const reg = await pressed(r)
+    const sent = await permit(r, reg)
+    await r.report(sent.data.write, 'unknown')
+    await r.end()
+    later(40_000)
+    const third = await run(sato.userId, await begun(sato, db.prepare('SELECT record_id FROM plugin_step_consultations WHERE company_id = ? AND user_id = ? ORDER BY rowid DESC LIMIT 1').get(CO, mori.userId).record_id))
+    expect((await register(third)).data.resend).toMatchObject({ by: mori.userId, unsure: true })
+  })
+
   it('a send its member said did arrive is told as sent', async () => {
     const id = record(), a = await begun(sato, id)
     const first = await run(sato.userId, a)
