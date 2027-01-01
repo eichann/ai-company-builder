@@ -118,9 +118,9 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     if (r.kind === 'not-looked' && r.why === 'need-login') tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.needLogin)
     if (toBeConfirmed(r)) tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.notConfirmed)
     if (now() - began > REMINDER_LOOKS.answerMs) return
-    // A search that ran counts, whatever came of it; one that never began does not.
-    if (own) at.searched += 1
-    const spent = own !== null && at.searched >= REMINDER_LOOKS.searches
+    // A search that got to a page counts. One kept from it (a login, no window) is tried again, as any look is.
+    if (own && r.kind === 'searched') at.searched += 1
+    const spent = r.kind === 'searched' && at.searched >= REMINDER_LOOKS.searches
     if (spent) {
       at.next = round ? Infinity : now() + REMINDER_LOOKS.betweenMs
       if (!round) at.searched = 0

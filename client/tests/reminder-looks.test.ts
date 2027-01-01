@@ -272,6 +272,19 @@ test('one that searches says who asked, runs at most two searches in a round, an
   assert.deepEqual([old.w.answers, old.w.page, old.w.told], [[], 0, [REMINDER_LOOK_WORDS.oldReading]])
 })
 
+test('a search kept from the page by a login does not use up the round', async t => {
+  const { w, deps } = searched()
+  let login = true
+  const looks = createReminderLooks({ ...deps, own: async () => ({ reading: SEARCHED, look: async () => (login ? { kind: 'not-looked', why: 'need-login' } : { kind: 'searched', standing: { is: 'done' }, askedBy: null }) }) })
+  t.after(() => looks.stop())
+  looks.know('co')
+  for (let i = 0; i < 4; i++) { w.clock = T0 + HOUR + i * 10 * MIN; await looks.tick() }
+  login = false
+  w.clock = T0 + HOUR + 40 * MIN
+  await looks.tick()
+  assert.deepEqual((w.answers.at(-1) as { standing: unknown }).standing, { is: 'done' })
+})
+
 function searched() {
   const w = { clock: T0, answers: [] as unknown[], page: 0, told: [] as string[] }
   const deps: ReminderLooksDeps = {
