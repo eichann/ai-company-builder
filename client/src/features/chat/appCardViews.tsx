@@ -3,7 +3,7 @@ import type { AppCard, AppCardKind } from '../../../shared/app-card'
 import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
 import { APPROVAL_CARD } from '../../../shared/approvals'
-import { SHARE_PROPOSAL_CARD } from '../../../shared/share-proposals'
+import { SHARE_PROPOSAL_CARD, type ShareProposalCardRef } from '../../../shared/share-proposals'
 import { SETTLE_PROPOSAL_CARD, type SettleProposalCardRef } from '../../../shared/settle-proposals'
 import { RELAY_CARD } from '../../../shared/relay-card'
 import { JOB_PROPOSAL_CARD } from '../../../shared/job-proposals'
@@ -12,7 +12,7 @@ import { BROWSER_PLAN_CARD } from '../../../shared/browser-plans'
 import { BROWSER_INSPECTION_CARD } from '../../../shared/browser-inspection'
 import { MINUTES_BUNDLE_CHOICE_CARD, type MinutesBundleChoiceCard as MinutesBundleChoiceCardRef } from '../../../shared/minutes-app'
 import { MAIL_DRAFT_CARD } from '../../../shared/outbound-mail'
-import { DRIVE_OVERWRITE_CARD } from '../../../shared/drive-overwrite'
+import { DRIVE_OVERWRITE_CARD, type DriveOverwriteCard as DriveOverwriteCardRef } from '../../../shared/drive-overwrite'
 import { ASK_PROPOSAL_CARD, type AskProposalCardRef } from '../../../shared/ask-proposals'
 import { NUDGE_TEXT_CARD, type NudgeTextCardRef } from '../../../shared/nudge-texts'
 import { NUDGE_PROPOSAL_CARD, type NudgeProposalCardRef } from '../../../shared/nudge-proposals'
@@ -24,6 +24,7 @@ import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/brow
 import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../../shared/carried-recorded-card'
 import { BROWSER_PC_CARD } from '../../../shared/browser-pc-card'
 import { BROWSER_ACCESS_CARD, type BrowserAccessCardRef } from '../../../shared/browser-access'
+import { CHASE_CARD, type ChaseCardRef } from '../../../shared/chase-card'
 import { REMINDER_CARD, type ReminderCardRef } from '../../../shared/reminder-card'
 import { CALENDAR_ENTRY_CARD, type CalendarEntryCardRef } from '../../../shared/calendar-entry'
 import type { BrowserInspectionRef } from '../../../shared/browser-inspection'
@@ -32,12 +33,10 @@ import type { BrowserPlanCardRef } from '../../../shared/browser-plans'
 import { lazyPart } from '../../shared/ui/lazyPart'
 import { ChatFollowContext } from './chatFollow'
 import { PluginOperationCard } from './components/PluginOperationCard'
-import { ShareProposalCard } from './components/ShareProposalCard'
 import { RelayCard } from './components/RelayCard'
 import { AiAskedCardView } from './components/AiAskedCard'
 import { MailDraftCard } from './components/MailDraftCard'
 import { MirroredMailDraftCard } from './components/PreparedMailCard'
-import { DriveOverwriteCard } from './components/DriveOverwriteCard'
 import { ApprovalCardView, JobProposalCardView } from './components/ScreenAwareCards'
 
 // How the chat panel draws each of the app's cards (client/shared/app-card-kinds.ts): one entry per kind, so the panel
@@ -51,7 +50,7 @@ import { ApprovalCardView, JobProposalCardView } from './components/ScreenAwareC
 interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }>; Mirrored?: ComponentType<{ card: AppCard }> }
 
 /**
- * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」, 「渡す案」, 「まとめて片づける案」 the minutes' bundle choice and the browser operation's cards: drawn only by the turns that make them) loads with its first card, keeping
+ * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」, 「渡す案」, sharing and overwriting a Drive file, 「まとめて片づける案」 the minutes' bundle choice and the browser operation's cards: drawn only by the turns that make them) loads with its first card, keeping
  * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs). The first one takes its height only
  * after its message was drawn, so it tells the conversation then (`ChatFollowContext`): its button is not left below the view.
  */
@@ -62,6 +61,8 @@ function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card
     return <C card={card} />
   }))
 }
+const ShareProposalCard = lazyCard<ShareProposalCardRef>(() => import('./components/ShareProposalCard').then(m => m.ShareProposalCard))
+const DriveOverwriteCard = lazyCard<DriveOverwriteCardRef>(() => import('./components/DriveOverwriteCard').then(m => m.DriveOverwriteCard))
 const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/AskProposalCard').then(m => m.AskProposalCard))
 const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
 const NudgeProposalCard = lazyCard<NudgeProposalCardRef>(() => import('./components/NudgeProposalCard').then(m => m.NudgeProposalCard))
@@ -78,6 +79,7 @@ const BrowserInspectionCardView = lazyCard<BrowserInspectionRef>(() => import('.
 const BrowserPcCardView = lazyCard<BrowserPcCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserPcCardView))
 const BrowserAccessCardView = lazyCard<BrowserAccessCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserAccessCardView))
 const ReminderCard = lazyCard<ReminderCardRef>(() => import('./components/ReminderCard').then(m => m.ReminderCard))
+const ChaseCard = lazyCard<ChaseCardRef>(() => import('./components/ChaseCard').then(m => m.ChaseCard))
 const CalendarEntryCard = lazyCard<CalendarEntryCardRef>(() => import('./components/CalendarEntryCard').then(m => m.CalendarEntryCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
@@ -112,6 +114,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(BROWSER_PC_CARD, BrowserPcCardView),
   view(BROWSER_ACCESS_CARD, BrowserAccessCardView),
   view(REMINDER_CARD, ReminderCard),
+  view(CHASE_CARD, ChaseCard),
   view(CALENDAR_ENTRY_CARD, CalendarEntryCard),
 ]
 

@@ -47,6 +47,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 import { JOB_ACTOR } from '../../../shared/core/jobs'
 import { collectLines } from '../helpers/log-output'
+import { readAt } from '../helpers/read-at'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', aiRunsRoute)
@@ -208,21 +209,21 @@ describe('the clock makes occurrences', () => {
     expect(noticesOf('job_expired').map(n => n.user_id)).toEqual(['u-alice', 'u-owner'])
     expect(occ.runDue(CO)).toBe(0)
     expect(tasksOf()).toEqual([])
-    const bell = services.notifications.list(alice())
+    const bell = readAt(nowMs, () => services.notifications.list(alice()))
     expect(bell.ok && bell.value.items.map(i => [i.kind, i.text])).toEqual([['job_expired', '自動の仕事「週の報告」の11月16日 09:00の回は、期限までに動かなかったため見送りました']])
     // Bob is neither responsible nor an admin: nothing.
-    const bobs = services.notifications.list({ companyId: CO, userId: 'u-bob', role: 'member' })
+    const bobs = readAt(nowMs, () => services.notifications.list({ companyId: CO, userId: 'u-bob', role: 'member' }))
     expect(bobs.ok && bobs.value.items).toEqual([])
     // Settled (notifications.md "Settled notices") from the occurrence as it is now: once it ran afterwards — still unread.
     expect(bell.ok && bell.value.items[0].settled).toBeUndefined()
     db.prepare("UPDATE ai_job_occurrences SET state = 'done' WHERE company_id = ? AND job_id = ?").run(CO, job)
-    const ran = services.notifications.list(alice())
+    const ran = readAt(nowMs, () => services.notifications.list(alice()))
     expect(ran.ok && ran.value.items.map(i => [i.kind, i.settled, i.read])).toEqual([['job_expired', true, false]])
     // Shown only while the member may see the job: once a new approved version names bob, alice's goes.
     const edited = await jobService.update(owner(), job, { definition: weekly({ actingUser: 'u-bob' }) })
     if (!edited.ok) throw new Error(JSON.stringify(edited.body))
     expect((await jobService.approve(owner(), job, { version: 2 })).ok).toBe(true)
-    const after = services.notifications.list(alice())
+    const after = readAt(nowMs, () => services.notifications.list(alice()))
     expect(after.ok && after.value.items).toEqual([])
   })
 
@@ -571,7 +572,7 @@ describe('held, skipped and paused: nothing made', () => {
     expect(occurrencesOf(job).map(o => [o.state, o.outcome_code])).toEqual([['skipped', 'OWNER_ABSENT']])
     expect(noticesOf('job_skipped').map(n => n.user_id)).toEqual(['u-alice', 'u-owner'])
     expect(tasksOf()).toEqual([])
-    const bell = services.notifications.list(alice())
+    const bell = readAt(nowMs, () => services.notifications.list(alice()))
     expect(bell.ok && bell.value.items.map(i => i.text)).toEqual(['自動の仕事「週の報告」の11月16日 09:00の回は、責任者が不在のため見送りました（代わりの人は動かしません）'])
   })
 })

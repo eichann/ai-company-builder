@@ -361,6 +361,7 @@ contract.invoke relay:requeue
 contract.invoke relay:settle
 contract.invoke relay:withdraw
 contract.invoke reminders:act
+contract.invoke reminders:chaseCard
 contract.invoke reminders:onRecord
 contract.invoke replyPage:save
 contract.invoke runQuestions:card
@@ -799,6 +800,7 @@ main.handle relay:requeue @ features/relay/ipc.ts (relayId: unknown, companyId: 
 main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown)
 main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sourceSessionId: unknown)
 main.handle reminders:act @ features/reminders/ipc.ts (companyId, recordId, act)
+main.handle reminders:chaseCard @ features/reminders/ipc.ts (companyId, cardId)
 main.handle reminders:onRecord @ features/reminders/ipc.ts (companyId, recordId)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
 main.handle runQuestions:card @ features/run-questions/ipc.ts (companyId, questionId, press)
@@ -1060,6 +1062,7 @@ preload getBrowserWriteCard -> invoke browserLines:writeCard($0, $1)
 preload getBundleChoices -> invoke tasks:bundles($0, $1)
 preload getBundleKinds -> invoke tasks:bundleKinds($0)
 preload getCalendarToday -> invoke calendar:today($0, $1)
+preload getChaseCard -> invoke reminders:chaseCard($0, $1)
 preload getChatServerInfo -> invoke chat-server:getInfo()
 preload getChatSession -> invoke chatHistory:getSession($0, $1)
 preload getChatSessionSummaries -> invoke chatHistory:getSummaries($0)

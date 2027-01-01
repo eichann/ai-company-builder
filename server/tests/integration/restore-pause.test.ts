@@ -35,6 +35,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { sqliteAgentStopRepository } from '../../src/adapters/sqlite/agent-stops'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
+import { readAt } from '../helpers/read-at'
 
 const CO = 'restored-co'
 /** Every member's AI is stopped: the policy a member gets (the company's stop of the whole AI). */
@@ -174,13 +175,13 @@ describe('after a restore', () => {
     expect(restorePause.pauseAfterRestore(CO).aiStopAdded).toBe(false)
     expect(companyStop()).toHaveLength(1)
     for (const m of [owner, { companyId: CO, userId: 'u-admin', role: 'admin' }]) {
-      const bell = services.notifications.list(m)
+      const bell = readAt(nowMs, () => services.notifications.list(m))
       expect(bell.ok && bell.value.items.map(i => [i.kind, i.text])).toEqual([['company_restored', COMPANY_RESTORED_TEXT], ['company_restored', COMPANY_RESTORED_TEXT]])
     }
-    const members = services.notifications.list(alice)
+    const members = readAt(nowMs, () => services.notifications.list(alice))
     expect(members.ok && members.value.items).toEqual([])
     // Shown only while the member is an owner / admin.
-    const demoted = services.notifications.list({ companyId: CO, userId: 'u-admin', role: 'member' })
+    const demoted = readAt(nowMs, () => services.notifications.list({ companyId: CO, userId: 'u-admin', role: 'member' }))
     expect(demoted.ok && demoted.value.items).toEqual([])
   })
 
@@ -188,13 +189,13 @@ describe('after a restore', () => {
     db.prepare('UPDATE record_settings SET enabled = 0 WHERE company_id = ?').run(CO)
     try {
       restorePause.pauseAfterRestore(CO)
-      const bell = services.notifications.list(owner)
+      const bell = readAt(nowMs, () => services.notifications.list(owner))
       expect(bell.ok && bell.value).toMatchObject({ available: false, unread: 1, items: [{ kind: 'company_restored', text: COMPANY_RESTORED_TEXT, desktop: expect.any(Object) }] })
-      const members = services.notifications.list(alice)
+      const members = readAt(nowMs, () => services.notifications.list(alice))
       expect(members.ok && members.value).toEqual({ available: false, unread: 0, items: [] })
       // Read: no Mac notification again, still listed.
       expect(services.notifications.markRead(owner, { all: true }).ok).toBe(true)
-      const after = services.notifications.list(owner)
+      const after = readAt(nowMs, () => services.notifications.list(owner))
       expect(after.ok && after.value).toMatchObject({ unread: 0, items: [{ kind: 'company_restored', read: true }] })
       expect(after.ok && after.value.items[0].desktop).toBeUndefined()
     } finally {

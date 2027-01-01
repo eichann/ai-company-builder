@@ -95,8 +95,9 @@ export interface BrowserWindowHandle {
   /**
    * Left over: the AI opened it for a work that ended for certain (`BrowserBrowseSurface.finished`), the person never did
    * anything with it, nothing of it is on its way to the site, and it is not seen on the screen. Anything not known: false.
+   * `seenToo`: the same, on the screen or not — only for what the member themselves just asked (`closeDone`).
    */
-  leftOver?(): boolean
+  leftOver?(seenToo?: boolean): boolean
   /** The person opened it, or did anything with the one the AI opened; `since` (ms): did anything with it from then on, whoever opened it. */
   person?(since?: number): boolean
 }
@@ -580,7 +581,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     async lookWindow(companyId: string, host: string, path: string, signal: AbortSignal): Promise<LookPage | 'need-login' | 'window-open' | null> {
       const user = deps.userId()
       const site = sitesOf(companyId)?.find(s => s.host === host)
-      if (!user || !site || signal.aborted) return null
+      // 「使わない」 is this member's own level: no window of it is opened, not even to read.
+      if (!user || !site || signal.aborted || notForMember.get(keyOf(user, companyId))?.has(host)) return null
       const existing = openOf(user, companyId, host)
       if (existing && !leftOver(existing)) return 'window-open'
       if (existing) closeWindow(existing)
@@ -594,6 +596,16 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       if (page && page !== 'need-login') return page
       closeHeld(w => w === entry)
       return page
+    },
+
+    /**
+     * The member asked for a look: a window of the site the AI opened for a work that ended, which they never did anything
+     * with, is closed even where it is seen, so the look need not wait for them to close it. Theirs stays.
+     */
+    closeDone(companyId: string, host: string): void {
+      const user = deps.userId()
+      const win = user ? openOf(user, companyId, host) : undefined
+      if (win?.handle.leftOver?.(true) === true) closeWindow(win)
     },
 
     /** The site's own window is open, and is more than left over from a work of the AI's that ended (`lookWindow` closes such a one). */

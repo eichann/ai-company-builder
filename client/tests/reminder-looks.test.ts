@@ -235,3 +235,21 @@ test('the screens are told when the server took what was seen, and not when no a
     assert.deepEqual([w.answers.length, w.taken], [1, taken])
   }
 })
+
+test('one pinned to the member\'s own way of reading is looked at without a field of its record, and its fingerprint goes with the start and the answer', async t => {
+  const said: Array<string | undefined> = []
+  const answers: Array<string | undefined> = []
+  const own: EntrustedReminder = { id: 'm1', recordId: 'r1', subject: 'R-7', subjectIn: null, reading: 'sha256:pinned', title: '見本', ended: false, lastLookAt: T0, rounds: [{ round: 1, from: T0 + HOUR, until: T0 + 2 * HOUR, over: false }] }
+  let clock = T0
+  const looks = createReminderLooks({
+    api: { list: async () => [structuredClone(own)], begin: async (_c, _id, reading) => { said.push(reading); return 'look-1' }, answer: async (_c, _id, _l, body) => { answers.push(body.reading); return 'taken' } },
+    look: async () => { throw new Error('the record type says nothing of it') },
+    own: async (_c, of) => ({ reading: of.reading, look: async () => WAITS }),
+    mayRun: async () => true, userId: () => 'u1', tell: () => {}, now: () => clock,
+  })
+  t.after(() => looks.stop())
+  looks.know('co')
+  clock = T0 + HOUR
+  await looks.tick()
+  assert.deepEqual([said, answers], [['sha256:pinned'], ['sha256:pinned']])
+})

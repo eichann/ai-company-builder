@@ -204,6 +204,9 @@ afterAll(async () => {
   rmSync(shelfDir, { recursive: true, force: true })
 })
 
+/** The Japanese date `offset` days from now: a date to wait until is never written down, it would pass. */
+const day = (offset: number) => new Date(Date.now() + offset * 24 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 10)
+
 describe('outbound mail', () => {
   let token: string
   let draft: Json
@@ -833,7 +836,6 @@ describe('a send left half-done (outbound-mail.md "A send left half-done")', () 
 describe('返事を待つ: a new mail we send first waits for their answer (outbound-mail.md "Waiting for their answer")', () => {
   let token: string
   let hubRef: string
-  const day = (offset: number) => new Date(Date.now() + offset * 24 * 3600_000 + 9 * 3600_000).toISOString().slice(0, 10)
   /** The 返事のお願い made for the interaction of a sent mail, if any. */
   const waitingFor = (interactionId: string) => db.prepare(`
     SELECT r.id, s.state, s.fields FROM records r JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id
@@ -1887,13 +1889,13 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     // ② Sent waiting for an answer (返事を待つ): what it waits for is still to come.
     const asked = await runTask('先方に日程を聞く')
     const ask = await forTask(asked)
-    const awaited = await send('m-sato', ask, { awaitReply: { until: '2027-01-08' } })
+    const awaited = await send('m-sato', ask, { awaitReply: { until: day(7) } })
     expect(awaited.body.data?.outcome, awaited.text).toBe('sent')
     expect(stateOf(asked).state).toBe('todo')
 
     // ③ A waiting やること: a mail before its day (not a nudge yet) is not what it waits for, and after the day a nudge neither.
     const waited = await runTask('先方の返事をもらう')
-    const wait = await ai(satoToken, 'POST', `/item/${waited}/actions/wait`, { expectedVersion: stateOf(waited).version, args: { waiting_on: '先方', wait_until: '2027-01-05' } })
+    const wait = await ai(satoToken, 'POST', `/item/${waited}/actions/wait`, { expectedVersion: stateOf(waited).version, args: { waiting_on: '先方', wait_until: day(4) } })
     expect(wait.status, wait.text).toBe(200)
     const early = await forTask(waited)
     expect(sendRow(early.id)?.source_key ?? null).toBeNull()

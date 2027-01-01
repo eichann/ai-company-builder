@@ -16,6 +16,8 @@ export interface RemindersHttp {
   subject(companyId: string, id: string, subject: string): Promise<Answered<ReminderView>>
   stop(companyId: string, id: string): Promise<Answered<ReminderView>>
   record(companyId: string, recordId: string): Promise<RecordDetail['record'] | null>
+  /** An ordinary やること, made by the member's own press. */
+  createTask(companyId: string, input: { type: 'task'; title: string; personal: true; fields: { assignee: string } }): Promise<Answered<unknown>>
   types(companyId: string): Promise<RecordTypeView[] | null>
   members(companyId: string): Promise<Array<{ id: string; name: string }> | null>
   holidays(companyId: string): Promise<string[]>
@@ -46,6 +48,7 @@ export function createRemindersHttp(deps: { baseUrl: () => string; cookies: () =
     },
     subject: (companyId, id, subject) => call(companyId, 'POST', `/entrusted-reminders/${enc(id)}/subject`, { subject }),
     stop: (companyId, id) => call(companyId, 'POST', `/entrusted-reminders/${enc(id)}/stop`),
+    createTask: (companyId, input) => call(companyId, 'POST', '/records/item', input),
     async record(companyId, recordId) {
       const a = await call<RecordDetail>(companyId, 'GET', `/records/item/${enc(recordId)}`)
       return a.ok ? a.value.record : null

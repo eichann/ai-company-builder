@@ -53,8 +53,11 @@ function world(over: Partial<ReturnType<typeof start>> = {}) {
     registered: (_c, host) => host === HOST, api, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     openPage: async (_c, host, path) => { calls.push(`open ${host}${path}`); return w.opens === 'page' ? page : w.opens },
     windowOpen: () => w.windowOpen, busyWindows: w.busy, now: () => t, pause: async ms => { t += ms },
+    // As the controller does it: only a window the AI is done with goes.
+    closeDone: () => { calls.push('closeDone'); if (w.doneWithIt) w.windowOpen = false },
   })
-  const run = (more: { path?: string; host?: string; signal?: AbortSignal; pictures?: boolean; item?: null } = {}) => look({
+  const run = (more: { path?: string; host?: string; signal?: AbortSignal; pictures?: boolean; item?: null; asked?: boolean } = {}) => look({
+    ...(more.asked ? { asked: true } : {}),
     companyId: 'company-1', host: more.host ?? HOST, path: more.path ?? PATH, target: KEY, item: more.item === null ? null : seenItem({ label: '申請の状態' }, SEEN),
     read: (said, lines) => { const answer = more.item === null ? w.answer : said; const seen = readSeen(answer, SEEN, lines, KEY); return seen && { seen, lines: seen.kind === 'seen' ? [seen.at] : [] } }, pictures: more.pictures ?? true, ...(more.signal ? { signal: more.signal } : {}),
   })
@@ -65,7 +68,7 @@ function start() {
     text: WAITING, address: PATH, password: false, truncated: false, frames: false, writes: 0, signIn: false, clean: true, closed: false,
     answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '承認待ち' }] }), pictures: ['data:image/png;base64,AA'] as string[] | null,
     start: { kind: 'ok', value: { runId: RUN } } as BrowserLinesAnswer, going: { kind: 'ok', value: {} } as BrowserLinesAnswer,
-    windowOpen: false, opens: 'page' as 'page' | 'need-login' | 'window-open' | null, stopped: false, on: true, busy: new Set<string>(), refusedCli: undefined as BrowserOperatorRefusal | undefined,
+    windowOpen: false, doneWithIt: false, opens: 'page' as 'page' | 'need-login' | 'window-open' | null, stopped: false, on: true, busy: new Set<string>(), refusedCli: undefined as BrowserOperatorRefusal | undefined,
     onStep: undefined as ((signal: AbortSignal) => unknown) | undefined, onWords: undefined as (() => void) | undefined,
   }
 }
@@ -161,6 +164,18 @@ test('the site\'s own window open: nothing is opened; opened meanwhile: said so,
   during.w.onStep = () => { during.w.closed = true; during.w.windowOpen = true }
   assert.deepEqual(await during.run(), { kind: 'not-read', why: 'window-open' })
   assert.equal(during.finished[0].outcome, 'stopped')
+})
+
+test('a look the member asked for puts away a window the AI is done with first; no other look does, and theirs still refuses', async () => {
+  const done = world({ windowOpen: true, doneWithIt: true })
+  assert.deepEqual(await done.run(), { kind: 'not-read', why: 'window-open' }, 'nobody asked: the window stays')
+  assert.deepEqual(done.calls, [])
+  assert.equal((await done.run({ asked: true })).kind, 'read')
+  const theirs = world({ windowOpen: true })
+  assert.deepEqual(await theirs.run({ asked: true }), { kind: 'not-read', why: 'window-open' })
+  const running = world({ windowOpen: true, doneWithIt: true, busy: new Set([`company-1\0${HOST}`]) })
+  assert.deepEqual(await running.run({ asked: true }), { kind: 'not-read', why: 'busy' })
+  assert.deepEqual(running.calls, [], 'a run\'s window is never closed')
 })
 
 test('the window closed because the person opened the site\'s ends the AI\'s step at once', async () => {

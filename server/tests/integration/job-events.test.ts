@@ -57,6 +57,7 @@ import { jobConsentCanonical, type JobDefinition } from '../../../shared/core/jo
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import { collectLines } from '../helpers/log-output'
 import type { LogLine } from '../../src/lib/error-log'
+import { readAt } from '../helpers/read-at'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', jobsRoute)
@@ -332,7 +333,7 @@ describe('(1) an event occurrence of a record the viewer cannot read does not ex
       const list = await call(who, 'GET', `/jobs/${job}/occurrences`, undefined, {}, co)
       const view = await call(who, 'GET', `/jobs/${job}`, undefined, { 'X-ACB-Job-Schemas': '1,2' }, co)
       const listed = await call(who, 'GET', '/jobs', undefined, { 'X-ACB-Job-Schemas': '1,2' }, co)
-      const bell = services.notifications.list(m(who, who === 'u-admin' ? 'admin' : 'owner', co))
+      const bell = readAt(nowMs, () => services.notifications.list(m(who, who === 'u-admin' ? 'admin' : 'owner', co)))
       out[`${who}@${co}`] = {
         list: list.status === 200 ? list.body.data.occurrences.map((o: Json) => [o.id, o.state, o.dueSlot]) : list,
         last: view.status === 200 ? view.body.data.lastOccurrence : view,
@@ -369,7 +370,7 @@ describe('(1) an event occurrence of a record the viewer cannot read does not ex
     expect(hers.body.data.occurrences.map((o: Json) => o.id)).toContain(hidden.id)
     expect(hers.body.data.occurrences.find((o: Json) => o.id === hidden.id)).toMatchObject({ kind: 'event' })
     expect(hers.body.data.occurrences.every((o: Json) => !String(o.dueSlot).startsWith('ev:'))).toBe(true)
-    const bell = ok(services.notifications.list(alice()))
+    const bell = ok(readAt(nowMs, () => services.notifications.list(alice())))
     expect(bell.items.some(i => i.kind === 'job_expired')).toBe(true)
     // 「もう一度」 by the owner: the same 404 as an occurrence that does not exist.
     const retry = createJobRetry({ companyData, transactions, clock, roleOf, jobs, aiStops: () => ({ stopped: false }) as Json, reconcileFor: () => ({ ok: false }) as Json })
@@ -398,7 +399,7 @@ describe('(2) the record no longer the responsible person\'s to read', () => {
     nowMs += 2 * 24 * 60 * 60_000
     occ.makeOccurrences(CO)
     expect(occurrencesOf(job)).toEqual([expect.objectContaining({ state: 'expired' })])
-    const ownersBell = () => ok(services.notifications.list(owner())).items.filter(i => i.kind === 'job_expired')
+    const ownersBell = () => ok(readAt(nowMs, () => services.notifications.list(owner()))).items.filter(i => i.kind === 'job_expired')
     expect(ownersBell()).toHaveLength(1)
     // The owner taken off the list: the notice is not there for them any more.
     db.prepare("DELETE FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = 'u-owner'").run(CO, start)
@@ -432,7 +433,7 @@ describe('(2) the record no longer the responsible person\'s to read', () => {
     const S = { 'X-ACB-Job-Schemas': '1,2' }
     expect((await call('u-owner', 'GET', `/jobs/${job}`, undefined, S)).body.data.chainStopped).toEqual({ why: '責任者が見張っていたやること「二人だけのやること」を見られなくなったため、止まりました' })
     expect((await call('u-alice', 'GET', `/jobs/${job}`, undefined, S)).body.data.chainStopped).toEqual({ why: '見張っていたやることの都合で止まりました' })
-    expect(JSON.stringify(ok(services.notifications.list(alice())).items)).not.toContain('二人だけ')
+    expect(JSON.stringify(ok(readAt(nowMs, () => services.notifications.list(alice()))).items)).not.toContain('二人だけ')
   })
 })
 
@@ -746,9 +747,9 @@ describe('(6) many rows and the day\'s limit', () => {
     // The limit was reached on alice's own (owner-only) やること: the owner, the job's creator, does not read it — the stop
     // does not exist for them (D7 = A).
     expect(told).toEqual([{ user_id: 'u-alice', kind: 'job_chain_stopped' }])
-    const text = ok(services.notifications.list(alice())).items.find(i => i.kind === 'job_chain_stopped')?.text ?? ''
+    const text = ok(readAt(nowMs, () => services.notifications.list(alice()))).items.find(i => i.kind === 'job_chain_stopped')?.text ?? ''
     expect(text).toContain('1日の上限（1回）を超えたため')
-    expect(ok(services.notifications.list(bob())).items.some(i => i.kind === 'job_chain_stopped')).toBe(false)
+    expect(ok(readAt(nowMs, () => services.notifications.list(bob()))).items.some(i => i.kind === 'job_chain_stopped')).toBe(false)
   })
 })
 
@@ -812,7 +813,7 @@ describe('the watched record across versions, and the order of a job\'s occurren
 describe('① a stopped chain', () => {
   const S2 = { 'X-ACB-Job-Schemas': '1,2' }
   const stoppedFor = async (user: string, job: string) => (await call(user, 'GET', `/jobs/${job}`, undefined, S2)).body.data.chainStopped
-  const notices = (user: string, role: string) => ok(services.notifications.list(m(user, role))).items.filter(i => i.kind === 'job_chain_stopped').map(i => i.text)
+  const notices = (user: string, role: string) => ok(readAt(nowMs, () => services.notifications.list(m(user, role)))).items.filter(i => i.kind === 'job_chain_stopped').map(i => i.text)
   /** The chain stopped with `why` for alice and the owner (the job's creator), each told once. */
   async function expectStopped(job: string, why: RegExp) {
     expect(await stoppedFor('u-alice', job)).toEqual({ why: expect.stringMatching(why) })
@@ -1095,7 +1096,7 @@ describe('D7 = A: a stopped chain of a record the viewer cannot read', () => {
   const admin = () => m('u-admin', 'admin')
   /** Everything a viewer could learn a stop from: their rows, unread count, bell, the job's view in the detail and the list. */
   async function seenBy(who: { userId: string; role: string }, job: string) {
-    const bell = ok(services.notifications.list(m(who.userId, who.role)))
+    const bell = ok(readAt(nowMs, () => services.notifications.list(m(who.userId, who.role))))
     const detail = await call(who.userId, 'GET', `/jobs/${job}`, undefined, S2)
     const listed = await call(who.userId, 'GET', '/jobs', undefined, S2)
     return {
@@ -1198,9 +1199,9 @@ describe('D7 = A: a stopped chain of a record the viewer cannot read', () => {
     await complete(third)
     ok(await jobs.resume(owner(), job3))
     tick()
-    expect(ok(services.notifications.list(owner())).unread).toBe(1)
+    expect(ok(readAt(nowMs, () => services.notifications.list(owner()))).unread).toBe(1)
     db.prepare("UPDATE memberships SET role = 'member' WHERE company_id = ? AND user_id = 'u-owner'").run(CO)
-    expect(ok(services.notifications.list(m('u-owner', 'member')))).toMatchObject({ unread: 0, items: [] })
+    expect(ok(readAt(nowMs, () => services.notifications.list(m('u-owner', 'member'))))).toMatchObject({ unread: 0, items: [] })
     db.prepare("UPDATE memberships SET role = 'owner' WHERE company_id = ? AND user_id = 'u-owner'").run(CO)
   })
 
@@ -1334,7 +1335,7 @@ describe('⑧ the AI\'s turn, ⑤ the assignee', () => {
     expect(tick()).toBe(0)
     expect((await call('u-owner', 'GET', `/jobs/${job3}`, undefined, { 'X-ACB-Job-Schemas': '1,2' })).body.data.chainStopped).toBeNull()
     expect((await call('u-alice', 'GET', `/jobs/${job3}`, undefined, { 'X-ACB-Job-Schemas': '1,2' })).body.data.chainStopped).toEqual({ why: expect.stringContaining('アリスだけの続き') })
-    expect(JSON.stringify(ok(services.notifications.list(owner())).items)).not.toContain('アリスだけ')
+    expect(JSON.stringify(ok(readAt(nowMs, () => services.notifications.list(owner()))).items)).not.toContain('アリスだけ')
 
     const start = task('あとで担当が変わる')
     const job2 = await runnableJob(chain(start, { name: '担当' }))
@@ -1368,7 +1369,7 @@ describe('watch generations (stage 4b-0.5, F7–F9)', () => {
   const watchOf = (job: string) => db.prepare(`SELECT watch_record_id AS w, watch_fired AS f, watch_generation AS g, chain_stop_code AS stop
     FROM ai_job_event_cursors WHERE company_id = ? AND job_id = ?`).get(CO, job) as Json
   const genOf = (id: string) => (db.prepare('SELECT watch_generation AS g FROM ai_job_occurrences WHERE company_id = ? AND id = ?').get(CO, id) as Json).g
-  const stopNotices = (user: string, role: string) => ok(services.notifications.list(m(user, role))).items.filter(i => i.kind === 'job_chain_stopped').map(i => i.text)
+  const stopNotices = (user: string, role: string) => ok(readAt(nowMs, () => services.notifications.list(m(user, role)))).items.filter(i => i.kind === 'job_chain_stopped').map(i => i.text)
   const approvedOf = (job: string) => (db.prepare('SELECT approved_version AS v FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job) as Json).v
 
   /** A chain whose watched record fired (its occurrence made, not run yet), then the same record chosen again. */
@@ -1555,7 +1556,7 @@ describe('a chain that stays stopped: one reminder to the responsible person', (
   /** The member's stop notice rows of the job (what a build without the reminder reads too). */
   const rowsOf = (user: string, job: string) => db.prepare(`SELECT action, read_at, created_at FROM notifications
     WHERE company_id = ? AND user_id = ? AND kind = 'job_chain_stopped' AND dedupe_key LIKE ?`).all(CO, user, `job_chain_stopped:${job}:%`) as Json[]
-  const bell = (who: { userId: string; role: string }) => ok(services.notifications.list(m(who.userId, who.role))).items
+  const bell = (who: { userId: string; role: string }) => ok(readAt(nowMs, () => services.notifications.list(m(who.userId, who.role)))).items
     .filter(i => i.kind === 'job_chain_stopped').map(i => ({ text: i.text, read: i.read }))
   const readAll = () => { for (const who of [alice(), owner(), bob()]) ok(services.notifications.markRead(who, { all: true })) }
   /** Alice's job (made by the owner), stopped (completed while paused) now; everyone's notices read. */

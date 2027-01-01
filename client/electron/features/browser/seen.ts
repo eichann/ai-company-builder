@@ -45,6 +45,8 @@ export interface PageLook {
   read: (answer: string, page: PointPage) => ReadOff | null
   /** Somebody is there to look: pictures of the places come with it. */
   pictures: boolean
+  /** The member asked for this look just now: a window of the site the AI is done with is closed first (`closeDone`). */
+  asked?: boolean
   signal?: AbortSignal
 }
 /** What the page says, and the lines it was read off (`BrowserPageWords.lines`), for the person to see. */

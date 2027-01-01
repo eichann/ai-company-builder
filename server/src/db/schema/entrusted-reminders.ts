@@ -37,6 +37,9 @@ export const entrustedReminderSchema = `
       CHECK (content IS NOT NULL OR ended_at IS NOT NULL)
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_entrusted_reminders_live ON entrusted_reminders(company_id, record_id) WHERE ended_at IS NULL;
+    -- One member's one thing outside (content's site with subject), whatever record it hangs on: at most one in force.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_entrusted_reminders_thing ON entrusted_reminders(company_id, user_id, json_extract(content, '$.site'), subject)
+      WHERE ended_at IS NULL AND json_extract(content, '$.site') IS NOT NULL;
 
     -- Each round: when any may leave. waiting -> over, once.
     CREATE TABLE IF NOT EXISTS entrusted_reminder_rounds (
