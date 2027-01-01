@@ -654,7 +654,6 @@ test('an address typed a page before is still looked for in what the next page s
   const w = comparingWorld(ONE(), TO)
   assert.equal((await w.send('/messages', 'to=b%40example.test', [{ ...typed('to', 'a@example.test'), here: false }])).kind, 'fail')
   assert.deepEqual(w.asked, [['to: a@example.test -> b@example.test']])
-  // One nobody gave, typed on a page left behind (a search), says nothing of a later form of the same name.
   const o = comparingWorld(ONE(), TO)
   await o.send('/messages', 'to=b%40example.test', [{ ...typed('to', 'search@example.test'), here: false }])
   assert.deepEqual(o.asked, [])
@@ -664,12 +663,13 @@ test('addresses are compared where a field is, and only those standing alone cou
   const names = (entered: Array<Record<string, unknown>> | null, fields: Array<[string, string]>, known = TO, nested: Array<[string, string]> = []) => unseenFields({
     entered: entered as never, shape: { fields: new Map(fields.map(([k, v]) => [k, [v]])), nested: new Map(nested) }, known, fixed: {}, settled: new Set(),
   }).map(u => [u.label, u.value])
-  // Two places of one name in a JSON body: the one typed is sent as typed.
   assert.deepEqual(names([typed('email', 'a@example.test')], [['to', ''], ['from', '']], TO, [['to', '{"email":"a@example.test"}'], ['from', '{"email":"me@example.test"}']]), [])
-  // A text that names an address approves nothing, and its own sending says nothing of it.
   assert.deepEqual(names(null, [['to', 'b@example.test'], ['body', 'a@example.test にも共有します']]), [['to', 'b@example.test']])
   assert.deepEqual(names([typed('to', 'a@example.test')], [['to', 'b@example.test']], [...TO, { label: '本文', value: '問い合わせは b@example.test へ' }]).at(-1), ['to', 'b@example.test'])
   assert.deepEqual(names([typed('body', '詳しくは info@example.test まで')], [['body', '<p>詳しくは info@example.test まで</p><p>me@example.test</p>']]).filter(([, v]) => v === 'me@example.test'), [])
+  for (const other of ['"Yamada, Taro" <b@example.test>', '営業部、佐倉 <b@example.test>', 'b@example.test 様']) {
+    for (const here of [true, false]) assert.deepEqual(names([{ ...typed('to', 'a@example.test'), here }], [['to', other]]).at(-1), ['to', 'b@example.test'], `${other} ${here}`)
+  }
   // A password's field: its value is on no card.
   assert.equal(JSON.stringify(names([typed('password', 'x@example.test')], [['password', 'y@example.test']])).includes('y@example.test'), false)
 })
@@ -699,7 +699,6 @@ test('a number they gave for a field of the write does not approve the address i
   const w = comparingWorld(frames(), person)
   assert.equal((await w.send('/people/42/send', 'count=42', [typed('count', '42')])).kind, 'fail')
   assert.equal(w.asked.length, 1, 'asked about where it goes')
-  // The number they gave for where it goes, with another number typed: as before, no question.
   const o = comparingWorld(frames(), [{ label: '番号', value: '42' }, { label: '数量', value: '3' }])
   await o.send('/people/42/send', 'count=3&id=42', [typed('count', '3')])
   assert.deepEqual(o.asked, [])

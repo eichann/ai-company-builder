@@ -285,7 +285,7 @@ export function typedAndSent(entered: readonly EnteredField[], shape: Pick<HeldW
   return entered.flatMap(e => (e.how === 'typed' ? (under.get(e.name) ?? []).filter(v => sameValue(v, e.value)) : []))
 }
 
-/** The addresses a value consists of (「名前 <a@b>」, a list of them); none where they only stand in a text, which says nothing of whom it goes to. */
+/** The addresses a value consists of (「名前 <a@b>」, a list of them); none where they stand in a longer text. */
 function addressesAlone(text: string): string[] {
   const t = text.normalize('NFKC')
   const rest = t.replace(/[^<>,;、\n]*<[^<>]*@[^<>]*>/g, ' ').replace(/\([^()]*\)/g, ' ').replace(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi, ' ')
@@ -293,14 +293,15 @@ function addressesAlone(text: string): string[] {
 }
 
 /**
- * The addresses this write sends in place of one it was to go to, whatever the screen shows. Asked only where the address
- * looked for is gone, so a sender's or a copy's own address beside it asks nothing:
- * - a field the AI typed an address into: none of it is sent under that field's name;
- * - of a page left behind (a check page between): an address the person gave, sent nowhere in the write any more;
- * - the page could not say what was typed (`entered` null): none of the person's is sent at all.
+ * The addresses this write sends in place of one it was to go to, whatever the screen shows: one the AI typed into a field
+ * (on a page left behind: one the person gave) that the write no longer carries, or, where the page could not be asked
+ * (`entered` null), one the person gave.
  */
 function unsentAddresses(entered: readonly EnteredField[] | null, shape: Pick<HeldWriteShape, 'fields' | 'nested'>, known: ReadonlyArray<{ label: string; value: string }>, settled: ReadonlySet<string>): UnseenField[] {
-  const under = new Map([...sentUnder(shape)].map(([name, values]) => [name, values.flatMap(addressesAlone)] as const))
+  const sent = [...sentUnder(shape)]
+  const under = new Map(sent.map(([name, values]) => [name, values.flatMap(addressesAlone)] as const))
+  // Every address a field holds, however it is written: asked of a field whose typed address is gone.
+  const held = new Map(sent.map(([name, values]) => [name, mailsIn(values)] as const))
   const theirs = new Set(known.flatMap(k => addressesAlone(k.value)))
   const anywhere = new Set([...under.values()].flat())
   const found: Array<{ name: string; label: string; wanted: string[] }> = []
@@ -309,7 +310,7 @@ function unsentAddresses(entered: readonly EnteredField[] | null, shape: Pick<He
   } else {
     for (const e of entered) {
       if (e.how !== 'typed') continue
-      const missing = addressesAlone(e.value).filter(m => (e.here ? !under.get(e.name)?.includes(m) : theirs.has(m) && !anywhere.has(m)))
+      const missing = addressesAlone(e.value).filter(m => !held.get(e.name)?.includes(m) && (e.here || (theirs.has(m) && !anywhere.has(m))))
       if (missing.length === 0) continue
       const was = found.find(f => f.name === e.name)
       if (was) was.wanted.push(...missing)
@@ -318,7 +319,7 @@ function unsentAddresses(entered: readonly EnteredField[] | null, shape: Pick<He
   }
   return found.flatMap(({ name, label, wanted }) => {
     if ([name, label].some(isSecretFieldName)) return []
-    const value = [...new Set(under.get(name))].filter(m => !theirs.has(m)).join('、')
+    const value = [...new Set((entered === null ? under : held).get(name))].filter(m => !theirs.has(m)).join('、')
     const id = `${name}\naddress\n${value}`
     if (value === '' || settled.has(id)) return []
     return [{ id, label, shown: theirs.size === 1 ? [...theirs][0] : [...new Set(wanted)].join('、'), value }]
