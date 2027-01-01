@@ -5,7 +5,8 @@
  *
  * What the app holds, and no more:
  * - the thing's number stands on the page;
- * - the state's words are letters of the pointed line; a name is a whole cell of it, or the whole value after its heading;
+ * - the state's words are letters of the pointed line; a name is all the words of a cell or a `dl`'s value, or the whole
+ *   value after its heading: one that the page's elements do not hold whole is nobody (`PointLine.wholes`);
  * - a pointed line with another number written the same way is another thing's;
  * - anything else is 「分からない」, which sends nothing and ends nothing: never 「not found」.
  * Which of two states is the thing's, and whether a person named is still to act, is the AI's judgment.
@@ -16,7 +17,7 @@ import type { Standing } from '../../shared/core/entrusted-reminders'
 import { outsideValue } from '../../shared/core/outside-text'
 import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { said, type PointLine, type PointPage } from './browser-point'
-import { bare, cellsOf, likeKey, names } from './browser-seen-state'
+import { bare, likeKey, names } from './browser-seen-state'
 
 /** What the operator is asked to do before anything is pointed at. `hint`: where it was found before. */
 export const chaseSearchTask = (number: string, hint?: string): string => [
@@ -52,8 +53,8 @@ const NUMBER = /^(?=.*[0-9])[A-Za-z0-9#][A-Za-z0-9_./#-]{0,39}$/
 export const isChaseNumber = (s: string): boolean => NUMBER.test(s)
 
 /**
- * The pointed words as the app's line has them, or null: not on it. `whole` (a name): a whole cell, or the whole value
- * after its heading — a surname cut out of a full name would be another member. A line with another number written like
+ * The pointed words as the app's line has them, or null: not on it. `whole` (a name): a value the page holds whole, or the
+ * whole value after its heading — a surname cut out of a full name would be another member. A line with another number written like
  * the thing's is some other thing's.
  */
 function onLine(page: PointPage, at: unknown, number: string, whole: boolean): string | null {
@@ -63,7 +64,10 @@ function onLine(page: PointPage, at: unknown, number: string, whole: boolean): s
   const words = bare(said(a!.words))
   if (words === '') return null
   if (!whole) return bare(line.text).includes(words) ? words : null
-  return cellsOf(line).map(bare).some(cell => cell === words || cell.replace(/^[^:]{1,40}: ?/, '') === words) ? words : null
+  return line.wholes.some(({ text, headed }) => {
+    const all = bare(text), value = all.replace(/^[^:]{1,40}: ?/, '')
+    return value === words ? !headed || value !== all : !headed && all === words
+  }) ? words : null
 }
 
 export function readChase(answer: string, page: PointPage, number: string): ChaseRead {

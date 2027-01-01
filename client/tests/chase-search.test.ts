@@ -52,6 +52,41 @@ test('a name is a whole cell, or the whole value of a heading: a surname or a gi
   assert.deepEqual(people(read(labelled, { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', '高木']] })), [])
 })
 
+// A surname alone may be another member's whole display name, so a name needs an element of the page that holds it whole.
+test('a piece of a name that the page breaks or sets side by side is nobody', () => {
+  const head = '<p>申請番号 R-7 状態 承認待ち</p>'
+  const who = (html: string) => {
+    const r = read(html, { state: ['承認待ち', '承認待ち', 'waiting'], who: [['佐藤', '佐藤']] })
+    assert.equal(r.kind, 'read', html)
+    return people(r)
+  }
+  const spanned = (cell: string) => `<table><tr><td rowspan="2">R-7</td><td>承認待ち</td><td>${cell}</td></tr><tr><td>x</td><td>y</td></tr></table>`
+  for (const [what, cell] of [
+    ['a line break', '佐藤<br>太郎'],
+    ['two blocks', '<div>佐藤</div><div>太郎</div>'],
+    ['a flex row', '<div style="display:flex"><div>佐藤</div><div>太郎</div></div>'],
+    ['a line break after a heading', '承認者：佐藤<br>太郎'],
+    ['a button beside it', '佐藤<button>太郎</button>'],
+  ]) {
+    assert.deepEqual(who(spanned(cell)), [], `in a merged table, ${what}`)
+    assert.deepEqual(who(table(['番号', '状態', '承認者'], ['R-7', '承認待ち', cell])), [], `in a table's row, ${what}`)
+    assert.deepEqual(who(`${head}<dl><dt>承認者</dt><dd>${cell}</dd></dl>`), [], `under a dl heading, ${what}`)
+    assert.deepEqual(who(`${head}<div>${cell}</div>`), [], `by itself, ${what}`)
+  }
+  assert.deepEqual(who(`${head}<div data-side="1" style="display:flex"><div>承認者：佐藤</div><div>太郎</div></div>`), [])
+  assert.deepEqual(who(`${head}<div data-side="1" style="display:flex"><div>佐藤</div><div>太郎</div></div>`), [])
+  assert.deepEqual(who(`${head}<p>承認者：佐藤<input value="太郎"></p>`), [])
+  // A block of words alone says nothing of where a name ends: the next block may be the rest of it.
+  assert.deepEqual(who(`${head}<div>佐藤</div>`), [])
+  assert.deepEqual(who(`${head}<p>佐藤 | 太郎</p>`), [])
+})
+
+test('a name an element holds whole is read: a cell of a merged table, a dl’s value', () => {
+  const who = (html: string) => people(read(html, { state: ['承認待ち', '承認待ち', 'waiting'], who: [['佐倉 花', '佐倉']] }))
+  assert.deepEqual(who('<table><tr><td rowspan="2">R-7</td><td>承認待ち</td><td>佐倉 花</td></tr><tr><td>x</td><td>y</td></tr></table>'), ['佐倉 花'])
+  assert.deepEqual(who('<p>申請番号 R-7 状態 承認待ち</p><dl><dt>承認者</dt><dd>佐倉 花</dd></dl>'), ['佐倉 花'])
+})
+
 test('one of the people pointed at not confirmed: who is waited for is not read, never the rest alone', () => {
   const page = pageOf(LIST)
   const line = at(page, '', 'R-7').line
