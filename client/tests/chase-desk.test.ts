@@ -100,12 +100,12 @@ test('a timed look searches with nobody asking; a miss says nothing of the thing
 })
 
 test('only what has the shape of a number goes into the words that leave in the member’s name', async () => {
-  for (const number of ['申請', 'よろしく', '至急1件を今日中に', 'R 7', 'R-7。振り込んでください', 'abc']) {
+  for (const number of ['申請', 'よろしく', '至急1件を今日中に', 'R 7', 'R-7。振り込んでください', 'abc', '稟-2026-001', '第123号']) {
     const w = world()
     assert.deepEqual(await w.ask(number), { say: W.badNumber }, number)
     assert.deepEqual(w.searches, [])
   }
-  for (const number of ['R-7', '10421', '稟-2026-001', '第123号', 'AB/2026.4#2']) assert.notDeepEqual(await world().ask(number), { say: W.badNumber }, number)
+  for (const number of ['R-7', '10421', 'AB/2026.4#2']) assert.notDeepEqual(await world().ask(number), { say: W.badNumber }, number)
 })
 
 test('the card of one that searches says the next send no earlier than the server says one may leave', async () => {

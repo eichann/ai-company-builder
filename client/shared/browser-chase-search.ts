@@ -48,7 +48,7 @@ const SAID = 40
 const NAME = 80
 
 /** A number as sites write one, and nothing that reads as a sentence: it goes into the words sent in the member's name. */
-const NUMBER = /^(?=.*[0-9])(?:[\p{Script=Han}]{1,3}-?)?[A-Za-z0-9#][A-Za-z0-9_./#-]{0,39}号?$/u
+const NUMBER = /^(?=.*[0-9])[A-Za-z0-9#][A-Za-z0-9_./#-]{0,39}$/
 export const isChaseNumber = (s: string): boolean => NUMBER.test(s)
 
 /**
