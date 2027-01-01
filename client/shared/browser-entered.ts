@@ -275,6 +275,46 @@ function theirRow(e: EnteredField, known: ReadonlyArray<{ label: string; value: 
   })
 }
 
+/** The mail addresses in a text: the one kind of destination a machine can tell by its look. */
+const mailsIn = (texts: readonly string[]): string[] =>
+  texts.flatMap(t => t.normalize('NFKC').toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? [])
+
+/** The values this write carries in a field the AI typed them into (`unseenFields` is what compares them). */
+export function typedAndSent(entered: readonly EnteredField[], shape: Pick<HeldWriteShape, 'fields' | 'nested'>): string[] {
+  const under = sentUnder(shape)
+  return entered.flatMap(e => (e.how === 'typed' ? (under.get(e.name) ?? []).filter(v => sameValue(v, e.value)) : []))
+}
+
+/**
+ * The addresses this write sends that are not the person's, whatever the screen shows: in a field the AI typed an address
+ * into, another one; and where the page could not say what was typed (`entered` null) and none of theirs goes at all,
+ * any. Only when the write no longer carries what was looked at, so a sender's or a copy's own address asks nothing.
+ */
+function unsentAddresses(entered: readonly EnteredField[] | null, shape: Pick<HeldWriteShape, 'fields' | 'nested'>, known: ReadonlyArray<{ label: string; value: string }>, settled: ReadonlySet<string>): UnseenField[] {
+  const under = sentUnder(shape)
+  const theirs = new Set(mailsIn(known.map(k => k.value)))
+  const other = (name: string, allowed: readonly string[]) => mailsIn(under.get(name) ?? []).filter(m => !theirs.has(m) && !allowed.includes(m))
+  const found: Array<{ name: string; label: string; shown: string | null; values: string[] }> = []
+  if (entered === null) {
+    if (theirs.size > 0 && !mailsIn([...under.values()].flat()).some(m => theirs.has(m))) {
+      for (const name of under.keys()) found.push({ name, label: name, shown: null, values: other(name, []) })
+    }
+  } else {
+    for (const e of entered) {
+      const typed = e.how === 'typed' && e.here ? mailsIn([e.value]) : []
+      if (typed.length === 0 || found.some(f => f.name === e.name)) continue
+      found.push({ name: e.name, label: e.heading || e.name, shown: e.value, values: other(e.name, typed) })
+    }
+  }
+  const one = theirs.size === 1 ? known.find(k => mailsIn([k.value]).length > 0)!.value : null
+  return found.flatMap(({ name, label, shown, values }) => {
+    const value = values.join('、')
+    const id = `${name}\naddress\n${value}`
+    if (values.length === 0 || settled.has(id)) return []
+    return [{ id, label, shown: one ?? shown, value }]
+  })
+}
+
 /**
  * The fields the AI entered that this write carries and whose value is none the person gave or saw (`known`). Under a
  * heading that is exactly one value's name, only that value is theirs, and what the field holds now is what counts: two
@@ -288,7 +328,8 @@ function theirRow(e: EnteredField, known: ReadonlyArray<{ label: string; value: 
  * `settled`: the ids the person already answered 「書いてよい」 for.
  */
 export function unseenFields(input: {
-  entered: readonly EnteredField[]
+  /** Null: the page could not be asked. */
+  entered: readonly EnteredField[] | null
   shape: Pick<HeldWriteShape, 'fields' | 'nested'>
   known: ReadonlyArray<{ label: string; value: string }>
   /** The plan's own fixed fields, told on its card. */
@@ -296,10 +337,12 @@ export function unseenFields(input: {
   settled: ReadonlySet<string>
 }): UnseenField[] {
   const { known } = input
+  const addresses = unsentAddresses(input.entered, input.shape, known, input.settled)
+  const entered = input.entered ?? []
   const under = sentUnder(input.shape)
   const sent = [...under.values()].flat()
   const isTick = (e: EnteredField) => e.how === 'ticked' || e.how === 'unticked'
-  const headed = (label: string, all: boolean) => input.entered.filter(e => (all || e.how !== 'changed') && browserPromiseLabelKey(e.heading) === label).length
+  const headed = (label: string, all: boolean) => entered.filter(e => (all || e.how !== 'changed') && browserPromiseLabelKey(e.heading) === label).length
   const holds = (e: EnteredField, v: string) => sameValue(v, e.value) || sameValue(v, e.words)
   const named = (e: EnteredField) => e.name !== '' && under.has(e.name) && (e.here || under.get(e.name)!.some(v => holds(e, v)))
   const itself = (e: EnteredField) => named(e) || ((e.how === 'picked' || e.how === 'unticked') && e.here)
@@ -309,10 +352,10 @@ export function unseenFields(input: {
     const is = (words: readonly string[]) => said.some(v => words.includes(v))
     return e.words === '' ? null : is(TICK_WORDS.on) ? 'ticked' : is(TICK_WORDS.off) ? 'unticked' : null
   }
-  const sets = (k: { label: string; value: string }) => input.entered.some(o => !isTick(o) && itself(o) && browserPromiseLabelKey(o.heading) === browserPromiseLabelKey(k.label) && holds(o, k.value))
-  return input.entered.flatMap((e) => {
+  const sets = (k: { label: string; value: string }) => entered.some(o => !isTick(o) && itself(o) && browserPromiseLabelKey(o.heading) === browserPromiseLabelKey(k.label) && holds(o, k.value))
+  return [...addresses, ...entered.flatMap((e) => {
     if (Object.prototype.hasOwnProperty.call(input.fixed, e.name)) return []
-    const byValue = !isTick(e) && sent.some(v => v !== '' && holds(e, v)) && !input.entered.some(o => o !== e && itself(o) && sameValue(o.value, e.value))
+    const byValue = !isTick(e) && sent.some(v => v !== '' && holds(e, v)) && !entered.some(o => o !== e && itself(o) && sameValue(o.value, e.value))
     if (!itself(e) && !byValue) return []
     const label = browserPromiseLabelKey(e.heading)
     // The person's value and the plan's own row of it are one.
@@ -337,5 +380,5 @@ export function unseenFields(input: {
     const secret = [e.heading, e.name].some(isSecretFieldName)
     if (secret) return [{ id, label: name, shown: null, value: BROWSER_WORK_CARD_WORDS.pressSecret, secret: true as const }]
     return [{ id, label: isTick(e) && e.words !== '' && e.how === 'unticked' ? e.words : name, shown, value: value || UNSEEN_WORDS.empty }]
-  })
+  })]
 }

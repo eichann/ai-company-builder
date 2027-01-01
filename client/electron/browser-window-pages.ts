@@ -433,7 +433,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         if (now && documents.get(on) === at) entered.set(at, now)
         // The same field on a later page is the later one's; one of another page is not on this one.
         const all = new Map([...entered].flatMap(([d, fields]) => fields.map(f => [f.key, { ...f, here: f.here && d === at }] as const)))
-        return [...all.values()]
+        return now === null && all.size === 0 ? null : [...all.values()]
       },
       async choices() {
         const now = readPageChoices(await read(BROWSER_CHOICES_SCRIPT))

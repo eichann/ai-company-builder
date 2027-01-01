@@ -221,6 +221,8 @@ export function browserPromiseVerdict(input: {
   check: BrowserPermitCheck
   promise: BrowserPromiseState
   made: ReadonlySet<string>
+  /** Digests this very write carries in a field the AI typed them into: that field's values, which approve no address. */
+  spent?: ReadonlySet<string>
 }): BrowserPromiseVerdict {
   const { frame, frameIdx, check, promise } = input
   const has = (k: string) => Object.prototype.hasOwnProperty.call(check.fields, k)
@@ -243,7 +245,7 @@ export function browserPromiseVerdict(input: {
   for (const i of frame.confirm === 'person' && frame.showAll ? [] : browserOpenSegments(frame.path)) {
     if (input.made.has(segments[i] ?? '')) continue
     const d = check.segments[i]
-    if (d !== null && d !== undefined && (promise.values.has(d) || promise.targets.get(frameIdx)?.has(d) === true)) continue
+    if (d !== null && d !== undefined && ((promise.values.has(d) && !input.spent?.has(d)) || promise.targets.get(frameIdx)?.has(d) === true)) continue
     targets.push(i)
   }
   if (unbound.length + outside.length + targets.length === 0) return { kind: 'kept' }
