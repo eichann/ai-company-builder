@@ -122,6 +122,16 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   const people = (member: Member): string[] => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
 
   /**
+   * The ways words name a folder: by its name; one of a single letter only where written as a folder (its path, in
+   * brackets, beside a slash or 「フォルダ」), or every sentence with that letter would count.
+   */
+  function writtenAs(path: string): string[] {
+    const name = path.split('/').at(-1) ?? ''
+    if (name.length !== 1) return name ? [name] : []
+    return [`「${name}」`, `『${name}』`, `【${name}】`, `"${name}"`, `“${name}”`, `${name}/`, `/${name}`, `${name}フォルダ`, `${name}のフォルダ`, ...(path.includes('/') ? [path] : [])]
+  }
+
+  /**
    * The words name a folder their writer sees and `to` does not. One the writer cannot see either is not told to them; of
    * a writer who left (null) it is not known what they could see, so any counts. `to` null: someone who is no member,
    * who sees only what is open to everyone.
@@ -133,8 +143,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     const flat = (s: string) => s.normalize('NFKC').toLowerCase()
     const text = flat(words)
     return scopes.some((s) => {
-      const name = flat(s.path.split('/').at(-1) ?? '')
-      return name.length >= 2 && text.includes(name) && (!own || own.file(s.path)) && !(theirs ? theirs.file(s.path) : openToEveryone(scopes, companyId, s.path))
+      return writtenAs(flat(s.path)).some(w => text.includes(w)) && (!own || own.file(s.path)) && !(theirs ? theirs.file(s.path) : openToEveryone(scopes, companyId, s.path))
     })
   }
 
@@ -569,8 +578,8 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const answers = gone.flatMap(({ w, q }) => {
         const question = q && textFor(member, q, w)
         if (!q || question === null || q.answer === null || !q.answeredBy || !q.answeredAt) return []
-        // Written to the member it waited for: to another person of the work, as any words with a folder's name in them.
-        if (w.userId !== member.userId && namesHidden(member.companyId, deps.memberOf(member.companyId, q.answeredBy), member, q.answer)) return []
+        // Someone else may have written it, and what the receiver sees may have changed since: looked at as it is handed on, whoever takes it.
+        if (namesHidden(member.companyId, deps.memberOf(member.companyId, q.answeredBy), member, q.answer)) return []
         const heardFrom = q.heard ? q.asked : null
         return [{ question, answer: q.answer, by: q.answeredBy, byName: deps.nameOf(q.answeredBy), heardFrom, heardFromName: nameOfAsked(heardFrom), at: q.answeredAt }]
       })

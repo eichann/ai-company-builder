@@ -168,6 +168,15 @@ async function askedMori(id = visit()) {
   return { id, t, q: q.value.id as string }
 }
 
+/** A question already with the owner, who reads every folder. */
+async function askedBoss(id: string) {
+  const run = await turn(ito, id)
+  const q = run.ask(boss)
+  expect(q, JSON.stringify(q)).toMatchObject({ ok: true })
+  expect(press(ito, q.value.id, { to: { member: boss.userId } })).toMatchObject({ ok: true })
+  return { t: { ...run, q: q.value.id as string } }
+}
+
 describe('a question of a step that declares nothing for it', () => {
   it('ends the run, goes when its person sends it, and its answer starts the same run once — on its own person’s side, with what came', async () => {
     const { id, t, q } = await askedMori()
@@ -414,6 +423,31 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
       expect(Q().answer(other, HAND, q, { text: w.answer })).toEqual({ ok: true, value: { used: true } })
       expect((await claim(sato, id)).value.continues).toEqual({ soFar: null, answers: [], unanswered: [], withheld: 1 })
     }
+  })
+
+  it('hands an answer on without a folder name its receiver cannot see, also to the one the work waited for', async () => {
+    const id = visit(ito)
+    const { t } = await askedBoss(id)
+    expect(Q().answer(boss, HAND, t.q, { text: '「特別な相談」に書きました' })).toEqual({ ok: true, value: { used: true } })
+    expect((await claim(ito, id)).value.continues).toEqual({ soFar: '日程の案まで作った', answers: [], unanswered: [], withheld: 1 })
+  })
+
+  it.each([
+    ['現場/甲', '「甲」を見てください', true],
+    ['現場/甲', '現場／甲に入れました', true],
+    ['現場/甲', '甲フォルダにあります', true],
+    ['甲', '甲/見積.md にあります', true],
+    ['甲', '『甲』のとおりです', true],
+    ['現場/甲', '甲斐さんが知っています', false],
+    ['甲', '甲は有料です', false],
+  ])('a one-letter folder %s counts only where written as a folder: %s', async (path, text, hidden) => {
+    db.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('rq-one', ?, ?, 'folder', 'rq-one-repo', ?)").run(CO, path, ts())
+    try {
+      const id = visit(ito)
+      const { t } = await askedBoss(id)
+      expect(Q().answer(boss, HAND, t.q, { text })).toEqual({ ok: true, value: { used: true } })
+      expect((await claim(ito, id)).value.continues).toMatchObject({ withheld: hidden ? 1 : 0, answers: hidden ? [] : [{ answer: text }] })
+    } finally { db.prepare("DELETE FROM scopes WHERE id = 'rq-one'").run() }
   })
 
   it('counts as seen by a writer who left: what they could read is not known any more', async () => {
