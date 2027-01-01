@@ -10,7 +10,7 @@ import { mayStillGo, type ReminderChange, type ReminderNeed, type ReminderOffer,
 export interface PlanStep { number: number | null; name: string; asks: 'all' | 'one' | 'nobody'; chosen: string | null; people: Array<{ member: string | null; seenAs: string }> }
 export interface ReminderPlan {
   title: string; recordId: string; subject: string | null; subjectIn: string | null; watched: string[]; onlyOne: boolean
-  /** The fingerprint of the member's own way of reading (watch.yaml); left out where the record's type says how. */
+  /** SEARCHED_READING where the app finds the thing by searching; left out where the record's type says how to read it. */
   reading?: string
   /** With `reading`: the site's host. With `subject` it says which application it is. */
   site?: string
@@ -22,7 +22,8 @@ export interface Preview { hash: string; content: ShownContent; rendered: Array<
 export interface ReminderView {
   id: string; recordId: string; subject: string | null; content: ShownContent | null
   rounds: Array<{ round: number; from: string; until: string; state: 'waiting' | 'over'; reason: string | null; sends: Array<{ step: number; to: string; nth: number; state: ReminderSendState; reason: string | null }> }>
-  people: Array<{ step: number; member: string; turnSince: string | null; quiet: { at: string; why: string } | null }>
+  /** `from`: of one read by searching, no earlier than when the first may leave to them. */
+  people: Array<{ step: number; member: string; turnSince: string | null; quiet: { at: string; why: string } | null; from?: string | null }>
   lastLookAt: string | null; endedAt: string | null; endReason: string | null; endSaid: string | null
 }
 
@@ -42,8 +43,8 @@ const OF_DAY = { from: '10:00', until: '17:00' } as const
 const written = (s: string) => s.normalize('NFKC').replace(/\s+/g, '')
 
 /** One time on each business day, from the next one on, enough for every step to be reminded twice (none can be added later). */
-export function firstTimes(steps: readonly PlanStep[], today: string, holidays: readonly string[]): ReminderTime[] {
-  const many = Math.min(L.times, 2 * steps.filter(s => remindedIn(s).length > 0).length + 1)
+export function firstTimes(steps: readonly PlanStep[], today: string, holidays: readonly string[], days?: number): ReminderTime[] {
+  const many = Math.min(L.times, days ?? 2 * steps.filter(s => remindedIn(s).length > 0).length + 1)
   const out: ReminderTime[] = []
   let day = today
   while (out.length < many) {

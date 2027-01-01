@@ -43,7 +43,7 @@ export interface PreviewOperator {
     cli: PreviewOperatorCli; model: string; material: unknown; signal: AbortSignal; timeoutMs: number
     parentEnv: Readonly<Record<string, string | undefined>>
     /** The window tools' fixed prompt (agent-browser.md "The operator's window tools"); absent: the preview's. */
-    prompt?: 'browse' | 'work-preview' | 'work' | 'point' | 'reading' | 'already-there' | 'choice-match' | 'table' | 'rows'
+    prompt?: 'browse' | 'work-preview' | 'work' | 'point' | 'chase' | 'reading' | 'already-there' | 'choice-match' | 'table' | 'rows'
     /** The window tools' screen image (memory only, for this step: agent-browser.md "The operator sees the screen"). */
     image?: BrowserOperatorImage | null
   }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }>

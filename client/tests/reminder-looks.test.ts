@@ -8,6 +8,7 @@ import { createReminderLooks, entrustedReminderOf, REMINDER_LOOK_WORDS, reminder
 import type { SeenOutcome } from '../shared/seen-on-site'
 
 const T0 = Date.parse('2026-12-28T00:00:00Z'), MIN = 60_000, HOUR = 60 * MIN
+const SEARCHED = 'sha256:searched'
 const shown = { value: 'waiting', valueLabel: '待ち', number: 'R-7', site: 'site.example', at: '', how: { where: 'list' as const, headings: { state: '状態', number: '番号' }, address: '/list' } }
 const now1 = [{ number: null, step: '2次', people: null }]
 const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1, route: null } }
@@ -253,3 +254,33 @@ test('one pinned to the member\'s own way of reading is looked at without a fiel
   await looks.tick()
   assert.deepEqual([said, answers], [['sha256:pinned'], ['sha256:pinned']])
 })
+
+test('one that searches says who asked, runs at most two searches in a round, and one read another way is not looked at', async t => {
+  const { w, deps } = searched()
+  const looks = createReminderLooks(deps)
+  t.after(() => looks.stop())
+  looks.know('co')
+  for (let i = 0; i < 6; i++) { w.clock = T0 + HOUR + i * 10 * MIN; await looks.tick() }
+  assert.deepEqual(w.answers, Array(2).fill({ subject: 'R-7', standing: { is: 'unsure' }, askedBy: null, reading: SEARCHED }))
+  const old = searched()
+  const other = createReminderLooks({ ...old.deps, own: async () => null })
+  t.after(() => other.stop())
+  other.know('co')
+  old.w.clock = T0 + HOUR
+  await other.tick()
+  await other.tick()
+  assert.deepEqual([old.w.answers, old.w.page, old.w.told], [[], 0, [REMINDER_LOOK_WORDS.oldReading]])
+})
+
+function searched() {
+  const w = { clock: T0, answers: [] as unknown[], page: 0, told: [] as string[] }
+  const deps: ReminderLooksDeps = {
+    api: {
+      list: async () => [{ id: 'm1', recordId: 'r1', subject: 'R-7', subjectIn: null, reading: SEARCHED, site: 'site.example', title: '見本', ended: false, lastLookAt: T0, rounds: [{ round: 1, from: T0 + HOUR, until: T0 + 3 * HOUR, over: false }] }],
+      begin: async () => 'look-1', answer: async (_c, _id, _l, body) => { w.answers.push(body); return 'taken' },
+    },
+    own: async () => ({ reading: SEARCHED, look: async () => ({ kind: 'searched', standing: { is: 'unsure' }, askedBy: null }) }),
+    look: async () => { w.page++; return WAITS }, mayRun: async () => true, userId: () => 'u1', tell: (_c, _r, words) => { w.told.push(words) }, now: () => w.clock,
+  }
+  return { w, deps }
+}

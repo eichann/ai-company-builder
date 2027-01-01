@@ -1,0 +1,84 @@
+// Reading what a search stopped on (shared/browser-chase-search.ts). Each confusing screen is read with an AI that **makes
+// the mistake that screen invites**: what is counted is what the app itself stops, not how often a real AI errs (not measured).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readChase } from '../shared/browser-chase-search'
+import { pointPage, type PointPage } from '../shared/browser-point'
+import { readHtml } from './site-page'
+
+const table = (head: string[], ...rows: string[][]) => `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`
+const pageOf = (html: string) => pointPage(readHtml(html)!)
+const at = (page: PointPage, words: string, on = words) => ({ line: page.lines.findIndex(l => l.text.includes(on)) + 1, words })
+
+type Means = 'waiting' | 'done' | 'returned'
+/** What the AI answers: each word with a piece of the line it means. */
+type Says = { state: [words: string, on: string, means: Means]; who?: Array<[string, string]>; by?: [string, string] }
+const read = (html: string, says: Says, number = 'R-7') => {
+  const page = pageOf(html)
+  return readChase(JSON.stringify({
+    state: { ...at(page, says.state[0], says.state[1]), means: says.state[2] },
+    waitingFor: (says.who ?? []).map(([w, on]) => at(page, w, on)),
+    askedBy: says.by ? at(page, says.by[0], says.by[1]) : null,
+  }), page, number)
+}
+const people = (r: ReturnType<typeof readChase>) => (r.kind === 'read' && r.standing.is === 'waiting' && r.standing.turn.is === 'read' ? r.standing.turn.now.flatMap(t => t.people ?? []) : [])
+
+const HEAD = ['申請番号', '申請者', '状態', '承認者']
+const LIST = table(HEAD, ['R-7', '申請 太郎', '承認待ち', '佐倉 花'], ['R-8', '申請 太郎', '承認済み', '高木 一'])
+
+test('the state, who is waited for and who asked come from the app’s own copy of the page', () => {
+  const r = read(LIST, { state: ['承認待ち', 'R-7', 'waiting'], who: [['佐倉 花', 'R-7']], by: ['申請 太郎', 'R-7'] })
+  assert.deepEqual(r, { kind: 'read', state: '承認待ち', askedBy: '申請 太郎', standing: { is: 'waiting', turn: { is: 'read', now: [{ number: null, step: null, people: ['佐倉 花'] }], route: null } } })
+})
+
+test('words that are not on the pointed line are nothing, and a name is never cut out of a longer one', () => {
+  const page = pageOf(table(HEAD, ['R-7', '申請 太郎', '承認待ち', '佐倉 花子']))
+  const line = at(page, '', 'R-7').line
+  const answer = (who: string, state = '承認待ち') => readChase(JSON.stringify({ state: { line, words: state, means: 'waiting' }, waitingFor: [{ line, words: who }], askedBy: null }), page, 'R-7')
+  assert.deepEqual(answer('佐倉 花子', '承認待ち'), { kind: 'read', state: '承認待ち', askedBy: null, standing: { is: 'waiting', turn: { is: 'read', now: [{ number: null, step: null, people: ['佐倉 花子'] }], route: null } } })
+  for (const who of ['佐倉 花', '高木 一', '']) assert.deepEqual(people(answer(who)), [])
+  assert.deepEqual(answer('佐倉 花子', '差し戻し'), { kind: 'unsure' })
+})
+
+test('a page without the number, an answer that cannot be read, or a state not chosen is 「分からない」, never 「ない」', () => {
+  const page = pageOf(LIST)
+  for (const answer of ['', 'no', JSON.stringify({ state: null, waitingFor: [] })]) assert.deepEqual(readChase(answer, page, 'R-7'), { kind: 'unsure' })
+  assert.deepEqual(read(LIST, { state: ['承認待ち', 'R-7', 'waiting'] }, 'R-70'), { kind: 'unsure' })
+  assert.deepEqual(readChase(JSON.stringify({ state: { line: 2, words: '承認待ち', means: 'waiting' } }), { ...page, truncated: true }, 'R-7'), { kind: 'unsure' })
+})
+
+test('the one said to have asked and not found on the page is doubt', () => {
+  const page = pageOf(LIST)
+  const answer = JSON.stringify({ state: { ...at(page, '承認待ち', 'R-7'), means: 'waiting' }, waitingFor: [], askedBy: { line: 2, words: '別の 人' } })
+  assert.deepEqual(readChase(answer, page, 'R-7'), { kind: 'unsure' })
+})
+
+// ── Confusing screens ──────────────────────────────────────────────────────────
+// `stopped`: the app takes nothing wrong from the mistaken answer. `passed`: it cannot tell, and only the AI's judgment
+// (and the member's telling before anything leaves) stands there. The numbers below are the measure; a change that lets
+// one more through, or stops one that passed, shows here.
+const CONFUSING: Array<{ name: string; html: string; says: Says; wrong: 'send' | 'stop' }> = [
+  { name: '隣の行の承認者', wrong: 'send', html: LIST, says: { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', 'R-8']] } },
+  { name: '隣の行の「承認済み」', wrong: 'stop', html: LIST, says: { state: ['承認済み', 'R-8', 'done'] } },
+  { name: '関連申請の番号がある行の人', wrong: 'send', html: '<p>申請番号 R-7 状態 承認待ち</p><p>関連 R-9 承認者 高木 一</p>', says: { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', 'R-9']] } },
+  { name: '承認済みなのに承認者の欄が残る', wrong: 'send', html: table(HEAD, ['R-7', '申請 太郎', '承認済み', '佐倉 花']), says: { state: ['承認済み', 'R-7', 'waiting'], who: [['佐倉 花', 'R-7']] } },
+  { name: '別の状態の列（支払の列）を状態と取る', wrong: 'stop', html: table(['申請番号', '状態', '支払'], ['R-7', '承認待ち', '支払済み']), says: { state: ['支払済み', 'R-7', 'done'] } },
+  { name: '番号の無い行の、別の件の承認者', wrong: 'send', html: '<p>申請番号 R-7 状態 承認待ち</p><p>ほかの申請の承認者 高木 一</p>', says: { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', '高木']] } },
+]
+
+test('of the confusing screens, what the app itself stops and what rests on the AI', () => {
+  const passed = CONFUSING.filter(c => {
+    const r = read(c.html, c.says)
+    return c.wrong === 'send' ? people(r).length > 0 : r.kind === 'read' && r.standing.is !== 'waiting'
+  }).map(c => c.name)
+  assert.deepEqual(passed, ['承認済みなのに承認者の欄が残る', '別の状態の列（支払の列）を状態と取る', '番号の無い行の、別の件の承認者'])
+})
+
+// The other side: a right answer the app refuses. Nothing leaves and nothing ends; the member is not chased for.
+test('a right answer is refused where its line has another number written the same way', () => {
+  const linked = table(['申請番号', '状態', '承認者', '元の申請'], ['R-7', '承認待ち', '佐倉 花', 'R-3'])
+  assert.deepEqual(read(linked, { state: ['承認待ち', 'R-7', 'waiting'], who: [['佐倉 花', 'R-7']] }), { kind: 'unsure' })
+  // A number of digits alone is like any figure of as many digits, on the same line.
+  const figures = table(['番号', '状態', '金額'], ['10421', '承認待ち', '55000'])
+  assert.deepEqual(read(figures, { state: ['承認待ち', '10421', 'waiting'] }, '10421'), { kind: 'unsure' })
+})

@@ -1,65 +1,60 @@
-// An application already filed, whose approval is chased from here on (shared/core/watch-reading.ts): the app reads the page
-// by the member's own `watch.yaml`, shows what it read and what would be sent, and on their one press entrusts a reminder.
-// The looks at the reminder's times read the same way. The server alone sends. Where 「which application」 is kept is
-// chased-store.ts's alone: here it is a number and a reading's fingerprint, handed in by the reminder itself.
-// A window of the site the AI opened and is done with is put away when the member asks (features/browser/look.ts `asked`).
+// An application already filed, chased from here on, from one request in a consultation: the app finds it on the site
+// (features/browser/search-thing.ts), and where it waits for a colleague, entrusts a reminder that names nobody
+// (SEARCHED_READING, shared/core/entrusted-reminders.ts) and answers its first look with what was just read. There is no
+// press on the names (owner decision 01-01): the server tells the member of each one before anything leaves to them, and
+// 「催促を止める」 stands on the card. The looks at the reminder's times search the same way. The server alone sends.
 //
 // What always holds:
-// - no やること is made for a press the server would refuse;
-// - nothing is kept or entrusted before the person's press, and the press names the hash of what stood on the screen; where the
-//   server would send anything else than was shown, nothing is entrusted and the new content is shown instead;
-// - the AI hands over a number and the reading's name, never a word of what was read, and gets one line back;
+// - nothing is entrusted unless the search read it waiting for a colleague who is certainly one member, and filed by the
+//   member themselves where the page says who;
+// - no やること is made for a reminder the server would refuse;
+// - the words that leave are fixed here, with the number the page was checked for: none of them is the AI's;
 // - one person has one reminder of one application (site and number), which the server decides;
-// - the reminder is pinned to the reading's fingerprint: a `watch.yaml` changed since is not what the server takes a look of;
-// - no certain state, or nobody's name where it waits: no offer, and at a look, 「unsure」, which sends nothing;
-// - offers are in memory alone, one person's.
-// To throw it away: this file, shared/chase-card.ts, its card, the `chase_offer` tool and their lines in main.ts.
-import { createHash, randomUUID } from 'node:crypto'
+// - the AI gets one line back, made here.
+// To throw it away: this file, search-thing.ts, the `chase_entrust` tool and their lines in main.ts.
+import { randomUUID } from 'node:crypto'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { companyToday } from '../../../../shared/core/company-day'
-import { isReminderSubject, remindedOf, renderedReminders, REMINDER_REFUSALS } from '../../../../shared/core/entrusted-reminders'
-import { isValidSkillName } from '../../../../shared/core/names'
-import { parseWatchReading, watchReadingCanonical, type WatchReading } from '../../../../shared/core/watch-reading'
-import { sameDomainPath } from '../../../shared/browser-browse'
-import { readSeenAndTurn, type Turn } from '../../../shared/browser-seen-turn'
-import { seenItem, type Seen } from '../../../shared/browser-seen-state'
-import type { ChaseCardState } from '../../../shared/chase-card'
-import type { ReminderChange, ReminderNeed, ReminderOffer } from '../../../shared/reminder-views'
-import type { SeenOutcome } from '../../../shared/seen-on-site'
-import { logCode, logWarn } from '../../app-log'
-import type { PageLook, PageLooked } from '../browser/seen'
+import { isReminderSubject, namedIn, REMINDER_REFUSALS, SEARCHED_READING } from '../../../../shared/core/entrusted-reminders'
+import { reminderDay, REMINDER_WORDS } from '../../../shared/reminder-views'
+import type { ReminderLooksDeps } from '../browser/reminder-looks'
+import type { ThingSearch } from '../browser/search-thing'
 import type { RemindersHttp } from './api'
 import type { ChasedStore } from './chased-store'
 import type { ReminderDeskDeps } from './desk'
-import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, needOf, offerOf, planSteps, type Preview, type ReadStep, type ReminderPlan } from './plan'
+import { DEFAULT_WAIT_HOURS, firstTimes, localOf, needOf, type ReminderPlan, type ReminderView } from './plan'
 
 export const CHASE_DESK_WORDS = {
-  noReading: '画面の読み方が見つからないか、書き方が違うため、確かめられませんでした。',
-  notSite: '読み方に、状況を見るページのアドレス（screen）がないため、確かめられません。',
-  badNumber: '申請の番号を確かめられなかったため、追いかけられません。',
+  badNumber: '番号を確かめられなかったため、追いかけられません。何も任せていません。',
   already: REMINDER_REFUSALS.same_thing,
   notAllowed: 'このパソコンでブラウザ操作が使えるようになっていないか、このサイトが許可されていません。設定の「ブラウザ操作」で確かめてから、もう一度頼んでください。何も任せていません。',
-  needLogin: 'このサイトにまだログインしていません。設定の「ブラウザ操作」で［開いてログインする］を押してログインし、窓を閉じてから、もう一度頼んでください。何も任せていません。',
-  windowOpen: 'このサイトの窓が開いています。閉じてから、もう一度頼んでください。何も任せていません。',
-  notRead: 'サイトの画面から、この申請の様子を読み取れませんでした。何も任せていません。',
-  done: 'この申請は、もう承認されています。催促は要りません。',
-  cannotGoOn: 'この申請は、戻されています。内容を直してください。催促は任せていません。',
-  noName: 'だれが承認するかが画面に出ないため、催促は任せられません。',
-  gone: 'この内容は、もう新しいものに替わっています。もう一度頼んでください。',
-  changed: '内容が変わりました。もう一度確かめて、押してください。まだ任せていません。',
-  failed: 'うまくいきませんでした。少し待ってから、もう一度押してください。',
-  shown: '読んだ内容と送る文を、カードで画面に出しました。まだ何も任せていません。メンバーがカードのボタンを押すと、任せられます。「任せました」とは言わない。',
+  needLogin: 'このサイトにまだログインしていません。設定の「ブラウザ操作」で［開いてログインする］を押してログインしてから、もう一度頼んでください。何も任せていません。',
+  busy: 'このサイトで、AI の別の作業が動いています。終わってから、もう一度頼んでください。何も任せていません。',
+  notRead: 'サイトの画面から、この件の様子を読み取れませんでした。何も任せていません。',
+  done: 'この件は、もう済んでいます。催促は要りません。',
+  cannotGoOn: 'この件は、戻されています。内容を直してください。催促は任せていません。',
+  notYours: '画面で出した人の名前が、あなたではありません。自分の出した件だけ任せられます。何も任せていません。',
+  noName: '画面から、だれの対応を待っているかを、会社のメンバー1人に決められませんでした。何も任せていません。',
+  failed: 'うまくいきませんでした。少し待ってから、もう一度頼んでください。',
+  /** Entrusted, and who is waited for not answered yet: the next look says it. */
+  laterWho: '催促を任されました。だれに送るかは、次に見に行った時に確かめて、送る前にお知らせします。',
 } as const
 const W = CHASE_DESK_WORDS
 
-export interface ChaseAsk { title: string; number: string; reading: string }
+/** What leaves, as each colleague reads it; `{相手}` is put in by the server. */
+export const chaseTexts = (number: string): string[] => [
+  `{相手}さん、お疲れさまです。番号「${number}」の件で、ご確認をお願いしています。お手すきのときに見ていただけますか。行き違いでしたらすみません。`,
+  `{相手}さん、番号「${number}」の件が、まだお手元にあるようでしたら、ご確認をお願いします。行き違いでしたらすみません。`,
+]
+/** Business days it is looked at: who is waited for may change on the way, and no time can be added later. */
+const DAYS = 6
+
+export interface ChaseAsk { title: string; number: string; site: string }
 export interface ChaseDeskDeps {
-  http: Pick<RemindersHttp, 'preview' | 'entrust' | 'members' | 'holidays'>
+  http: Pick<RemindersHttp, 'preview' | 'entrust' | 'list' | 'members' | 'holidays'>
+  looks: Pick<ReminderLooksDeps['api'], 'begin' | 'answer'>
   store: ChasedStore
-  /** The texts of the member's own `watch.yaml` files, by name (reading-files.ts). */
-  readingTexts(companyId: string): Promise<Array<{ name: string; text: string }>>
-  /** The look every other look is made by (features/browser/look.ts): read only, one hidden window. */
-  look(ask: PageLook): Promise<PageLooked<string>>
+  search: Pick<ThingSearch, 'search' | 'able'>
   userId(): string | null
   /** The service it goes through: its display name, and the page where the member allows it (desk.ts's own). */
   service: Pick<ReminderDeskDeps['service'], 'name' | 'allow'>
@@ -67,185 +62,92 @@ export interface ChaseDeskDeps {
   now?: () => number
 }
 
-interface Held { userId: string; companyId: string; ask: ChaseAsk; number: string; stateLabel: string; pictures: string[]; plan: ReminderPlan; preview: Preview; members: Array<{ id: string; name: string }>; pressId: string; recordId: string | null; needs: ReminderNeed | null }
-
-const digest = (s: string) => `sha256:${createHash('sha256').update(s).digest('hex')}`
-type Read = { seen: Extract<Seen, { kind: 'seen' }>; turn: Turn | null; pictures: string[] | null }
-
-/** The plan as the server would show it, built here: the row it is of exists only after the press. */
-function localPreview(plan: ReminderPlan, everybody: ReadonlyArray<{ id: string; name: string }>): Preview {
-  const ids = [...new Set(remindedOf(plan.steps).map(p => p.member))]
-  const content = { ...plan, timeZone: DEFAULT_COMPANY_TIME_ZONE, people: ids.map(member => ({ member, name: everybody.find(m => m.id === member)?.name ?? null, destination: '' })) }
-  return { hash: digest(JSON.stringify(content)), content, rendered: renderedReminders({ ...content, watched: {} }) }
+/** 「佐倉 花さんへは、1月5日以降に送ります」 of those one may leave to. */
+function whenWords(view: ReminderView | undefined): string | null {
+  const c = view?.content
+  if (!c) return null
+  const due = view.people.flatMap(p => (p.from ? [{ name: c.people.find(x => x.member === p.member)?.name ?? '相手', from: localOf(p.from, c.timeZone) }] : []))
+  if (due.length === 0) return null
+  return due.map(d => `${reminderDay(d.from.slice(0, 10))} ${Number(d.from.slice(11, 13))}時以降に、${d.name}さんへ送ります。`).join('')
 }
-/** What a person was shown of it: who gets which words and when. The row's id is not part of it. */
-const shownAs = (p: Preview) => JSON.stringify([
-  p.content.title, p.content.subject,
-  p.content.steps.map(s => [s.name, s.asks, s.chosen, s.people.map(x => [x.member, x.seenAs])]),
-  p.content.times.map(t => [t.from, t.until]), p.content.waitHours, p.rendered.map(r => [r.step, r.member, r.texts]),
-])
 
 export function createChaseDesk(deps: ChaseDeskDeps) {
   const now = deps.now ?? Date.now
-  const held = new Map<string, Held>()
-
-  async function readings(companyId: string): Promise<Array<{ name: string; reading: WatchReading; hash: string }>> {
-    return (await deps.readingTexts(companyId)).flatMap(({ name, text }) => {
-      const parsed = isValidSkillName(name) ? parseWatchReading(text) : null
-      return parsed?.ok ? [{ name, reading: parsed.reading, hash: digest(watchReadingCanonical(parsed.reading)) }] : []
-    })
-  }
-
-  /** The state and whose turn it is, off one copy of the page. */
-  async function read(companyId: string, reading: WatchReading, number: string, asked: boolean, signal?: AbortSignal): Promise<Read | { not: PageLooked<string> }> {
-    const at = reading.screen ?? ''
-    const host = URL.canParse(at) ? new URL(at).hostname : ''
-    const path = sameDomainPath(at, host)
-    if (path === null) return { not: { kind: 'not-read', why: 'failed' } }
-    const declared = { words: reading.words, stateHeading: reading.stateHeading, keyHeading: reading.keyHeading }
-    const whose = { ...reading.turn, keyHeading: reading.keyHeading, while: Object.keys(reading.means).filter(o => reading.means[o] === 'waiting') }
-    let turn: Turn | null = null
-    const looked = await deps.look({
-      companyId, host, path, target: number, item: seenItem({ label: '状況' }, declared), pictures: asked, asked, ...(signal ? { signal } : {}),
-      read: (answer, words) => {
-        const both = readSeenAndTurn(answer, declared, whose, words, number)
-        turn = both.turn
-        const lines = turn && (turn as Turn).kind === 'turn' ? (turn as Extract<Turn, { kind: 'turn' }>).at.map(i => words.lines[i].at) : []
-        return both.state && { seen: both.state, lines: both.state.kind === 'seen' ? [...new Set([both.state.at, ...lines])] : [] }
-      },
-    })
-    // Only which way it failed: never a word of the page.
-    if (looked.kind !== 'read' || looked.seen.kind !== 'seen') logWarn('chase', 'a look did not read the thing', { why: logCode(looked.kind === 'not-read' ? looked.why : looked.seen.kind === 'unsure' ? looked.seen.why : null) })
-    else if (asked && !looked.pictures) logWarn('chase', 'a look came without its picture')
-    return looked.kind === 'read' && looked.seen.kind === 'seen' ? { seen: looked.seen, turn, pictures: looked.pictures } : { not: looked }
-  }
 
   return {
-    has: (id: string) => held.has(id),
-    clear: () => held.clear(),
+    /** Whether a chase can be read here at all; else nobody is led to a tool that can only say no. */
+    ready: (): boolean => deps.search.able(),
 
-    /** Whether the member has any way of reading a site here; without one there is nothing to offer. */
-    ready: async (companyId: string) => (await readings(companyId)).some(r => r.reading.screen),
-
-    /** For the AI's tool. `id`: a card to put up; else why there is none. */
-    async offer(companyId: string, ask: ChaseAsk): Promise<{ id: string; say: string } | { say: string }> {
+    /** For the AI's tool. `recordId`: it is entrusted, and hangs on this record. */
+    async entrust(companyId: string, ask: ChaseAsk, signal: AbortSignal): Promise<{ recordId: string; say: string } | { say: string }> {
       const me = deps.userId()
       if (!me) return { say: W.failed }
-      const own = (await readings(companyId)).find(r => r.name === ask.reading)
-      if (!own) return { say: W.noReading }
-      if (!own.reading.screen) return { say: W.notSite }
-      if (!isReminderSubject(ask.number) || ask.number !== ask.number.trim()) return { say: W.badNumber }
-      const got = await read(companyId, own.reading, ask.number, true)
-      if ('not' in got || !got.pictures) {
-        const why = 'not' in got && got.not.kind === 'not-read' ? got.not.why : null
-        return { say: why === 'not-allowed' ? W.notAllowed : why === 'need-login' ? W.needLogin : why === 'window-open' ? W.windowOpen : W.notRead }
-      }
-      const means = own.reading.means[got.seen.value]
-      if (means !== 'waiting') return { say: means === 'done' ? W.done : W.cannotGoOn }
-      const turn = got.turn
-      if (turn?.kind !== 'turn' || turn.now.some(t => t.people === null)) return { say: W.noName }
+      const { number, site, title } = ask
+      if (!isReminderSubject(number) || number !== number.trim()) return { say: W.badNumber }
+      const mine = () => deps.userId() === me && !signal.aborted
       const [everybody, holidays] = await Promise.all([deps.http.members(companyId), deps.http.holidays(companyId)])
-      if (!everybody || deps.userId() !== me) return { say: W.failed }
-      const waiting = turn.now.map((t): ReadStep => ({
-        number: t.number, name: t.step ?? '承認', asks: t.people!.length > 1 ? 'one' : 'all', people: t.people!.map(seenAs => ({ seenAs })),
-      }))
-      // Where the page shows every step, each is kept: the server names nobody off a table other than the one shown
-      // (`turnsNow`). Only those waited for now have people, so no other step is ever reminded.
-      const steps = planSteps(turn.route?.map(r => waiting.find(w => w.number === r.number) ?? { number: r.number, name: r.step, asks: 'all' as const, people: [] }) ?? waiting, everybody, me)
+      if (!everybody || !mine()) return { say: W.failed }
       const plan: ReminderPlan = {
-        title: ask.title, recordId: '', subject: got.seen.number, subjectIn: null, reading: own.hash, site: new URL(own.reading.screen).hostname, watched: [], onlyOne: false,
-        steps, times: firstTimes(steps, companyToday(now(), DEFAULT_COMPANY_TIME_ZONE), holidays), texts: [...DEFAULT_TEXTS], waitHours: DEFAULT_WAIT_HOURS,
+        title, recordId: '', subject: number, subjectIn: null, reading: SEARCHED_READING, site, watched: [], onlyOne: false, steps: [],
+        times: firstTimes([], companyToday(now(), DEFAULT_COMPANY_TIME_ZONE), holidays, DAYS), texts: chaseTexts(number), waitHours: DEFAULT_WAIT_HOURS,
       }
-      const id = `chase-${randomUUID()}`
-      held.set(id, {
-        userId: me, companyId, ask, number: got.seen.number, stateLabel: own.reading.words[got.seen.value]?.[0] ?? '', pictures: got.pictures,
-        plan, preview: localPreview(plan, everybody), members: everybody.filter(m => m.id !== me), pressId: randomUUID(), recordId: null, needs: null,
-      })
-      return { id, say: W.shown }
-    },
-
-    card(companyId: string, id: string): ChaseCardState | null {
-      const h = held.get(id)
-      if (!h || h.companyId !== companyId || h.userId !== deps.userId()) return null
-      if (h.recordId) return { is: 'done', recordId: h.recordId }
-      const offer: ReminderOffer = offerOf(h.preview, { via: deps.service.name, on: true, members: h.members, ownTexts: true, namesNoOne: false })
-      // A step with nobody here is one not waited for now (above), not one the site names nobody for.
-      const skipped = offer.skipped.map(s => ({ ...s, why: 'later' as const }))
-      return { is: 'offer', title: h.ask.title, number: h.number, stateLabel: h.stateLabel, pictures: h.pictures, offer: { ...offer, skipped }, ...(h.needs ? { needs: h.needs } : {}) }
-    },
-
-    revise(companyId: string, id: string, hash: string, change: ReminderChange): string | null {
-      const h = held.get(id)
-      if (!h || h.companyId !== companyId || h.userId !== deps.userId() || h.recordId || h.preview.hash !== hash) return W.gone
-      const next = changedPlan(h.plan, change)
-      if (!next) return W.failed
-      h.plan = next
-      h.preview = localPreview(next, [...h.members])
-      return null
-    },
-
-    /** Opens the page where the member allows what a press was refused for. */
-    async permit(companyId: string, id: string, needs: ReminderNeed): Promise<string | null> {
-      const h = held.get(id)
-      return h && h.companyId === companyId && h.userId === deps.userId() ? deps.service.allow(companyId, needs) : W.gone
-    },
-
-    /** The member's one press: the row is kept, and what stood on the screen is entrusted. Safe to press again. */
-    async entrust(companyId: string, id: string, hash: string): Promise<string | null> {
-      const h = held.get(id)
-      const mine = () => !!h && h.userId === deps.userId()
-      if (!h || !mine() || h.companyId !== companyId || h.preview.hash !== hash) return W.gone
-      if (h.recordId) return null
-      /** What the server would send now, only while it is what stood on the screen; else why the press does not count. */
-      const asShown = async (plan: ReminderPlan): Promise<Preview | string> => {
-        const a = await deps.http.preview(companyId, plan)
-        h.needs = a.ok ? null : needOf(a.code)
-        if (!a.ok && a.code === 'REMINDER_NO_RECORD') deps.store.forget(companyId, { number: h.number, site: plan.site! })
-        if (!a.ok) return a.say ?? W.failed
-        if (!mine() || h.preview.hash !== hash) return W.gone
-        if (shownAs(a.value) === shownAs(h.preview)) return a.value
-        h.preview = a.value
-        return W.changed
+      /** The server's no, in the member's words; the page where they allow what it was refused for is opened. */
+      const refused = async (a: { code: string | null; say: string | null }): Promise<{ say: string }> => {
+        const needs = needOf(a.code)
+        if (!needs) return { say: a.say ?? W.failed }
+        const why = await deps.service.allow(companyId, needs)
+        return { say: why ?? `${REMINDER_WORDS.permit(deps.service.name, needs)} ${REMINDER_WORDS.permitOpened(deps.service.name)}` }
       }
-      // Asked before the やること is made: one refused leaves nothing behind.
-      const before = await asShown(h.plan)
-      if (typeof before === 'string') return before
-      const row = await deps.store.keep(companyId, { title: h.ask.title, number: h.number, site: h.plan.site! })
-      if (!row.ok) return row.say ?? W.failed
-      if ('already' in row.value) return W.already
-      const plan = { ...h.plan, recordId: row.value.recordId }
-      const a = await asShown(plan)
-      if (typeof a === 'string') return a
-      const press = { plan, shownHash: a.hash, pressId: h.pressId }
+      // Asked before the site is gone to: what would be refused anyway costs no search.
+      const may = await deps.http.preview(companyId, plan)
+      if (!may.ok) return refused(may)
+
+      const read = await deps.search.search({ companyId, host: site, number, asked: true, signal })
+      if (!mine()) return { say: W.failed }
+      if (read.kind === 'not-looked') return { say: read.why === 'not-allowed' ? W.notAllowed : read.why === 'need-login' ? W.needLogin : read.why === 'busy' ? W.busy : W.notRead }
+      if (read.kind === 'unsure') return { say: W.notRead }
+      const { standing, askedBy } = read
+      const roster = { self: me, members: everybody.map(m => ({ userId: m.id, name: m.name })) }
+      // The server's own rule, asked first so that no やること is left behind for a reminder that could reach nobody.
+      if (askedBy !== null && namedIn({ is: 'read', now: [{ number: null, step: null, people: [askedBy] }], route: null }, roster).turns !== 'own_turn') return { say: W.notYours }
+      if (standing.is !== 'waiting') return { say: standing.is === 'done' ? W.done : W.cannotGoOn }
+      if (typeof namedIn(standing.turn, roster).turns === 'string') return { say: W.noName }
+
+      const row = await deps.store.keep(companyId, { title, number, site })
+      if (!row.ok) return { say: row.say ?? W.failed }
+      if ('already' in row.value) return { say: W.already }
+      const kept = { ...plan, recordId: row.value.recordId }
+      const shown = await deps.http.preview(companyId, kept)
+      if (!shown.ok) {
+        if (shown.code === 'REMINDER_NO_RECORD') deps.store.forget(companyId, { number, site })
+        return refused(shown)
+      }
+      if (!mine()) return { say: W.failed }
+      const press = { plan: kept, shownHash: shown.value.hash, pressId: randomUUID() }
       const first = await deps.http.entrust(companyId, press)
       const got = !first.ok && first.code === null ? await deps.http.entrust(companyId, press) : first
-      h.needs = got.ok ? null : needOf(got.code)
-      if (!got.ok) return got.say ?? W.failed
-      h.recordId = plan.recordId
+      if (!got.ok) return refused(got)
+      const { id } = got.value
+      // What was just read is the first look's answer: the server tells the member of each one it takes.
+      const lookId = await deps.looks.begin(companyId, id, SEARCHED_READING)
+      if (lookId && mine()) await deps.looks.answer(companyId, id, lookId, { subject: number, standing, askedBy, reading: SEARCHED_READING })
       deps.changed(companyId)
-      return null
+      const all = await deps.http.list(companyId)
+      const when = whenWords(all.ok ? all.value.find(v => v.id === id) : undefined)
+      return { recordId: kept.recordId, say: when ? `催促を任されました。「${number}」はいま「${read.state}」です。${when}` : W.laterWho }
     },
 
-    /** How a look is made for a reminder pinned to a reading (`number` and the fingerprint are what it holds). */
-    async lookOf(companyId: string, { subject: number, reading: pinned }: { subject: string; reading: string }): Promise<{ reading: string | undefined; look(signal: AbortSignal): Promise<SeenOutcome> }> {
-      // Changed or gone since: none matches, the server takes no look, and nothing goes.
-      const own = (await readings(companyId)).find(r => r.hash === pinned)
-      return {
-        reading: own?.hash,
-        async look(signal) {
-          if (!own) return { kind: 'unsure', why: 'not-confirmed', line: null }
-          const got = await read(companyId, own.reading, number, false, signal)
-          if ('not' in got) {
-            return got.not.kind === 'not-read' ? { kind: 'not-looked', why: got.not.why as Extract<SeenOutcome, { kind: 'not-looked' }>['why'] } : { kind: 'unsure', why: 'not-there', line: null }
-          }
-          const { seen, turn } = got
-          return {
-            kind: 'kept', value: seen.value, valueLabel: own.reading.words[seen.value]?.[0] ?? seen.value, number: seen.number, site: new URL(own.reading.screen!).hostname, at: new Date(now()).toISOString(),
-            how: { where: seen.read.where, headings: seen.read.headings, address: '' }, means: own.reading.means[seen.value] ?? null,
-            turn: turn?.kind === 'turn' ? { is: 'read', now: turn.now, route: turn.route } : { is: 'unread' },
-          }
+    /** How a look is made for a reminder that searches; null: one read a way that is no more. */
+    lookOf(companyId: string, { subject: number, reading, site }: { subject: string; reading: string; site: string | null }): ReturnType<NonNullable<ReminderLooksDeps['own']>> {
+      if (reading !== SEARCHED_READING || !site) return Promise.resolve(null)
+      return Promise.resolve({
+        reading,
+        async look(signal: AbortSignal) {
+          const got = await deps.search.search({ companyId, host: site, number, asked: false, signal })
+          if (got.kind === 'not-looked') return got
+          return got.kind === 'read' ? { kind: 'searched' as const, standing: got.standing, askedBy: got.askedBy } : { kind: 'searched' as const, standing: { is: 'unsure' as const }, askedBy: null }
         },
-      }
+      })
     },
   }
 }

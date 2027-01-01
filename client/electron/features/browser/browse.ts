@@ -15,6 +15,7 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
   type BrowserBrowseSurface,
+  type BrowserPageWords,
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi, localMinute } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
@@ -92,7 +93,7 @@ export interface BrowseLook {
   /** `opened`: loaded since the operator took the window: by an address it gave, or at another one than it stood on. A press alone may have loaded nothing. */
   page(page: BrowserPageSnapshot, opened: boolean): void
   /** The operator is through (`whole`: it said it saw all it was asked to), before the window is given back. */
-  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; /** The site's account as the page's own mark says it (`BrowserBrowseSurface.accountMarker`). */ account(meta: string): Promise<string | null>; whole: boolean; timeLeft(): number }): Promise<void>
+  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; /** The site's account as the page's own mark says it (`BrowserBrowseSurface.accountMarker`). */ account(meta: string): Promise<string | null>; /** The page it stopped on, as the app's own words of it (`words()`); null: too long, or gone. */ words(): Promise<BrowserPageWords | null>; whole: boolean; timeLeft(): number }): Promise<void>
 }
 
 export type BrowserBrowseOutcome =
@@ -305,7 +306,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       })
       const ended = got.kind === 'answer' ? got.answer : null
       if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
-        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
+        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, words: async () => await win.words?.().catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
       }
       if (got.kind === 'end') {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'

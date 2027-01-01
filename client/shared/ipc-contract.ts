@@ -20,7 +20,6 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
-import type { ChaseCardState } from './chase-card'
 import type { ConsentStartResult } from './consent-need'
 import type { CalendarEntry, CalendarEntryAnswer, CalendarEntryCheck, CalendarEntryWrite } from './calendar-entry'
 import type { FileText } from './file-text'
@@ -1215,8 +1214,6 @@ export interface IpcInvokeChannels {
   'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }
   /** 「任せた催促」 of a record: the member's own alone; [] also from a server that has none. */
   'reminders:onRecord': { args: [companyId: string, recordId: string]; result: ReminderOnRecord[] }
-  /** The chase card's state (main window only): null when what it held is gone, or it is another account's. */
-  'reminders:chaseCard': { args: [companyId: string, cardId: string]; result: ChaseCardState | null }
   /** ［催促を止める］／［続ける］ and a correction before it (main window only): null when done, else why not, in words. */
   'reminders:act': { args: [companyId: string, recordId: string, act: ReminderCardAct]; result: string | null }
   /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
@@ -1897,7 +1894,6 @@ export interface ElectronAPI {
   pressBrowserWrite: Invoke<'browserLines:pressWrite'>
   actOnCardReminder: Invoke<'browserLines:reminder'>
   getRecordReminders: Invoke<'reminders:onRecord'>
-  getChaseCard: Invoke<'reminders:chaseCard'>
   actOnRecordReminder: Invoke<'reminders:act'>
   listWaitingBrowserCards: Invoke<'browserLines:waiting'>
   onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>

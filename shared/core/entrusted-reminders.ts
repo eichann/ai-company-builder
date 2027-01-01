@@ -73,7 +73,7 @@ export interface ReminderContent {
   /** The record's field that keeps that number, when it has one: corrected there, the number shown here is no longer trusted. */
   subjectIn: string | null
   /**
-   * The fingerprint (`sha256:…`) of the way of reading the person confirmed, where no business type says how (watch-reading.ts);
+   * The fingerprint (`sha256:…`) of the way of reading the person confirmed, where no business type says how (`SEARCHED_READING` for one found by searching);
    * left out: the record's type says it. A look read any other way says nothing (`sameReading`).
    */
   reading?: string
