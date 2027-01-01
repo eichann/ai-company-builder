@@ -573,7 +573,8 @@ export function reminderNoticeText(n: ReminderNotice, title: string | null): str
     const who = n.name === null ? '相手の1人' : `${n.name}さん`
     if (n.what === 'sent') return `${about}${who}に催促を送りました。${n.last ? `${who}への催促は、これで終わりです。` : ''}`
     const stop = '送らないときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してください。'
-    if (n.at === undefined) return `${about}${who}を、催促の相手にしました。${stop}`
+    // No time to say: it ended, or none may leave to them any more, so there is nothing to stop.
+    if (n.at === undefined) return `${about}${who}を、催促の相手にしました。`
     return n.at === null ? `${about}${who}を催促の相手にしましたが、残りの回には間に合わないため、送りません。` : `${about}${who}を、催促の相手にしました。${shortTime(n.at)}以降に送ります。${stop}`
   }
   if (n.of === 'person') {
