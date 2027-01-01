@@ -285,33 +285,43 @@ export function typedAndSent(entered: readonly EnteredField[], shape: Pick<HeldW
   return entered.flatMap(e => (e.how === 'typed' ? (under.get(e.name) ?? []).filter(v => sameValue(v, e.value)) : []))
 }
 
+/** The addresses a value consists of (「名前 <a@b>」, a list of them); none where they only stand in a text, which says nothing of whom it goes to. */
+function addressesAlone(text: string): string[] {
+  const t = text.normalize('NFKC')
+  const rest = t.replace(/[^<>,;、\n]*<[^<>]*@[^<>]*>/g, ' ').replace(/\([^()]*\)/g, ' ').replace(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi, ' ')
+  return /^[\s,;、]*$/.test(rest) ? mailsIn([t]) : []
+}
+
 /**
- * The addresses this write sends that are not the person's, whatever the screen shows: in a field the AI typed an address
- * into, another one; and where the page could not say what was typed (`entered` null) and none of theirs goes at all,
- * any. Only when the write no longer carries what was looked at, so a sender's or a copy's own address asks nothing.
+ * The addresses this write sends in place of one it was to go to, whatever the screen shows. Asked only where the address
+ * looked for is gone, so a sender's or a copy's own address beside it asks nothing:
+ * - a field the AI typed an address into: none of it is sent under that field's name;
+ * - of a page left behind (a check page between): an address the person gave, sent nowhere in the write any more;
+ * - the page could not say what was typed (`entered` null): none of the person's is sent at all.
  */
 function unsentAddresses(entered: readonly EnteredField[] | null, shape: Pick<HeldWriteShape, 'fields' | 'nested'>, known: ReadonlyArray<{ label: string; value: string }>, settled: ReadonlySet<string>): UnseenField[] {
-  const under = sentUnder(shape)
-  const theirs = new Set(mailsIn(known.map(k => k.value)))
-  const other = (name: string, allowed: readonly string[]) => mailsIn(under.get(name) ?? []).filter(m => !theirs.has(m) && !allowed.includes(m))
-  const found: Array<{ name: string; label: string; shown: string | null; values: string[] }> = []
+  const under = new Map([...sentUnder(shape)].map(([name, values]) => [name, values.flatMap(addressesAlone)] as const))
+  const theirs = new Set(known.flatMap(k => addressesAlone(k.value)))
+  const anywhere = new Set([...under.values()].flat())
+  const found: Array<{ name: string; label: string; wanted: string[] }> = []
   if (entered === null) {
-    if (theirs.size > 0 && !mailsIn([...under.values()].flat()).some(m => theirs.has(m))) {
-      for (const name of under.keys()) found.push({ name, label: name, shown: null, values: other(name, []) })
-    }
+    if (theirs.size > 0 && ![...theirs].some(m => anywhere.has(m))) for (const name of under.keys()) found.push({ name, label: name, wanted: [...theirs] })
   } else {
     for (const e of entered) {
-      const typed = e.how === 'typed' && e.here ? mailsIn([e.value]) : []
-      if (typed.length === 0 || found.some(f => f.name === e.name)) continue
-      found.push({ name: e.name, label: e.heading || e.name, shown: e.value, values: other(e.name, typed) })
+      if (e.how !== 'typed') continue
+      const missing = addressesAlone(e.value).filter(m => (e.here ? !under.get(e.name)?.includes(m) : theirs.has(m) && !anywhere.has(m)))
+      if (missing.length === 0) continue
+      const was = found.find(f => f.name === e.name)
+      if (was) was.wanted.push(...missing)
+      else found.push({ name: e.name, label: e.heading || e.name, wanted: missing })
     }
   }
-  const one = theirs.size === 1 ? known.find(k => mailsIn([k.value]).length > 0)!.value : null
-  return found.flatMap(({ name, label, shown, values }) => {
-    const value = values.join('、')
+  return found.flatMap(({ name, label, wanted }) => {
+    if ([name, label].some(isSecretFieldName)) return []
+    const value = [...new Set(under.get(name))].filter(m => !theirs.has(m)).join('、')
     const id = `${name}\naddress\n${value}`
-    if (values.length === 0 || settled.has(id)) return []
-    return [{ id, label, shown: one ?? shown, value }]
+    if (value === '' || settled.has(id)) return []
+    return [{ id, label, shown: theirs.size === 1 ? [...theirs][0] : [...new Set(wanted)].join('、'), value }]
   })
 }
 
