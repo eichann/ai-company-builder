@@ -188,7 +188,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       <div key={seq} ref={entrusted}><InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
         title={view.ask.afterReply ? WW.askAfterReply : !alone ? WW.askTitle : UW.title(unseen)}
         // Where it goes stands above every value.
-        line={<>{`${W.sendsTo}　`}<span className="text-text">{view.siteLabel}</span>（{view.ask.does}）</>}
+        line={<>{W.sendsTo}{'　'}<span className="text-text">{view.siteLabel}</span>（{view.ask.does}）</>}
         alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{writtenValue(s)}</span>)]}
         values={unseen.map((u): InfoValue => { const text = UW.change(u.shown, u.value); return { label: u.label, value: writtenValue(text), long: isWritten(text), look: true } })}
         primary={<SettledButton key={seq} disabled={busy} goToUnseen={goToUnseen} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
