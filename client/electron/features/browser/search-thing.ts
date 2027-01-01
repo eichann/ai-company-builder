@@ -15,7 +15,7 @@ import type { BrowserController } from './controller'
 
 export interface ThingSearchDeps {
   browse: BrowserBrowseDeps & Required<Pick<BrowserBrowseDeps, 'busyWindows' | 'openWindow'>>
-  windows: Pick<BrowserController, 'siteForRun' | 'personAt' | 'letGo'>
+  windows: Pick<BrowserController, 'siteForRun' | 'personAt' | 'letGo' | 'loginMet'>
 }
 
 export type SearchNotRead = Extract<SeenOutcome, { kind: 'not-looked' }>['why']
@@ -47,7 +47,9 @@ export function createThingSearch(deps: ThingSearchDeps) {
       const not = (why: SearchNotRead): Searched => ({ kind: 'not-looked', why })
       if (!deps.browse.aiSwitch() || !deps.browse.registered(companyId, host) || !deps.browse.operator()) return not('not-allowed')
       if (deps.browse.busyWindows.has(`${companyId}\0${host}`)) return not('busy')
-      if (!asked && deps.windows.siteForRun(companyId, host) === 'window-open') return not('window-open')
+      // Nobody there: a window of theirs is left alone, and a login found missing is not met again until they come back.
+      const way = asked ? 'free' : deps.windows.siteForRun(companyId, host)
+      if (way !== 'free') return not(way === 'not-listed' ? 'not-allowed' : way)
       const since = Date.now()
       let came = false
       const theirs = () => !asked && (came ||= deps.windows.personAt(companyId, host, since))
@@ -83,7 +85,10 @@ export function createThingSearch(deps: ThingSearchDeps) {
         const got = await task.browse({ companyId, conversationId: null, site: host, task: chaseSearchTask(number, hints.get(key)), items: [], signal: AbortSignal.any([signal, cut.signal]), look })
         if (theirs()) return not('window-open')
         if (signal.aborted) return not('interrupted')
-        if (reason === 'need-login') return not('need-login')
+        if (reason === 'need-login') {
+          if (!asked) deps.windows.loginMet(companyId, host)
+          return not('need-login')
+        }
         const read = found as Searched
         if (read.kind === 'read' && address !== null) {
           hints.delete(key)

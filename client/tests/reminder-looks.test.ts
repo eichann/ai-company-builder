@@ -270,6 +270,8 @@ test('one that searches says who asked, runs at most two searches in a round, an
   await other.tick()
   await other.tick()
   assert.deepEqual([old.w.answers, old.w.page, old.w.told], [[], 0, [REMINDER_LOOK_WORDS.oldReading]])
+  // A newer app may have entrusted it: stopping it is not the first thing to do.
+  assert.match(old.w.told[0], /^この催促は、このパソコンの ACB では見に行けません。ACB が最新の版かを確かめてください。/)
 })
 
 test('a search kept from the page by a login does not use up the round', async t => {

@@ -2,7 +2,7 @@
 // asked about, and from the server's answers to what the screens draw. No decision of whether anything leaves is made here,
 // and every limit is the server's one list (`REMINDER_LIMITS`). No service and no business is named.
 import { addBusinessDays, isBusinessDay } from '../../../../shared/core/business-days'
-import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason, type ReminderTime } from '../../../../shared/core/entrusted-reminders'
+import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason, type ReminderTime, SEARCHED_READING } from '../../../../shared/core/entrusted-reminders'
 import type { SeenRouteStep } from '../../../shared/browser-seen-route'
 import { mayStillGo, type ReminderChange, type ReminderNeed, type ReminderOffer, type ReminderOnRecord, type ReminderRow, type ReminderSendState, type ReminderStepShown } from '../../../shared/reminder-views'
 
@@ -174,9 +174,17 @@ const hadAll = (v: ReminderView, p: { step: number; member: string }, texts: num
  */
 function nextOf(v: ReminderView, c: ShownContent, now: number): ReminderTime | null {
   const left = v.people.filter(p => p.turnSince !== null && p.quiet === null && !hadAll(v, p, c.texts.length))
-  const next = v.rounds.find(r => r.state === 'waiting' && r.sends.length === 0 && mayStillGo(r.reason) && Date.parse(r.until) > now
-    && (left.length === 0 || left.some(p => p.step === 0 || Date.parse(p.turnSince!) + c.waitHours * 3_600_000 < Date.parse(r.until))))
-  return next ? { from: localOf(next.from, c.timeZone), until: localOf(next.until, c.timeZone) } : null
+  // Of one that searches, the server says from when one may leave to each (`from`): everybody waits, whatever the step.
+  const searched = c.reading === SEARCHED_READING
+  const froms = left.flatMap(p => (p.from ? [Date.parse(p.from)] : []))
+  const earliest = froms.length > 0 ? Math.min(...froms) : null
+  if (searched && left.length > 0 && earliest === null) return null
+  const after = searched && earliest !== null ? Math.max(now, earliest) : now
+  const next = v.rounds.find(r => r.state === 'waiting' && r.sends.length === 0 && mayStillGo(r.reason) && Date.parse(r.until) > after
+    && (searched || left.length === 0 || left.some(p => p.step === 0 || Date.parse(p.turnSince!) + c.waitHours * 3_600_000 < Date.parse(r.until))))
+  if (!next) return null
+  const from = searched && earliest !== null && earliest > Date.parse(next.from) ? new Date(earliest).toISOString() : next.from
+  return { from: localOf(from, c.timeZone), until: localOf(next.until, c.timeZone) }
 }
 
 /** One entrusted reminder as its record shows it; null: its content is not this member's to read any more. */

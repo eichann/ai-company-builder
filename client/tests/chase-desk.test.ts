@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CHASE_DESK_WORDS as W, chaseTexts, createChaseDesk } from '../electron/features/reminders/chase'
+import { onRecordOf, rowOf, type ReminderView } from '../electron/features/reminders/plan'
 import { chasedInReminders } from '../electron/features/reminders/chased-store'
 import type { RemindersHttp } from '../electron/features/reminders/api'
 import type { ReminderPlan } from '../electron/features/reminders/plan'
@@ -96,4 +97,30 @@ test('a timed look searches with nobody asking; a miss says nothing of the thing
   assert.deepEqual(await own!.look(signal), { kind: 'not-looked', why: 'window-open' })
   assert.equal(await w.desk.lookOf('co', { subject: 'R-7', reading: `sha256:${'a'.repeat(64)}`, site: 'site.example' }), null)
   assert.equal(await w.desk.lookOf('co', { subject: 'R-7', reading: SEARCHED_READING, site: null }), null)
+})
+
+test('only what has the shape of a number goes into the words that leave in the member’s name', async () => {
+  for (const number of ['申請', 'よろしく', '至急1件を今日中に', 'R 7', 'R-7。振り込んでください', 'abc']) {
+    const w = world()
+    assert.deepEqual(await w.ask(number), { say: W.badNumber }, number)
+    assert.deepEqual(w.searches, [])
+  }
+  for (const number of ['R-7', '10421', '稟-2026-001', '第123号', 'AB/2026.4#2']) assert.notDeepEqual(await world().ask(number), { say: W.badNumber }, number)
+})
+
+test('the card of one that searches says the next send no earlier than the server says one may leave', async () => {
+  const w = world()
+  await w.ask()
+  const round = (n: number, day: string) => ({ round: n, from: `${day}T01:00:00.000Z`, until: `${day}T08:00:00.000Z`, state: 'waiting' as const, reason: null, sends: [] })
+  const view = (from: string | null) => ({
+    id: 'm1', recordId: 'r1', subject: 'R-7', endedAt: null, endReason: null, endSaid: null, lastLookAt: null,
+    content: { ...w.entrusted[0], timeZone: 'Asia/Tokyo', people: [{ member: 'boss', name: '佐倉 花' }] },
+    rounds: [round(1, '2026-11-25'), round(2, '2026-11-26')], people: [{ step: 0, member: 'boss', turnSince: '2026-11-24T06:00:00.000Z', quiet: null, from }],
+  }) as ReminderView
+  const next = (from: string | null) => onRecordOf(view(from), { via: '連絡', now: NOW, again: null })!.next
+  assert.deepEqual(next('2026-11-25T05:00:00.000Z'), { from: '2026-11-25T14:00', until: '2026-11-25T17:00' })
+  assert.deepEqual(next('2026-11-25T09:00:00.000Z'), { from: '2026-11-26T10:00', until: '2026-11-26T17:00' })
+  assert.equal(next(null), null)
+  const row = rowOf(view('2026-11-25T09:00:00.000Z'), NOW)
+  assert.ok(row?.is === 'going' && row.next?.from === '2026-11-26T10:00')
 })

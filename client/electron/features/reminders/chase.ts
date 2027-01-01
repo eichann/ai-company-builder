@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { companyToday } from '../../../../shared/core/company-day'
 import { isReminderSubject, namedIn, REMINDER_REFUSALS, SEARCHED_READING } from '../../../../shared/core/entrusted-reminders'
+import { isChaseNumber } from '../../../shared/browser-chase-search'
 import { reminderDay, REMINDER_WORDS } from '../../../shared/reminder-views'
 import type { ReminderLooksDeps } from '../browser/reminder-looks'
 import type { ThingSearch } from '../browser/search-thing'
@@ -83,7 +84,7 @@ export function createChaseDesk(deps: ChaseDeskDeps) {
       const me = deps.userId()
       if (!me) return { say: W.failed }
       const { number, site, title } = ask
-      if (!isReminderSubject(number) || number !== number.trim()) return { say: W.badNumber }
+      if (!isReminderSubject(number) || !isChaseNumber(number)) return { say: W.badNumber }
       const mine = () => deps.userId() === me && !signal.aborted
       const [everybody, holidays] = await Promise.all([deps.http.members(companyId), deps.http.holidays(companyId)])
       if (!everybody || !mine()) return { say: W.failed }

@@ -5,7 +5,7 @@
  *
  * What the app holds, and no more:
  * - the thing's number stands on the page;
- * - the state's words and every name are letters of the pointed line, a name never cut out of a longer one;
+ * - the state's words are letters of the pointed line; a name is a whole cell of it, or the whole value after its heading;
  * - a pointed line with another number written the same way is another thing's;
  * - anything else is 「分からない」, which sends nothing and ends nothing: never 「not found」.
  * Which of two states is the thing's, and whether a person named is still to act, is the AI's judgment.
@@ -15,8 +15,8 @@
 import type { Standing } from '../../shared/core/entrusted-reminders'
 import { outsideValue } from '../../shared/core/outside-text'
 import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
-import { said, spansOf, type PointLine, type PointPage } from './browser-point'
-import { bare, likeKey, names } from './browser-seen-state'
+import { said, type PointLine, type PointPage } from './browser-point'
+import { bare, cellsOf, likeKey, names } from './browser-seen-state'
 
 /** What the operator is asked to do before anything is pointed at. `hint`: where it was found before. */
 export const chaseSearchTask = (number: string, hint?: string): string => [
@@ -46,11 +46,15 @@ export type ChaseRead =
 /** The longest state word handed on, and name (the server's own limits refuse longer ones). */
 const SAID = 40
 const NAME = 80
-const PART_OF_A_WORD = /[\p{L}\p{N}\p{M}]/u
+
+/** A number as sites write one, and nothing that reads as a sentence: it goes into the words sent in the member's name. */
+const NUMBER = /^(?=.*[0-9])(?:[\p{Script=Han}]{1,3}-?)?[A-Za-z0-9#][A-Za-z0-9_./#-]{0,39}号?$/u
+export const isChaseNumber = (s: string): boolean => NUMBER.test(s)
 
 /**
- * The pointed words as the app's line has them, or null: not on it, or (`whole`) only a piece of a longer word there.
- * A line with another number written like the thing's is some other thing's.
+ * The pointed words as the app's line has them, or null: not on it. `whole` (a name): a whole cell, or the whole value
+ * after its heading — a surname cut out of a full name would be another member. A line with another number written like
+ * the thing's is some other thing's.
  */
 function onLine(page: PointPage, at: unknown, number: string, whole: boolean): string | null {
   const a = at as { line?: unknown; words?: unknown } | null
@@ -58,9 +62,8 @@ function onLine(page: PointPage, at: unknown, number: string, whole: boolean): s
   if (!line || typeof a!.words !== 'string' || likeKey(line.text, number).some(n => n !== number)) return null
   const words = bare(said(a!.words))
   if (words === '') return null
-  const text = bare(line.text)
-  const found = spansOf(text, words).find(s => !whole || (!PART_OF_A_WORD.test(text.charAt(s.from - 1)) && !PART_OF_A_WORD.test(text.charAt(s.to))))
-  return found ? text.slice(found.from, found.to) : null
+  if (!whole) return bare(line.text).includes(words) ? words : null
+  return cellsOf(line).map(bare).some(cell => cell === words || cell.replace(/^[^:]{1,40}: ?/, '') === words) ? words : null
 }
 
 export function readChase(answer: string, page: PointPage, number: string): ChaseRead {

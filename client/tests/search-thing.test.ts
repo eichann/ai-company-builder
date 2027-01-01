@@ -17,7 +17,7 @@ const shipped = (page: PointPage) => JSON.stringify({ state: { line: page.lines.
 
 function world(answers: Array<string | ((page: PointPage) => string)> = [go, DONE, shipped], signedOut = false) {
   const { surface } = madeWindow(made, signedOut)
-  const now = { way: 'free' as 'free' | 'window-open', person: false, on: true, opened: 0, closed: 0, there: false }
+  const now = { met: 0, way: 'free' as 'free' | 'window-open' | 'need-login', person: false, on: true, opened: 0, closed: 0, there: false }
   const materials: string[] = [], prompts: Array<string | undefined> = [], runs: string[] = []
   let at = 0
   const operator: PreviewOperator = {
@@ -38,7 +38,7 @@ function world(answers: Array<string | ((page: PointPage) => string)> = [go, DON
         async runContinue() { return { kind: 'ok', value: { leaseMs: 120_000 } } }, async runFinish() { return { kind: 'ok', value: {} } },
       },
     },
-    windows: { siteForRun: () => (now.there ? 'window-open' : now.way), personAt: () => now.person, letGo: () => { now.closed++; now.there = false } },
+    windows: { siteForRun: () => (now.there ? 'window-open' : now.way), personAt: () => now.person, letGo: () => { now.closed++; now.there = false }, loginMet: () => { now.met++; now.way = 'need-login' } },
   })
   const ask = (asked = false, number = '42') => search.search({ companyId: 'co', host: made.host, number, asked, signal: new AbortController().signal })
   return { now, ask, materials, prompts, runs }
@@ -82,4 +82,13 @@ test('switched off, or a site the company does not allow: nothing is started', a
   w.now.on = false
   assert.deepEqual(await w.ask(), { kind: 'not-looked', why: 'not-allowed' })
   assert.deepEqual(w.runs, [])
+})
+
+test('with nobody asking, a site that asked for a login is not gone to again until the member came back', async () => {
+  const w = world([], true)
+  assert.deepEqual(await w.ask(false), { kind: 'not-looked', why: 'need-login' })
+  assert.deepEqual([w.now.met, w.runs.length], [1, 1])
+  w.now.there = false
+  assert.deepEqual(await w.ask(false), { kind: 'not-looked', why: 'need-login' })
+  assert.deepEqual([w.runs.length, w.now.opened], [1, 1])
 })

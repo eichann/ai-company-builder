@@ -40,6 +40,18 @@ test('words that are not on the pointed line are nothing, and a name is never cu
   assert.deepEqual(answer('佐倉 花子', '差し戻し'), { kind: 'unsure' })
 })
 
+test('a name is a whole cell, or the whole value of a heading: a surname or a given name alone is nobody', () => {
+  const page = pageOf(table(HEAD, ['R-7', '佐藤 太郎', '承認待ち', '佐藤 花子']))
+  const line = at(page, '', 'R-7').line
+  const answer = (who: string, by: string | null = null) => readChase(JSON.stringify({ state: { line, words: '承認待ち', means: 'waiting' }, waitingFor: [{ line, words: who }], askedBy: by === null ? null : { line, words: by } }), page, 'R-7')
+  assert.deepEqual(people(answer('佐藤 花子')), ['佐藤 花子'])
+  for (const who of ['佐藤', '花子', '承認待ち | 佐藤']) assert.deepEqual(people(answer(who)), [], who)
+  assert.deepEqual(answer('佐藤 花子', '佐藤'), { kind: 'unsure' })
+  const labelled = '<p>申請番号 R-7 状態 承認待ち</p><p>承認者：佐倉 花</p><p>次の承認者 高木 一</p>'
+  assert.deepEqual(people(read(labelled, { state: ['承認待ち', 'R-7', 'waiting'], who: [['佐倉 花', '佐倉']] })), ['佐倉 花'])
+  assert.deepEqual(people(read(labelled, { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', '高木']] })), [])
+})
+
 test('one of the people pointed at not confirmed: who is waited for is not read, never the rest alone', () => {
   const page = pageOf(LIST)
   const line = at(page, '', 'R-7').line
@@ -70,7 +82,7 @@ const CONFUSING: Array<{ name: string; html: string; says: Says; wrong: 'send' |
   { name: '関連申請の番号がある行の人', wrong: 'send', html: '<p>申請番号 R-7 状態 承認待ち</p><p>関連 R-9 承認者 高木 一</p>', says: { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', 'R-9']] } },
   { name: '承認済みなのに承認者の欄が残る', wrong: 'send', html: table(HEAD, ['R-7', '申請 太郎', '承認済み', '佐倉 花']), says: { state: ['承認済み', 'R-7', 'waiting'], who: [['佐倉 花', 'R-7']] } },
   { name: '別の状態の列（支払の列）を状態と取る', wrong: 'stop', html: table(['申請番号', '状態', '支払'], ['R-7', '承認待ち', '支払済み']), says: { state: ['支払済み', 'R-7', 'done'] } },
-  { name: '番号の無い行の、別の件の承認者', wrong: 'send', html: '<p>申請番号 R-7 状態 承認待ち</p><p>ほかの申請の承認者 高木 一</p>', says: { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', '高木']] } },
+  { name: '番号の無い行の、別の件の承認者', wrong: 'send', html: '<p>申請番号 R-7 状態 承認待ち</p><p>ほかの申請の承認者: 高木 一</p>', says: { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', '高木']] } },
 ]
 
 test('of the confusing screens, what the app itself stops and what rests on the AI', () => {
