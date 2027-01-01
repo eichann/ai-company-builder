@@ -583,6 +583,7 @@ describe('a Skill a step names sends only from that step\'s consultation', () =>
         return p.status < 300 ? 'ok' : p.code
       }
       expect(await send('/requests/7/close')).toBe('BROWSER_SKILL_STEP_ONLY')
+      expect(await send('/requests/7/clos%65')).toBe('BROWSER_SKILL_STEP_ONLY')
       expect(await send('/requests/8/file')).toBe('ok')
       expect(await send('/requests/8/memo')).toBe('ok')
       await r.end()

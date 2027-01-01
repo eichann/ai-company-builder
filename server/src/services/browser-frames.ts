@@ -665,7 +665,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     const mine = (theirs === null || theirs.length > 0) && own.length > 0 ? await deps.skills.declaredWrites(member.companyId, own) ?? [] : []
     type Write = Parameters<typeof browserFramesMayMeet>[0]
     // A letter's case or a trailing `/` sends to the same place on many sites: asked without them, as this only refuses.
-    const plain = (w: Write): Write => ({ ...w, path: w.path.replace(/\/+$/, '').toLowerCase() })
+    // An unreserved character written as `%XX` is that character (RFC 3986): another spelling of the same address.
+    const spelled = (s: string) => s.replace(/%[0-9a-f]{2}/gi, (m) => {
+      const c = String.fromCharCode(parseInt(m.slice(1), 16))
+      return /[a-z0-9._~-]/i.test(c) ? c : m
+    })
+    const plain = (w: Write): Write => ({ ...w, path: spelled(w.path).replace(/\/+$/, '').toLowerCase(), query: w.query === null ? null : spelled(w.query) })
     const no = (words: string, code: string) => refuse('conflict', words, { code })
     return (run: { source: string; skill: string | null; host: string }, writes: readonly Write[]): Refusal | null => {
       if (run.source === 'skill') return others.includes(parseBrowserSkillPath(run.skill as string)?.name ?? '') ? no(W.stepOnly, 'BROWSER_SKILL_STEP_ONLY') : null
