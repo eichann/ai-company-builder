@@ -345,6 +345,18 @@ describe('探して読む催促：相手は、見に行くたびの名前から�
     const words = svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:next:0.1`)
     expect(words).toContain('催促の相手にしました')
     expect(words).not.toContain('以降に送ります')
+    // Nothing of theirs is left to stop.
+    expect(words).not.toContain('催促を止める')
+  })
+
+  it('終わった催促の知らせを後で読んでも、止めてとは言わない', async () => {
+    const id = await made(plan)
+    hour(2)
+    await see(id, on('kashiwagi'))
+    svc.stop(sakura, id)
+    const words = svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:next:0.1`)
+    expect(words).toContain('催促の相手にしました')
+    expect(words).not.toContain('催促を止める')
   })
 
   it('本人に知らせを残せなければ、相手は覚えず、何も送らない', async () => {
