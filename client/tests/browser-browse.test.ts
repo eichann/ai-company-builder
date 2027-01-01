@@ -540,6 +540,15 @@ test('answers that would act outside what is offered act on nothing; the operato
   assert.deepEqual([w.acted.length, w.finished.map(f => f.reason)], [0, ['bad-answer']])
 })
 
+test('a text the operator writes may be a whole reply with its lines; no other control character, and no more than the limit', () => {
+  const ctx = { snapshot: page(), items: 0 }
+  const ref = page().elements.find(e => e.role === 'textbox')!.ref
+  const typed = (text: string) => parseBrowseAnswer(JSON.stringify({ do: 'type', ref, text }), ctx)
+  const reply = `お世話になっております。\n\n${'本文です。'.repeat(300)}`
+  assert.deepEqual(typed(reply), { answer: { do: 'type', ref, text: reply } })
+  for (const bad of ['a\tb', 'a\rb', 'a\u0000b', 'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)]) assert.deepEqual(typed(bad), { problem: 'text' })
+})
+
 /** The point world (an image and a viewport), whose press by position reaches the search field. */
 function fieldWorld(answers: string[]) {
   const t = pointWorld(async () => ({ ok: true, role: 'textbox', logLabel: '検索' }), answers)
@@ -685,7 +694,7 @@ test('a press by position is given in the screen image\'s pixels and mapped onto
   assert.equal(pageWithScreen({ ...viewed(), screen: [9, 9] }, null).screen, undefined)
   // Typing without a ref: the focused field (the window checks it); the text's caps as ever.
   assert.deepEqual(parseBrowseAnswer('{"do":"type","text":"山田"}', ctx), { answer: { do: 'type', text: '山田' } })
-  assert.deepEqual(parseBrowseAnswer(`{"do":"type","text":"${'あ'.repeat(201)}"}`, ctx), { problem: 'text' })
+  assert.deepEqual(parseBrowseAnswer(`{"do":"type","text":"${'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)}"}`, ctx), { problem: 'text' })
 })
 
 function pointWorld(aim: BrowserBrowseSurface['aim'], answers: string[], over: Partial<World> = {}) {

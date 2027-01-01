@@ -129,7 +129,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const { result, next } = view
   const mine = view.mine ?? []
   const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
-  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: inPieces(v.value) })) : []
+  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: <span className="whitespace-pre-wrap">{inPieces(v.value)}</span> })) : []
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
   const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)

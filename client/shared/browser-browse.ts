@@ -52,7 +52,8 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
   items: 10,
   heading: 40,
   /** What the operator may type into one field. */
-  typeText: 200,
+  /** One text the operator writes into a field: a reply or a reason in full, line breaks kept. */
+  typeText: 2000,
   /** A page as the operator sees it. */
   pageText: 30_000,
   title: 200,
@@ -681,9 +682,12 @@ const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 // Control characters (C0, DEL, C1) are dropped from anything the page or an AI wrote.
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
-/** Any control character at all (an address or typed text holds none: no tab or line break either). */
+/** Any control character at all (an address, an option or search words hold none: no tab or line break either). */
 // eslint-disable-next-line no-control-regex
 const ANY_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/
+/** The same with the line break left out: the text typed into a field may hold lines (a text area); no key is pressed by one. */
+// eslint-disable-next-line no-control-regex
+const TYPED_CONTROL_RE = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(CONTROL_RE, ' ').slice(0, max) : '')
 const oneLine = (v: unknown, max: number): string => clean(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -896,7 +900,7 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       return e && date === null && amount === null ? { problem: 'row' } : { answer: { do: 'keep_row', ...at, date, amount } }
     }
     case 'type': {
-      if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text)) return { problem: 'text' }
+      if (typeof v.text !== 'string' || v.text.length > L.typeText || TYPED_CONTROL_RE.test(v.text)) return { problem: 'text' }
       // No ref: into the element that has the focus (the window checks it is a text field — never a password or file).
       if (v.ref === undefined) return { answer: { do: 'type', text: v.text } }
       const e = element(v.ref)
@@ -1001,7 +1005,7 @@ export const OPERATOR_SCREEN_LINES: readonly string[] = [
 /** Both operators' action lines (the window tools'). */
 export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"click","ref":<ref>} または {"do":"click","x":<画素>,"y":<画素>}',
-  '{"do":"type","ref":<ref。省くといまの入力欄>,"text":"<200字まで>"}',
+  `{"do":"type","ref":<ref。省くといまの入力欄>,"text":"<${BROWSER_BROWSE_LIMITS.typeText}字まで>"}`,
   '{"do":"select","ref":<ref>,"option":"<options のどれか>"}',
   '{"do":"go","path":"/<同じサイトのアドレス>"}、{"do":"back"}、{"do":"wait","seconds":<1〜5>}',
 ]
@@ -1014,7 +1018,7 @@ export const OPERATOR_HAND_LINES: readonly string[] = [
 ]
 
 /** Many fields in one answer: not in a write run's preview, whose page starts over before the work (what it typed is gone). */
-export const OPERATOR_FILL_LINE = `{"do":"fill","fields":[{"ref":<ref>,"text":"<200字まで>"},{"ref":<ref>,"option":"<options のどれか>"}]} で、欄をいくつも上から順に入れる（${BROWSER_FILL_MAX}個まで）。途中で止まると、入ったのは filled 個だけで、ref の欄で止まっている。`
+export const OPERATOR_FILL_LINE = `{"do":"fill","fields":[{"ref":<ref>,"text":"<${BROWSER_BROWSE_LIMITS.typeText}字まで>"},{"ref":<ref>,"option":"<options のどれか>"}]} で、欄をいくつも上から順に入れる（${BROWSER_FILL_MAX}個まで）。途中で止まると、入ったのは filled 個だけで、ref の欄で止まっている。`
 
 /** The read run's prompt. */
 export const BROWSER_OPERATOR_BROWSE_PROMPT = [

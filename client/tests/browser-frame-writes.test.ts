@@ -191,14 +191,14 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.deepEqual(parseWorkAnswer(wait({ sends }), work), { problem: 'keys' })
   assert.ok('answer' in parseWorkAnswer(JSON.stringify({ do: 'stop', why: 'not-found', unread: [], question: null }), { ...work, sends: 'owed' }))
   // Overlong words for the card are cut to their caps (the long action list of the production trial), never refused.
-  const long = parseWorkAnswer(plan({ summary: 'あ'.repeat(1500), affects: 'い'.repeat(600), values: [{ label: 'う'.repeat(50), value: `${'え'.repeat(300)}末尾` }] }), { ...ctx, adhoc: false })
+  const long = parseWorkAnswer(plan({ summary: 'あ'.repeat(1500), affects: 'い'.repeat(600), values: [{ label: 'う'.repeat(50), value: `${'え'.repeat(BROWSER_WORK_LIMITS.value)}末尾` }] }), { ...ctx, adhoc: false })
   assert.ok('answer' in long && long.answer.do === 'plan')
   const p = long.answer as Extract<typeof long.answer, { do: 'plan' }>
   assert.equal(p.summary.length, 1000)
   assert.ok(p.summary.endsWith('…'))
   assert.equal(p.affects.length, 500)
   assert.equal(p.values[0].label.length, 40)
-  assert.equal(p.values[0].value.length, 200)
+  assert.equal(p.values[0].value.length, BROWSER_WORK_LIMITS.value)
   assert.ok(p.values[0].value.endsWith('…') && !p.values[0].value.includes('末尾'))
   // A cut never leaves half a character (a surrogate pair stays whole or goes).
   const emoji = parseWorkAnswer(plan({ summary: '😀'.repeat(600) }), { ...ctx, adhoc: false })
@@ -2894,10 +2894,11 @@ test('no picture changes what may be sent: one that fails says so and the press 
 })
 
 test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {
-  const values = Array.from({ length: BROWSER_WORK_LIMITS.values }, (_, i) => ({ label: `欄${i}`, value: `${i}${'値'.repeat(BROWSER_WORK_LIMITS.value - 2)}`.slice(0, BROWSER_WORK_LIMITS.value) }))
+  const values = Array.from({ length: BROWSER_WORK_LIMITS.values }, (_, i) => ({ label: `欄${i}`, value: `${i}行目\n${'値'.repeat(BROWSER_WORK_LIMITS.value)}`.slice(0, BROWSER_WORK_LIMITS.value) }))
   const plan = JSON.stringify({ ...JSON.parse(PLAN), values })
   const t = await oneOff({ answers: [plan, CLICK_SAVE, DONE_PLAIN] }, values.map((v, i) => enteredField({ key: `f${i}`, name: 'title', heading: v.label, value: v.value, words: v.value })), [])
-  assert.equal(readBrowserWriteView(JSON.parse(JSON.stringify(viewOf(t.wiring))), () => null)?.values.length, values.length)
+  // Whole and with its line breaks: what the card shows is what goes in.
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(viewOf(t.wiring))), () => null)?.values.map(v => v.value), values.map(v => v.value))
   await endsUnasked(t.wiring, t.done)
   assert.equal(t.w.site.requests.length, 1)
 })
@@ -4650,7 +4651,7 @@ test('the promise\'s digest reads a form\'s \\r\\n as the person\'s \\n: a long 
 })
 
 test('a preview value written as "<<値N>>" is promised as the person\'s value; one the card showed shortened is not promised', async () => {
-  const plan = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [{ label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ'.repeat(201) }, { label: '回', value: '冬の回' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+  const plan = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [{ label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ'.repeat(BROWSER_WORK_LIMITS.value + 1) }, { label: '回', value: '冬の回' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
   const world = workWorld({ promise: true, answers: [plan, CLICK_SAVE, DONE_PLAIN] })
   const words = world.tool.execute({ site: HOST, task: 'クーポンを作って', values: [{ label: '名前', value: '一行目\n二行目' }] })
   for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
