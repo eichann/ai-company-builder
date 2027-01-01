@@ -16,7 +16,7 @@ import {
 } from '../shared/browser-frame-writes'
 import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { workPersonOf } from '../electron/browser-request/inspect-tool'
-import { typedResult } from '../shared/browser-browse'
+import { BROWSER_BROWSE_LIMITS, typedResult } from '../shared/browser-browse'
 import { browserPromiseValueKey, browserValueText } from '../../shared/core/browser-run-promise'
 
 const BODY = `お世話になっております。\n${'見積りの件です。'.repeat(100)}\nよろしくお願いいたします。`
@@ -39,8 +39,8 @@ test('a preview value is promised only whole: a number stands for the person\'s 
   assert.deepEqual(workPlanPromiseValues([
     { label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ…', shortened: true }, { label: '番号', value: '<<値7>>' }, { label: '回', value: '冬の回' },
   ], person), [{ label: '名前', value: '一行目\n二行目' }, { label: '回', value: '冬の回' }])
-  // The plan's value longer than the card's 200 characters is marked so when it is read.
-  const parsed = parseWorkAnswer(JSON.stringify({ do: 'plan', summary: 's', affects: '', values: [{ label: '説明', value: 'あ'.repeat(201) }, { label: '回', value: '冬の回' }], unread: [] }), { snapshot: null, items: 0, phase: 'preview', adhoc: false, domain: 'shop.example.test' })
+  // The plan's value longer than one typing takes is marked so when it is read.
+  const parsed = parseWorkAnswer(JSON.stringify({ do: 'plan', summary: 's', affects: '', values: [{ label: '説明', value: 'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1) }, { label: '回', value: '冬の回' }], unread: [] }), { snapshot: null, items: 0, phase: 'preview', adhoc: false, domain: 'shop.example.test' })
   assert.ok('answer' in parsed && parsed.answer.do === 'plan')
   const values = (parsed as { answer: { values: Array<{ shortened?: true }> } }).answer.values
   assert.deepEqual(values.map(v => v.shortened === true), [true, false])

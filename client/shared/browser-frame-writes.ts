@@ -58,7 +58,8 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
   /** Every value the work will enter, not a few chosen ones. */
   values: 20,
   valueLabel: 40,
-  value: 200,
+  /** One value of the plan: as long as one `type` takes, so the card shows whole what will go in. */
+  value: BROWSER_BROWSE_LIMITS.typeText,
   /** The operator's checks after writing (AI が確かめた). */
   checks: 20,
   checkItem: 60,
@@ -1107,7 +1108,7 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
  * (`unseenFields`). What the AI writes itself counts most, and only what one `type` takes goes in as the card showed it
  * (told with room: an AI counts letters roughly). The person's own values are on the card already.
  */
-const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
+const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 200} 字まで（長い欄の改行はそのまま）で書ききる。person.values の値は、もう見せてあるので書かない。`
 
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [

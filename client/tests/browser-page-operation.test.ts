@@ -17,7 +17,7 @@ import type { RunAttachments } from '../electron/features/browser/attach-files'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
-import { fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActHow, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
+import { BROWSER_BROWSE_LIMITS, fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActHow, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import type { WorkTried } from '../shared/browser-work-tried'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_SAVE_UNKNOWN, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
@@ -554,7 +554,7 @@ test('fill: a slip in the answer enters nothing at all, and the rule it broke is
   const cases: Array<[string, unknown[], object?, Partial<World>?]> = [
     ['fill', fields(41), {}, { fields: 45 }], ['fill', []], ['fill', [{ ref: 11, text: 'a' }, { ref: 11, text: 'b' }]], ['fill', [{ ref: 11 }]], ['fill', [{ text: 'a' }]],
     ['fill', [{ ref: 11, text: 'a', option: '赤' }]], ['fill', [{ ref: 11, text: 'a', submit: true }]], ['fill', ['a']],
-    ['ref', [...fields(2), { ref: 1, text: 'a' }]], ['ref', [...fields(2), { ref: 99, text: 'a' }]], ['option', [...fields(2), { ref: 10, option: '緑' }]], ['text', [...fields(2), { ref: 13, text: 'あ'.repeat(201) }]],
+    ['ref', [...fields(2), { ref: 1, text: 'a' }]], ['ref', [...fields(2), { ref: 99, text: 'a' }]], ['option', [...fields(2), { ref: 10, option: '緑' }]], ['text', [...fields(2), { ref: 13, text: 'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1) }]],
     ['keys', fields(2), { submit: true }], ['reason', fields(2), { reason: 1 }],
   ]
   for (const [problem, list, more, over] of cases) {

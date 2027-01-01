@@ -19,6 +19,7 @@
  */
 import type { RecordLine } from './browser-for-record'
 import { keptUnshown, readKeptView, type KeptView } from './browser-kept'
+import { BROWSER_BROWSE_LIMITS } from './browser-browse'
 import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_PROMISE_LIMITS } from '../../shared/core/browser-run-promise'
 import type { BrowserMap } from '../../shared/core/browser-map'
@@ -445,7 +446,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const values: BrowserWriteCardValue[] = []
   for (const raw of x.values) {
     const e = raw as Record<string, unknown>
-    if (!e || !isStrMax(e.name, 64) || !isStrMax(e.label, 200) || !isStrMax(e.value, 400) || typeof e.needsConfirm !== 'boolean' || typeof e.confirmed !== 'boolean') return null
+    if (!e || !isStrMax(e.name, 64) || !isStrMax(e.label, 200) || !isStrMax(e.value, BROWSER_BROWSE_LIMITS.typeText) || typeof e.needsConfirm !== 'boolean' || typeof e.confirmed !== 'boolean') return null
     values.push({ name: e.name, label: e.label, value: e.value, needsConfirm: e.needsConfirm, confirmed: e.confirmed })
   }
   const about = x.about as { line?: unknown; checking?: unknown } | null | undefined

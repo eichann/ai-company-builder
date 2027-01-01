@@ -725,7 +725,7 @@ test('a press by position is given in the screen image\'s pixels and mapped onto
   assert.equal(pageWithScreen({ ...viewed(), screen: [9, 9] }, null).screen, undefined)
   // Typing without a ref: the focused field (the window checks it); the text's caps as ever.
   assert.deepEqual(parseBrowseAnswer('{"do":"type","text":"山田"}', ctx), { answer: { do: 'type', text: '山田' } })
-  assert.deepEqual(parseBrowseAnswer(`{"do":"type","text":"${'あ'.repeat(201)}"}`, ctx), { problem: 'text' })
+  assert.deepEqual(parseBrowseAnswer(`{"do":"type","text":"${'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)}"}`, ctx), { problem: 'text' })
 })
 
 function pointWorld(aim: BrowserBrowseSurface['aim'], answers: string[], over: Partial<World> = {}) {
@@ -1110,4 +1110,13 @@ test('which rows are there already, when the operator gave up on the way: what i
       else assert.deepEqual([Object.keys(got?.seen.there ?? {}), got?.seen.all], [there.length ? ['0'] : [], whole], end)
     }
   }
+})
+
+test('a text the operator writes may be a whole reply with its lines; no other control character, and no more than the limit', () => {
+  const ctx = { snapshot: page(), items: 0 }
+  const ref = page().elements.find(e => e.role === 'textbox')!.ref
+  const typed = (text: string) => parseBrowseAnswer(JSON.stringify({ do: 'type', ref, text }), ctx)
+  const reply = `お世話になっております。\n\n${'本文です。'.repeat(300)}`
+  assert.deepEqual(typed(reply), { answer: { do: 'type', ref, text: reply } })
+  for (const bad of ['a\tb', 'a\rb', 'a\u0000b', 'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)]) assert.deepEqual(typed(bad), { problem: 'text' })
 })
