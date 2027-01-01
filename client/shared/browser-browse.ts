@@ -685,9 +685,6 @@ const CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
 /** Any control character at all (an address, an option or search words hold none: no tab or line break either). */
 // eslint-disable-next-line no-control-regex
 const ANY_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/
-/** The same with the line break left out: the text typed into a field may hold lines (a text area); no key is pressed by one. */
-// eslint-disable-next-line no-control-regex
-const TYPED_CONTROL_RE = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(CONTROL_RE, ' ').slice(0, max) : '')
 const oneLine = (v: unknown, max: number): string => clean(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -900,7 +897,8 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       return e && date === null && amount === null ? { problem: 'row' } : { answer: { do: 'keep_row', ...at, date, amount } }
     }
     case 'type': {
-      if (typeof v.text !== 'string' || v.text.length > L.typeText || TYPED_CONTROL_RE.test(v.text)) return { problem: 'text' }
+      // The text typed into a field may hold lines (a text area): typing one presses no key.
+      if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text.split('\n').join(''))) return { problem: 'text' }
       // No ref: into the element that has the focus (the window checks it is a text field — never a password or file).
       if (v.ref === undefined) return { answer: { do: 'type', text: v.text } }
       const e = element(v.ref)

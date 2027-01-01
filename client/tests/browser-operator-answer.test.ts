@@ -10,6 +10,7 @@ import {
   BROWSER_OPERATOR_BROWSE_PROMPT, OPERATOR_FILL_LINE, pageWithScreen, parseBrowseAnswer, readBrowserPageSnapshot,
   type BrowserBrowseHistoryEntry, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
+import { BROWSER_BROWSE_LIMITS } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
 import { browserOperatorArgs } from '../shared/browser-operator'
 import { operatorAnswerText } from '../shared/browser-operator-answer'
@@ -66,7 +67,7 @@ test('words before the answer are left out only when one whole object follows th
 })
 
 test('a password field, a wrong role, an option not offered, a long text, another site and a word or key the app does not have are refused, never guessed', () => {
-  const long = 'x'.repeat(201)
+  const long = 'x'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)
   const cases: Array<[string, string]> = [
     ['{"do":"type","ref":2,"text":"x"}', 'ref'], ['{"do":"type","ref":3,"text":"x"}', 'ref'], ['{"do":"click","ref":"e3"}', 'ref'],
     ['{"do":"select","ref":1,"option":"C設定"}', 'option'], [`{"do":"type","ref":0,"text":"${long}"}`, 'text'],
