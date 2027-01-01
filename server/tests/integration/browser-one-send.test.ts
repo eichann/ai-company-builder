@@ -262,9 +262,15 @@ const run = async (user: string, conversationId: string, skill = SKILL): Promise
 }
 let companyClone = ''
 /** A file changed in the company repository, as a push that approves nothing would leave it. */
-function commit(file: string, text: string) {
-  const git = (args: string[]) => execFileSync('git', args, { cwd: companyClone, stdio: 'pipe' })
-  writeFileSync(join(companyClone, file), text)
+function commit(file: string, text: string | null) {
+  // A name's spelling is kept as written (a Mac's git would otherwise compose it).
+  const git = (args: string[]) => execFileSync('git', ['-c', 'core.precomposeunicode=false', ...args], { cwd: companyClone, stdio: 'pipe' })
+  const full = join(companyClone, file)
+  if (text === null) rmSync(full)
+  else {
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, text)
+  }
   git(['add', '-A'])
   git(['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--no-verify', '-m', 'change'])
   git(['push', '-q', join(process.env.REPOS_DIR!, `${CO}.git`), 'HEAD:main'])
@@ -424,6 +430,20 @@ describe('one record, one step, one destination: one work sends', () => {
     expect(await work(mori, b)).toBe(then)
   })
 
+  it('a report that comes after a person moved the record back still counts: its time is when the send was over', async () => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    await act(id, 'start_sending', 'ai')
+    const r = await run(sato.userId, a)
+    const sent = await r.send()
+    expect(sent.code).toBe('ok')
+    later(60_000)
+    await act(id, 'not_arrived', 'person')
+    await r.report(sent.write, 'done')
+    await r.end()
+    later(40_000)
+    expect(await work(mori, b)).toBe('BROWSER_ALREADY_SENT')
+  })
+
   it('a step whose plugin is turned off sends as before, also from its consultation', async () => {
     const boss = member('os-owner', 'owner')
     const id = record(), a = await begun(sato, id)
@@ -517,6 +537,20 @@ describe('a Skill a step names sends only from that step\'s consultation', () =>
         commit(`.claude/skills/${PRESS_SKILL}/browser.yaml`, PRESS_YAML)
       }
     })
+
+  it('a folder whose name is not looked into closes only when it holds a Skill a step names', async () => {
+    const folder = 'が部'.normalize('NFD')
+    for (const [file, then] of [['memo.md', 'ok'], [`.claude/skills/${PRESS_SKILL}/SKILL.md`, 'BROWSER_SKILL_STEP_UNREAD']] as const) {
+      commit(`${folder}/${file}`, 'x')
+      try {
+        const r = await start(sato.userId, 'conv-ordinary', null, plan('/comments'))
+        expect(typeof r === 'string' ? r : 'ok', file).toBe(then)
+        if (typeof r !== 'string') await r.end()
+      } finally {
+        commit(`${folder}/${file}`, null)
+      }
+    }
+  })
 
   it('while the company\'s Skills cannot be read, a one-off plan writes nowhere', async () => {
     const bare = join(process.env.REPOS_DIR!, `${CO}.git`)

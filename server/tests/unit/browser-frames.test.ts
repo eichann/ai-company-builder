@@ -72,7 +72,7 @@ const sha = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
 
 const source: BrowserSkillSource = {
   list: async companyId => ({ paths: Object.keys(store[companyId] ?? {}).sort(), complete: true }),
-  withName: async (companyId, name) => ({ paths: Object.keys(store[companyId] ?? {}).filter(p => p.endsWith(`/${name}`)).sort(), complete: true }),
+  withName: async (companyId, name) => ({ paths: Object.keys(store[companyId] ?? {}).filter(p => p.endsWith(`/${name}`)).sort(), complete: true, unseen: false }),
   read: async (companyId, path) => store[companyId]?.[path] ?? null,
   pushed: async () => [],
   shelfLanded: async () => null,

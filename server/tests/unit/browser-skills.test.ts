@@ -12,6 +12,7 @@
  * for owners / admins.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { browserSkillSource } from '../../src/adapters/browser-skill-source'
 import Database from 'better-sqlite3'
 import { createHash, randomBytes } from 'crypto'
 import { initDatabase } from '../../src/db'
@@ -62,6 +63,7 @@ const source: BrowserSkillSource = {
   withName: async (companyId, name) => ({
     paths: [...Object.keys(store[companyId] ?? {}), ...(plainFolders[companyId] ?? [])].filter(p => p.endsWith(`/${name}`)).sort(),
     complete: everyPlaceRead,
+    unseen: !everyPlaceRead,
   }),
   read: async (companyId, path) => store[companyId]?.[path] ?? null,
   pushed: async () => [],
@@ -796,9 +798,30 @@ describe('where a Skill writes, asked to refuse a send', () => {
     expect(await paths()).toBeNull()
   })
 
-  it('is not known when not every place a Skill may stand was looked into', async () => {
+  it('is not known when a Skill of that name may stand where it was not looked into', async () => {
     put(CO, SKILL, yaml())
     everyPlaceRead = false
     expect(await paths()).toBeNull()
+  })
+})
+
+describe('`browser.yaml` at a version, from the shelf', () => {
+  it('reads the version asked for, not the one handed out now', async () => {
+    const stored: Record<string, string> = { v1: yaml(1), v2: yaml(2) }
+    const shelf = browserSkillSource({
+      hasCompanyFolder: () => false,
+      companyData: {
+        forCompany: () => ({
+          privateFolders: { paths: () => [] },
+          departments: { folders: () => [] },
+          skillShelf: {
+            itemAt: () => ({ id: 'item-1', currentVersion: 'v2' }),
+            versionFiles: (_item: string, version: string) => (version in stored ? [{ path: 'browser.yaml', base64: Buffer.from(stored[version]).toString('base64') }] : null),
+          },
+        }),
+      } as unknown as Parameters<typeof browserSkillSource>[0]['companyData'],
+    })
+    expect(await shelf.declarationAt(CO, { path: P, files: 'shelf:v1' })).toBe(yaml(1))
+    expect(await shelf.declarationAt(CO, { path: P, files: 'shelf:gone' })).toBeNull()
   })
 })

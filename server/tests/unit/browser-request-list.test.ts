@@ -76,7 +76,7 @@ async function world(subject: Subject, over: { writes?: string; mode?: 'per_run'
   const skills = createBrowserSkillService({
     ...shared, memberships: sqliteMembershipRepository(conn), accounts: { byIds: list => new Map(list.map(id => [id, { name: id, email: `${id}@example.test` }])) },
     source: {
-      list: async () => ({ paths: [path], complete: true }), withName: async () => ({ paths: [path], complete: true }), read: async () => content,
+      list: async () => ({ paths: [path], complete: true }), withName: async () => ({ paths: [path], complete: true, unseen: false }), read: async () => content,
       pushed: async () => [], shelfLanded: async () => null, stepFiles: async () => [{ name: 'SKILL.md', text: 'v1' }],
     },
     registeredHosts: () => [subject.host], sha256: sha, readsPath: () => true,

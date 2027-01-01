@@ -521,7 +521,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       const declared: Array<{ domain: string; writes: readonly BrowserSkillWrite[] }> = []
       for (const name of names) {
         const found = await deps.source.withName(companyId, name)
-        if (!found.complete) return null
+        if (found.unseen) return null
         for (const path of found.paths) {
           const place = parseBrowserSkillPath(path)
           if (place?.name !== name) continue

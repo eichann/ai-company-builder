@@ -142,7 +142,8 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
       }))
     },
     sendsForStep(of, host, target, exceptRun, exceptListOf) {
-      return conn.prepare(`SELECT w.permitted_at AS permittedAt, w.settled_at AS settledAt FROM browser_write_ledger l
+      return conn.prepare(`SELECT w.permitted_at AS permittedAt, w.settled_at AS settledAt,
+          w.state = 'unknown' AND w.reason IS 'no-answer' AS unanswered FROM browser_write_ledger l
         JOIN browser_frame_writes w ON w.company_id = l.company_id AND w.run_id = l.run_id AND w.seq = l.seq
         JOIN browser_frame_runs r ON r.company_id = l.company_id AND r.id = l.run_id
         JOIN plugin_step_consultations s ON s.company_id = r.company_id AND s.user_id = r.user_id AND s.conversation_id = r.conversation_id
@@ -152,7 +153,8 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
           AND NOT EXISTS (SELECT 1 FROM browser_frame_write_confirms c WHERE c.company_id = l.company_id AND c.run_id = l.run_id AND c.seq = l.seq AND c.answer = 'not_done')
           AND NOT EXISTS (SELECT 1 FROM browser_requests row JOIN browser_requests now ON now.company_id = row.company_id AND now.user_id = row.user_id AND now.origin = row.origin
             WHERE row.company_id = l.company_id AND row.sending_run_id = l.run_id AND now.user_id = ? AND now.id = ?)`)
-        .all(companyId, host, target, exceptRun, of.recordId, of.pluginId, of.step, exceptListOf?.userId ?? null, exceptListOf?.applicationId ?? null) as Array<{ permittedAt: string; settledAt: string | null }>
+        .all(companyId, host, target, exceptRun, of.recordId, of.pluginId, of.step, exceptListOf?.userId ?? null, exceptListOf?.applicationId ?? null)
+        .map(x => { const s = x as { permittedAt: string; settledAt: string | null; unanswered: number }; return { ...s, unanswered: s.unanswered === 1 } })
     },
     insertTrial(runId, createdAt) {
       conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(companyId, runId, createdAt)

@@ -58,9 +58,12 @@ export function createStepSends(deps: { companyData: CompanyDataSource; shelf: P
         logError('plugins', 'a send was refused: the step it came from cannot be read', undefined, { companyId: logId(member.companyId) })
         return true
       }
-      // When the last of them was over: a move made while a write may still be leaving says nothing of it. Never later
-      // than its permit plus the time a write has: an old run is closed, and `settledAt` written, long after that.
-      const over = Math.max(...sends.map(s => Math.min(Date.parse(s.permittedAt) + ON_ITS_WAY_MS, s.settledAt === null ? Infinity : Date.parse(s.settledAt))))
+      // When the last of them was over: a move made while a write may still be leaving says nothing of it. A report says
+      // when. Without one it is the permit plus the time a write has, and no later: the run is closed long after that.
+      const over = Math.max(...sends.map(s => {
+        if (s.settledAt !== null && !s.unanswered) return Date.parse(s.settledAt)
+        return Math.min(Date.parse(s.permittedAt) + ON_ITS_WAY_MS, s.settledAt === null ? Infinity : Date.parse(s.settledAt))
+      }))
       // A person's own move back to the step's state after that: never an AI's, and never the server's move from a work's
       // result (`siteRunId`).
       return !records.ledger(bound.recordId).some(e => e.actorKind === 'human' && !e.siteRunId && e.fromState !== e.toState

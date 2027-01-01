@@ -199,7 +199,12 @@ export interface BrowserFrameRepository {
    * unchanged, one its person answered was not done; and, with `exceptListOf`, the rows of the same list as that member's
    * application (the same `origin`).
    */
-  sendsForStep(of: { recordId: string; pluginId: string; step: string }, host: string, target: string, exceptRun: string, exceptListOf: { userId: string; applicationId: string } | null): Array<{ permittedAt: string; settledAt: string | null }>
+  sendsForStep(of: { recordId: string; pluginId: string; step: string }, host: string, target: string, exceptRun: string, exceptListOf: { userId: string; applicationId: string } | null): Array<{
+    permittedAt: string
+    settledAt: string | null
+    /** Closed because no report came: `settledAt` is when it was closed, not when the send was over. */
+    unanswered: boolean
+  }>
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

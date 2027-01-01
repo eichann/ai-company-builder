@@ -127,7 +127,8 @@ export interface BrowserSkillSource {
    * Every Skill folder of this name — the company's and each department's, **with or without `browser.yaml`** (the AI sees
    * both) —, not bounded like `list` (`resolve` must see them all to refuse a name two share).
    */
-  withName(companyId: string, name: string): Promise<BrowserSkillPaths>
+  /** `unseen`: a Skill folder of this name stands, or may stand, where it was not looked into. */
+  withName(companyId: string, name: string): Promise<BrowserSkillPaths & { unseen: boolean }>
   /** One Skill now, by its path (null: no such Skill, no `browser.yaml` in it, not a Skill path, or a private folder's). */
   read(companyId: string, path: string): Promise<BrowserSkillContent | null>
   /**
