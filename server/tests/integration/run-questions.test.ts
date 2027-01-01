@@ -432,22 +432,65 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
     expect((await claim(ito, id)).value.continues).toEqual({ soFar: '日程の案まで作った', answers: [], unanswered: [], withheld: 1 })
   })
 
-  it.each([
-    ['現場/甲', '「甲」を見てください', true],
-    ['現場/甲', '現場／甲に入れました', true],
-    ['現場/甲', '甲フォルダにあります', true],
-    ['甲', '甲/見積.md にあります', true],
-    ['甲', '『甲』のとおりです', true],
-    ['現場/甲', '甲斐さんが知っています', false],
-    ['甲', '甲は有料です', false],
-  ])('a one-letter folder %s counts only where written as a folder: %s', async (path, text, hidden) => {
+  it('counts the receiver’s view of another’s answer, whatever its writer can see by now', async () => {
+    const writer = who('rq-was', 'admin')
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-was', writer.userId, CO, 'admin', ts(), ts())
+    appOf(writer.userId, '0.9.0')
+    try {
+      const id = visit(ito)
+      const t = await turn(ito, id)
+      const q = t.ask(writer).value.id
+      expect(press(ito, q, { to: { member: writer.userId } })).toMatchObject({ ok: true })
+      expect(Q().answer(writer, HAND, q, { text: '「特別な相談」に書きました' })).toMatchObject({ ok: true })
+      db.prepare("UPDATE memberships SET role = 'member' WHERE id = 'm-was'").run()
+      expect((await claim(ito, id)).value.continues).toMatchObject({ answers: [], withheld: 1 })
+    } finally { db.prepare("DELETE FROM memberships WHERE id = 'm-was'").run() }
+  })
+
+  /** Whether an answer of these words is kept from a member who cannot see the folder. */
+  async function keptFrom(path: string, text: string): Promise<boolean> {
     db.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('rq-one', ?, ?, 'folder', 'rq-one-repo', ?)").run(CO, path, ts())
     try {
       const id = visit(ito)
       const { t } = await askedBoss(id)
       expect(Q().answer(boss, HAND, t.q, { text })).toEqual({ ok: true, value: { used: true } })
-      expect((await claim(ito, id)).value.continues).toMatchObject({ withheld: hidden ? 1 : 0, answers: hidden ? [] : [{ answer: text }] })
+      return (await claim(ito, id)).value.continues.withheld === 1
     } finally { db.prepare("DELETE FROM scopes WHERE id = 'rq-one'").run() }
+  }
+
+  // One row for each way of writing it: taking one away fails its row.
+  it.each([
+    ['甲', '「甲」のとおりです'],
+    ['甲', '『甲』のとおりです'],
+    ['甲', '【甲】のとおりです'],
+    ['甲', '"甲"のとおりです'],
+    ['甲', '“甲”のとおりです'],
+    ['甲', '資料は甲/見積.md です'],
+    ['甲', '現場／甲に入れました'],
+    ['甲', '甲フォルダにあります'],
+    ['甲', 'それは甲のフォルダです'],
+    ['現場/甲', '現場/甲内にあります'],
+    ['1', '1/見積.md にあります'],
+    ['現場/1', '現場/1 を見てください'],
+    ['a', 'a/memo.md を見てください'],
+  ])('a one-letter folder %s counts where written as a folder: %s', async (path, text) => {
+    expect(await keptFrom(path, text)).toBe(true)
+  })
+
+  it.each([
+    ['甲', '甲は有料です'],
+    ['甲', '甲斐さんが知っています'],
+    ['社', '会社のフォルダに入れました'],
+    ['社', '会社フォルダを見てください'],
+    ['社', '会社/部署の順に並べます'],
+    ['甲', '表の/甲斐の欄です'],
+    ['1', '1/3に伺います'],
+    ['1', '11/1 と 1/15 が候補です'],
+    ['3', '1/3に伺います'],
+    ['1', '2027/1/5 に送りました'],
+    ['a', 'data/api を使います'],
+  ])('a one-letter folder %s is not found in other words, dates or paths: %s', async (path, text) => {
+    expect(await keptFrom(path, text)).toBe(false)
   })
 
   it('counts as seen by a writer who left: what they could read is not known any more', async () => {

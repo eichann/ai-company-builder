@@ -122,13 +122,26 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   const people = (member: Member): string[] => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
 
   /**
-   * The ways words name a folder: by its name; one of a single letter only where written as a folder (its path, in
-   * brackets, beside a slash or 「フォルダ」), or every sentence with that letter would count.
+   * Whether words name a folder: by its name. A name of a single letter counts only where written as a folder (in brackets,
+   * beside a slash or 「フォルダ」, or its whole path), and not as part of a longer word (「会社フォルダ」 is not 「社」) or of a
+   * date (「1/3」).
    */
-  function writtenAs(path: string): string[] {
+  function writes(text: string, path: string): boolean {
     const name = path.split('/').at(-1) ?? ''
-    if (name.length !== 1) return name ? [name] : []
-    return [`「${name}」`, `『${name}』`, `【${name}】`, `"${name}"`, `“${name}”`, `${name}/`, `/${name}`, `${name}フォルダ`, `${name}のフォルダ`, ...(path.includes('/') ? [path] : [])]
+    if (name.length !== 1) return name !== '' && text.includes(name)
+    const x = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // The letters that would make the neighbour and the name one word.
+    const word = ['[\\p{sc=Han}々]', '[\\p{sc=Katakana}ー]', '[\\p{sc=Latin}\\p{N}]'].find(c => new RegExp(c, 'u').test(name))
+    const starts = word ? `(?<!${word})` : ''
+    const ends = word ? `(?!${word})` : ''
+    const number = /\p{N}/u.test(name)
+    return [
+      `「${x}」`, `『${x}』`, `【${x}】`, `"${x}"`, `“${x}”`,
+      `${starts}${x}/${number ? '(?!\\p{N})' : ''}`,
+      `${number ? '(?<!\\p{N})' : ''}/${x}${ends}`,
+      `${starts}${x}フォルダ`, `${starts}${x}のフォルダ`,
+      ...(path.includes('/') ? [path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []),
+    ].some(way => new RegExp(way, 'u').test(text))
   }
 
   /**
@@ -143,7 +156,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     const flat = (s: string) => s.normalize('NFKC').toLowerCase()
     const text = flat(words)
     return scopes.some((s) => {
-      return writtenAs(flat(s.path)).some(w => text.includes(w)) && (!own || own.file(s.path)) && !(theirs ? theirs.file(s.path) : openToEveryone(scopes, companyId, s.path))
+      return writes(text, flat(s.path)) && (!own || own.file(s.path)) && !(theirs ? theirs.file(s.path) : openToEveryone(scopes, companyId, s.path))
     })
   }
 
@@ -578,8 +591,8 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const answers = gone.flatMap(({ w, q }) => {
         const question = q && textFor(member, q, w)
         if (!q || question === null || q.answer === null || !q.answeredBy || !q.answeredAt) return []
-        // Someone else may have written it, and what the receiver sees may have changed since: looked at as it is handed on, whoever takes it.
-        if (namesHidden(member.companyId, deps.memberOf(member.companyId, q.answeredBy), member, q.answer)) return []
+        // Another's words: by what the receiver sees now, whatever their writer sees by now. One's own are as written.
+        if (q.answeredBy !== member.userId && namesHidden(member.companyId, null, member, q.answer)) return []
         const heardFrom = q.heard ? q.asked : null
         return [{ question, answer: q.answer, by: q.answeredBy, byName: deps.nameOf(q.answeredBy), heardFrom, heardFromName: nameOfAsked(heardFrom), at: q.answeredAt }]
       })
