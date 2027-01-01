@@ -1100,8 +1100,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         }
         // Once per record, step and destination, whoever sends (another work's: this run's own count is its frame's `max`).
         // Here, beside the ledger row's insert, so two works cannot both pass. Nothing is taken and the run goes on.
-        // Asked again here: a step may have come to name the Skill, or its destination, after the run started.
-        const closed = stepOnly(run, [{ ...frame, fields: JSON.parse(frame.fields) as Record<string, string> }])
+        // Asked again here: a step may have come to name the Skill, or its destination, after the run started — and of
+        // the address being sent to, not the frame's pattern (a broad one that only meets this step's is not all its own).
+        const [path, ...query] = request.path.split('?')
+        const closed = stepOnly(run, [{ method: frame.method, path, query: query.length > 0 ? query.join('?') : null, fields: JSON.parse(frame.fields) as Record<string, string> }])
         if (closed) return closed
         // The person's 「もう一度送る」 lets it go, unless something was sent since what they were told of.
         const sent = deps.sendRules?.sentBefore(member, run, target, application?.id ?? null)
