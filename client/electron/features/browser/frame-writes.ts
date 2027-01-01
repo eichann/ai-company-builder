@@ -788,7 +788,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     }, built?.body)
     /**
      * The permit said another work of this record already sent here: the person may send this one write again. Their press
-     * is registered for exactly it, as any press is; a list's row is not asked (one press is one write).
+     * is registered for exactly it, like every press; a list's row is not asked (one press is one write).
      */
     const pressAgain = async (): Promise<'pressed' | 'no' | 'denied'> => {
       const again = deps.press?.() ?? null
