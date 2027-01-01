@@ -49,6 +49,9 @@ export interface ReminderPersonRow {
   turnNo: number
   quietAt: string | null
   quietWhy: string | null
+  /** Only of one added after the press (`addPerson`): null for one who was shown. */
+  name: string | null
+  destination: string | null
 }
 
 export interface ReminderSendRow {
@@ -89,6 +92,10 @@ export interface EntrustedReminderRepository {
   takeAnswer(id: string, lookId: string): boolean
   /** Why this look reminded nobody, or not everybody (null: everybody), on a round still waiting. */
   holdRound(id: string, round: number, reason: string | null): void
+  /** One whom a searched page waits for and nobody saw before; nothing changes for one kept already. */
+  addPerson(id: string, person: { step: number; member: string; name: string | null; destination: string }): void
+  /** Where one added that way is reached now. */
+  reached(id: string, member: string, destination: string): void
   /** The last look told whose turn it is: these, and nobody else. One whose turn went on keeps when it began. */
   seeTurns(id: string, now: Array<{ step: number; member: string; since: string }>): void
   /** The last look could not tell. */

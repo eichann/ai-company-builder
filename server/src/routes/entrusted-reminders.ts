@@ -10,7 +10,8 @@
  *   POST /entrusted-reminders/:id/stop       止める
  *   POST /entrusted-reminders/:id/looks      { reading? }: the member's PC begins to look at the thing → { lookId }
  *   POST /entrusted-reminders/:id/looks/:lookId/answer   { subject, standing, reading? }: what it saw; the server decides
- *                                            whether anything leaves, and sends it. `reading` must be the entrusted one
+ *                                            whether anything leaves, and sends it. `reading` must be the entrusted one;
+ *                                            of a searched one also `askedBy` (the page's own word, or null)
  */
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
@@ -46,6 +47,8 @@ const said = z.string().max(200).optional()
 const Seen = z.object({
   reading,
   subject: z.string().max(L.subject * 2),
+  // Of a searched one: who the page says asked for it; null: it does not say.
+  askedBy: name.nullable().optional(),
   standing: z.discriminatedUnion('is', [
     z.object({
       is: z.literal('waiting'),

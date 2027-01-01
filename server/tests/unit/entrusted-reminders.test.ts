@@ -6,12 +6,13 @@
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { companyNow, companyTimeMs } from '../../../shared/core/calendar'
-import { reminderNoticeText, type Standing } from '../../../shared/core/entrusted-reminders'
+import { reminderNoticeText, SEARCHED_READING, type Standing } from '../../../shared/core/entrusted-reminders'
 import type { SendFailureKind } from '../../../shared/core/send-outcome'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { restoreCompanyRows } from '../../src/adapters/sqlite/company-archive'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { initDatabase } from '../../src/db'
+import { migrateEntrustedReminders } from '../../src/db/schema/entrusted-reminders'
 import { openChatReplyToSend, reminderToSend } from '../../src/services/approved-content'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { createEntrustedReminders, REMINDER_INTERRUPTED_MS, type EntrustedReminders, type ReminderAnswer, type ReminderPlan } from '../../src/services/mail/entrusted-reminders'
@@ -289,6 +290,228 @@ describe('同じ番号を、サイトのある催促と無い催促の2本にし
     expect(code(await svc.show(sakura, unmade))).toBe('ok')
     expect(code(await svc.show(sakura, { ...PLAN, recordId: '', watched: [] }))).toBe('no_record')
     expect(code(await svc.entrust(sakura, unmade, { shownHash: value(await svc.show(sakura, unmade)).hash, pressId: 'press-0003' }))).toBe('no_record')
+  })
+})
+
+// Nobody is fixed at the press: each look says who is waited for, as the page writes them (SEARCHED_READING).
+describe('探して読む催促：相手は、見に行くたびの名前から決まる', () => {
+  const plan: ReminderPlan = {
+    title: '北浜精機さまの契約の申請', recordId: 'request-aaaaaa', subject: 'R-1042', subjectIn: null, reading: SEARCHED_READING, site: 'site.example',
+    watched: [], onlyOne: false, waitHours: 2, steps: [], texts: ['{相手}さん、ご確認をお願いします。', '{相手}さん、もう一度お願いします。', '{相手}さん、明日までにお願いします。'],
+    times: [1, 5, 25, 29, 49].map(h => ({ from: at(T0 + h * H), until: at(T0 + (h + 2) * H) })),
+  }
+  /** One step waiting on these names, as a searched page is answered. */
+  const on = (...names: string[]): Standing => ({ is: 'waiting', turn: { is: 'read', now: [{ number: null, step: null, people: names }], route: null } })
+  const see = async (id: string, standing: Standing, askedBy: string | null | undefined = null) =>
+    value(await svc.answer(sakura, id, value(svc.startLook(sakura, id, SEARCHED_READING)).lookId, { subject: 'R-1042', standing, reading: SEARCHED_READING, askedBy }))
+  const people = (id: string) => data.forCompany(CO).entrustedReminders.people(id)
+  /** Once for each name and turn of theirs, as the notices' keys keep them. */
+  const announced = () => [...new Set((told as Array<{ of: string; what?: string; name?: string; n?: number }>).filter(t => t.of === 'to' && t.what === 'next').map(t => `${t.name}:${t.n}`))].map(x => x.split(':')[0])
+  const hour = (h: number) => { now = T0 + h * H }
+
+  it('任せる時は相手が0人。最初に見えた相手は本人に知らせ、待ち時間の後に、その人の名前を入れた文が届き、届いたことも知らせる', async () => {
+    const id = await made(plan)
+    expect([row(id).content!.includes('"people":[]'), people(id)]).toEqual([true, []])
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'not_now' })
+    expect([announced(), posted]).toEqual([['kashiwagi'], []])
+    expect(svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:next:0.1`))
+      .toBe('「北浜精機さまの契約の申請」：kashiwagiさんを、催促の相手にしました。11月25日 11時以降に送ります。送らないときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してください。')
+    expect(svc.listOwn(sakura)[0].people).toMatchObject([{ member: 'u-kashiwagi', from: iso(T0 + 2 * H) }])
+    expect(svc.listOwn(sakura)[0].content!.people).toEqual([{ member: 'u-kashiwagi', name: 'kashiwagi' }])
+    hour(1)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'just_began' })
+    hour(2)
+    expect(await see(id, on('kashiwagi'))).toEqual(went('sent'))
+    expect(posted.map(x => [x.to, x.body])).toEqual([['u-kashiwagi', 'kashiwagiさん、ご確認をお願いします。']])
+    expect(svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:sent:0.1`)).toBe('「北浜精機さまの契約の申請」：kashiwagiさんに催促を送りました。')
+    expect(announced()).toEqual(['kashiwagi'])
+    expect(told.filter(t => (t as { what?: string }).what === 'sent')).toMatchObject([{ of: 'to', member: 'u-kashiwagi', n: 1 }])
+  })
+
+  it('待ち時間は、任せた時でなく、相手が見えた時から数える（任せた後、しばらく見に行けなかった時も）', async () => {
+    const id = await made(plan)
+    hour(5)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'just_began' })
+    expect(posted).toEqual([])
+  })
+
+  it.each([
+    ['番が外れた', async (id: string) => { hour(1); await see(id, on('morishita')) }],
+    ['返事をくれた', async (id: string) => { hour(2); await see(id, on('kashiwagi')); svc.heard(CO, 'talk', 'place-of-u-kashiwagi') }],
+  ])('%s人の知らせを後で読んでも、これから送るとは言わない', async (_, then) => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    await then(id)
+    const words = svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:next:0.1`)
+    expect(words).toContain('催促の相手にしました')
+    expect(words).not.toContain('以降に送ります')
+  })
+
+  it('本人に知らせを残せなければ、相手は覚えず、何も送らない', async () => {
+    const id = await made(plan)
+    tellThrows = () => true
+    hour(2)
+    await expect(see(id, on('kashiwagi'))).rejects.toThrow('no notice')
+    expect([posted, people(id)]).toEqual([[], []])
+  })
+
+  it('知らせた後、送る前に止めれば届かない', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    value(svc.stop(sakura, id))
+    hour(2)
+    expect([code(svc.startLook(sakura, id, SEARCHED_READING)), posted]).toEqual(['not_found', []])
+  })
+
+  it.each([
+    ['会社にいない名前', 'takase', 'not_colleague'],
+    ['名前の一部だけ', 'kashi', 'not_colleague'],
+    ['敬称や役職が付いた名前', 'kashiwagi 部長', 'not_colleague'],
+    ['本人の名前', 'sakura', 'own_turn'],
+  ])('%s には送らず、知らせもしない', async (_, name, why) => {
+    const id = await made(plan)
+    hour(2)
+    expect(await see(id, on(name))).toEqual({ is: 'held', why })
+    expect([posted, people(id), announced()]).toEqual([[], [], []])
+  })
+
+  it('同じ名前のメンバーが2人いる名前には送らない', async () => {
+    members = [...members, 'x-kashiwagi']
+    const id = await made(plan)
+    hour(2)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'not_colleague' })
+    expect([posted, people(id)]).toEqual([[], []])
+  })
+
+  it('待ちと出ている全員に別々に送る。決まらない名前が混じっても、決まった人には送り、回の理由に残す。承認した人にはもう送らない', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi', 'morishita', 'takase'))
+    hour(2)
+    expect(await see(id, on('kashiwagi', 'morishita', 'takase'))).toMatchObject({ is: 'sends', sends: [{ to: 'u-kashiwagi', state: 'sent' }, { to: 'u-morishita', state: 'sent' }] })
+    expect(data.forCompany(CO).entrustedReminders.rounds(id)[0].reason).toBe('not_colleague')
+    hour(5)
+    expect(await see(id, on('morishita'))).toMatchObject({ is: 'sends', sends: [{ to: 'u-morishita' }] })
+    expect(posted.map(x => x.to)).toEqual(['u-kashiwagi', 'u-morishita', 'u-morishita'])
+  })
+
+  it('後から出た承認者は、知らせて待ってから。前の人には止まる', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    hour(5)
+    expect(await see(id, on('morishita'))).toEqual({ is: 'held', why: 'just_began' })
+    expect([announced(), posted]).toEqual([['kashiwagi', 'morishita'], []])
+    hour(25)
+    expect(await see(id, on('morishita'))).toEqual({ is: 'sends', sends: [{ to: 'u-morishita', state: 'sent' }], held: [] })
+  })
+
+  it('番が行って戻っても、1人への催促は全体で3通まで', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    for (const h of [2, 5]) { hour(h); await see(id, on('kashiwagi')) }
+    hour(7)
+    await see(id, on('morishita'))
+    hour(25)
+    await see(id, on('kashiwagi'))
+    hour(26)
+    expect(await see(id, on('kashiwagi'))).toMatchObject({ is: 'held', why: 'just_began' })
+    hour(29)
+    expect(await see(id, on('kashiwagi'))).toMatchObject({ is: 'sends' })
+    hour(49)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'enough' })
+    expect(posted.map(x => x.to)).toEqual(['u-kashiwagi', 'u-kashiwagi', 'u-kashiwagi'])
+  })
+
+  it('相手は催促全体で10人まで', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `p${i}`)
+    members = [...members, ...many.map(n => `m-${n}`)]
+    const id = await made(plan)
+    await see(id, on(...many.slice(0, 8)))
+    hour(5)
+    await see(id, on(...many.slice(8)))
+    expect(people(id)).toHaveLength(10)
+    hour(25)
+    expect(await see(id, on(...many.slice(8)))).toMatchObject({ is: 'sends', sends: [{ to: 'm-p8' }, { to: 'm-p9' }] })
+    expect(data.forCompany(CO).entrustedReminders.rounds(id)[2].reason).toBe('too_many')
+    expect(posted.map(x => x.to)).toEqual(['m-p8', 'm-p9'])
+  })
+
+  it('送る先が分からない人は、相手にもしない', async () => {
+    reach = { 'u-kashiwagi': null }
+    const id = await made(plan)
+    hour(2)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'unreachable' })
+    expect([posted, people(id), announced()]).toEqual([[], [], []])
+  })
+
+  it.each([
+    ['画面の出した人が別の人', 'hayashi', 'not_asker'],
+    ['出した人を答えないアプリ', undefined, 'unsure'],
+  ])('%s なら、送らず、済みと読めても止めない', async (_, by, why) => {
+    const id = await made(plan)
+    hour(2)
+    for (const standing of [on('kashiwagi'), { is: 'done' } as Standing]) {
+      expect(value(await svc.answer(sakura, id, value(svc.startLook(sakura, id, SEARCHED_READING)).lookId, { subject: 'R-1042', standing, reading: SEARCHED_READING, askedBy: by }))).toEqual({ is: 'held', why })
+    }
+    expect([posted, people(id), row(id).endedAt]).toEqual([[], [], null])
+  })
+
+  it('画面の出した人の名前が、本人とほかのメンバーで同じなら、送らず、済みと読めても止めない', async () => {
+    members = [...members, 'x-sakura']
+    const id = await made(plan)
+    hour(2)
+    for (const standing of [on('kashiwagi'), { is: 'done' } as Standing]) expect(await see(id, standing, 'sakura')).toEqual({ is: 'held', why: 'not_asker' })
+    expect([posted, row(id).endedAt]).toEqual([[], null])
+  })
+
+  it('画面の出した人が本人なら、そのまま進む', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'), 'sakura')
+    expect(announced()).toEqual(['kashiwagi'])
+  })
+
+  it('「見つからない」が続いても終わりにしない', async () => {
+    const id = await made(plan)
+    for (const h of [1, 5, 25]) { hour(h); expect(await see(id, { is: 'not_found' })).toEqual({ is: 'held', why: 'not_found' }) }
+    expect(row(id).endedAt).toBeNull()
+  })
+
+  it('返事をくれた人にはもう送らず、後の承認者のために催促は続く', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    hour(2)
+    await see(id, on('kashiwagi'))
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
+    expect([row(id).endedAt, people(id)[0].quietWhy]).toEqual([null, 'replied'])
+    hour(5)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'quiet' })
+  })
+
+  it.each([
+    ['相手を決めて任せる', { steps: PLAN.steps }],
+    ['{段} のある文', { texts: ['{段}の件です。'] }],
+    ['「要確認」の残る文', { texts: ['【要確認】の件です。'] }],
+    ['待ち時間が2時間より短い', { waitHours: 1 }],
+  ])('%s は受けない', async (_, change) => {
+    expect(code(await svc.show(sakura, { ...plan, ...change }))).toBe('bad_plan')
+  })
+
+  it('前の版の DB にも、名前と送る先の列を足して起動できる', async () => {
+    conn.exec('DROP TRIGGER entrusted_reminder_people_way')
+    for (const col of ['name', 'destination']) conn.exec(`ALTER TABLE entrusted_reminder_people DROP COLUMN ${col}`)
+    migrateEntrustedReminders(conn)
+    migrateEntrustedReminders(conn)
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    expect(people(id).map(p => [p.name, p.destination])).toEqual([['kashiwagi', 'place-of-u-kashiwagi']])
+  })
+
+  it('終わって30日たつと、知らせた名前と送る先も消える', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    value(svc.stop(sakura, id))
+    hour(31 * 24)
+    svc.sweep(CO)
+    expect(people(id).map(p => [p.member, p.name, p.destination])).toEqual([['u-kashiwagi', null, null]])
   })
 })
 
