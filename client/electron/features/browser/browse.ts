@@ -9,12 +9,14 @@
 // headings by number (`browseWordsForAi`); what the operator read is on the member's card alone, kept here in memory
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
+import { browserRunAllowance, browserRunStalled } from '../../../../shared/core/browser-run-budget'
 import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
 import { OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
   type BrowserBrowseSurface,
+  type BrowserPageWords,
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi, localMinute } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
@@ -92,7 +94,7 @@ export interface BrowseLook {
   /** `opened`: loaded since the operator took the window: by an address it gave, or at another one than it stood on. A press alone may have loaded nothing. */
   page(page: BrowserPageSnapshot, opened: boolean): void
   /** The operator is through (`whole`: it said it saw all it was asked to), before the window is given back. */
-  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; /** The site's account as the page's own mark says it (`BrowserBrowseSurface.accountMarker`). */ account(meta: string): Promise<string | null>; whole: boolean; timeLeft(): number }): Promise<void>
+  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; /** The site's account as the page's own mark says it (`BrowserBrowseSurface.accountMarker`). */ account(meta: string): Promise<string | null>; /** The page it stopped on, as the app's own words of it (`words()`); null: too long, or gone. */ words(): Promise<BrowserPageWords | null>; whole: boolean; timeLeft(): number }): Promise<void>
 }
 
 export type BrowserBrowseOutcome =
@@ -198,8 +200,10 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     const cut = new AbortController()
     const onTurn = () => cut.abort()
     input.signal.addEventListener('abort', onTurn, { once: true })
-    const deadline = now() + L.totalMs
-    const timer = setTimeout(() => cut.abort(), L.totalMs)
+    const startedAt = now()
+    const { budget, steps: rounds, operateMs } = browserRunAllowance(started.value)
+    const deadline = startedAt + operateMs
+    const timer = setTimeout(() => cut.abort(), operateMs)
     // The emergency stop ends the operator's step at once (its CLI killed), not only after its answer (review L5).
     const watchStop = setInterval(() => { if (deps.stopped(companyId)) cut.abort() }, STOP_CHECK_MS)
     const current = () => !cut.signal.aborted && stillCurrent() && !deps.stopped(companyId)
@@ -297,7 +301,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         ...(files ? { files } : {}),
         going: {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
-          current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
+          current, whyNot: () => 'context-changed', steps: rounds, stalled: (step, staleLooks) => browserRunStalled(budget, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: cut.signal,
           ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
@@ -305,7 +309,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       })
       const ended = got.kind === 'answer' ? got.answer : null
       if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
-        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
+        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, words: async () => await win.words?.().catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
       }
       if (got.kind === 'end') {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'

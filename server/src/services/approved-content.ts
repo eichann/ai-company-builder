@@ -20,7 +20,7 @@
  * The three types may be made only in this file (`shared/guardrails/gates.mjs`): a cast into one elsewhere is an ESLint
  * error. A copy (`{ ...approved }`) or a forged value opens nothing — the content is kept here, not on the value.
  */
-import { reminderContentOf, renderReminder } from '../../shared/core/entrusted-reminders'
+import { isSearched, reminderContentOf, renderReminder } from '../../shared/core/entrusted-reminders'
 import { chatStartTo, looksLikePdf, type MailAttachment, type MailReplyHeaders } from '../../shared/core/mail'
 import type { ApprovedContent, ChatReplyToSend, MailToSend } from '../ports/approved-content'
 import type { ChatThreadRef } from '../ports/chat'
@@ -180,8 +180,14 @@ export function reminderToSend(companyData: CompanyDataSource, companyId: string
   const send = repo.sends(claim.reminderId).find(x => x.round === claim.round && x.to === claim.to)
   if (!kept || kept.content === null || kept.endedAt !== null || hashCanonical(kept.content) !== kept.hash || send?.state !== 'sending') return null
   const content = reminderContentOf(kept.content)
-  const text = content && renderReminder(content, { step: send.step, member: send.to, nth: send.nth })
-  const person = content?.people.find(p => p.member === send.to)?.destination
+  if (!content) return null
+  // Nobody was fixed at the press of a searched one: whom it is for is the claim's person row, their texts the kept ones.
+  const people = isSearched(content)
+    ? repo.people(claim.reminderId).flatMap(p => (p.destination === null ? [] : [{ member: p.member, name: p.name, destination: p.destination }]))
+    : content.people
+  const steps = isSearched(content) ? [{ number: null, name: '', asks: 'all' as const, chosen: null, people: [] }] : content.steps
+  const text = renderReminder({ texts: content.texts, people, steps }, { step: send.step, member: send.to, nth: send.nth })
+  const person = people.find(p => p.member === send.to)?.destination
   if (!text || !person) return null
   const message = Object.freeze({ version: 1 }) as ChatReplyToSend
   chatReplies.set(message, Object.freeze({ companyId, from: kept.userId, person, text }))

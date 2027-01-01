@@ -66,6 +66,10 @@ export const entrustedReminderSchema = `
       turn_no INTEGER NOT NULL DEFAULT 0,
       quiet_at TEXT,
       quiet_why TEXT,
+      -- Of one nobody was shown at the press (a searched page, SEARCHED_READING): the name their texts are written with,
+      -- as the member was told, and where the sender reaches them. Cleared with the texts.
+      name TEXT,
+      destination TEXT,
       PRIMARY KEY (company_id, reminder_id, step, member),
       CHECK ((quiet_at IS NULL) = (quiet_why IS NULL)),
       CHECK (turn = 'off' OR since_at IS NOT NULL)
@@ -96,6 +100,9 @@ export const entrustedReminderSchema = `
 
 export function migrateEntrustedReminders(conn: Database.Database): void {
   conn.transaction(() => {
+    const cols = new Set((conn.prepare('PRAGMA table_info(entrusted_reminder_people)').all() as Array<{ name: string }>).map(c => c.name))
+    if (!cols.has('name')) conn.exec('ALTER TABLE entrusted_reminder_people ADD COLUMN name TEXT')
+    if (!cols.has('destination')) conn.exec('ALTER TABLE entrusted_reminder_people ADD COLUMN destination TEXT')
     conn.exec(`
       DROP TRIGGER IF EXISTS entrusted_reminders_fixed;
       CREATE TRIGGER entrusted_reminders_fixed BEFORE UPDATE ON entrusted_reminders
@@ -126,6 +133,7 @@ export function migrateEntrustedReminders(conn: Database.Database): void {
       CREATE TRIGGER entrusted_reminder_people_way BEFORE UPDATE ON entrusted_reminder_people
       WHEN NEW.company_id IS NOT OLD.company_id OR NEW.reminder_id IS NOT OLD.reminder_id OR NEW.step IS NOT OLD.step OR NEW.member IS NOT OLD.member
         OR (OLD.quiet_at IS NOT NULL AND NEW.quiet_at IS NULL)
+        OR (NEW.name IS NOT OLD.name AND NEW.name IS NOT NULL)
       BEGIN SELECT RAISE(ABORT, 'nobody is put in, and one left in peace stays so'); END;
 
       DROP TRIGGER IF EXISTS entrusted_reminder_sends_made;

@@ -63,6 +63,16 @@ function List({ heading, items }: { heading: string; items: readonly string[] })
   )
 }
 
+/**
+ * A text the AI wrote or a value it would send, in the pieces a press waits for (`useAllSeen`); a long one or one of several
+ * lines in a frame of its own, so no line of it passes for another row or for where it goes.
+ */
+const LONG_WRITTEN = 80
+const isWritten = (text: string) => text.includes('\n') || text.length > LONG_WRITTEN
+const writtenValue = (text: string) => isWritten(text)
+  ? <span data-written-value className="block whitespace-pre-wrap rounded-control border border-[color:var(--color-border)] px-2 py-1">{inPieces(text)}</span>
+  : inPieces(text)
+
 /** Values under one line that says whose they are. */
 function Headed({ heading, values, data }: { heading: string; values: readonly InfoValue[]; data?: Readonly<Record<`data-${string}`, string>> }) {
   if (values.length === 0) return null
@@ -129,7 +139,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const { result, next } = view
   const mine = view.mine ?? []
   const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
-  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: inPieces(v.value) })) : []
+  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: writtenValue(v.value), long: isWritten(v.value) })) : []
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
   const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
@@ -173,22 +183,22 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     // Values nobody was shown and nothing else: the line and the values, the rest folded.
     const alone = unseen.length > 0 && items.length === 0
     const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, seq, yes, ports.answers) : allowBrowserWrite(companyId, cardId, seq, yes)))
+    // ［書いてよい］ lets these go: like ［任せる］, the press counts once all of them has been on screen.
     return (
-      <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
+      <div key={seq} ref={entrusted}><InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
         title={view.ask.afterReply ? WW.askAfterReply : !alone ? WW.askTitle : UW.title(unseen)}
-        alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
-        values={[
-          ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
-          ...(alone ? [] : [{ label: W.sendsTo, value: view.siteLabel, from: view.ask.does }]),
-        ]}
-        primary={<SettledButton key={seq} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
+        // Where it goes stands above every value.
+        line={<>{W.sendsTo}{'　'}<span className="text-text">{view.siteLabel}</span>（{view.ask.does}）</>}
+        alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{writtenValue(s)}</span>)]}
+        values={unseen.map((u): InfoValue => { const text = UW.change(u.shown, u.value); return { label: u.label, value: writtenValue(text), long: isWritten(text), look: true } })}
+        primary={<SettledButton key={seq} disabled={busy} goToUnseen={goToUnseen} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
         note={`${items.length === 0 ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
         {forRecord}
         <FilledPicture picture={view.picture} />
         {values}
-      </InfoCard>
+      </InfoCard></div>
     )
   }
 

@@ -10,7 +10,7 @@ import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, fileSourced, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
   type BrowserAttachTarget, type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
-import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
+import { WORK_LAST_ASK, workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type TriedAction, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
@@ -114,6 +114,8 @@ export interface PageOperationGoing {
   nextStep(): Promise<PageOperationRefused | null>
   /** The same, between two fields of one step: it takes no step of the run's. */
   nextField(): Promise<PageOperationRefused | null>
+  /** Whether the run has stopped getting anywhere (`browserRunStalled`): asked at each look, with how many in a row showed nothing new. */
+  stalled(step: number, staleLooks: number): boolean
   /** How many steps in all, and the milliseconds left now. */
   steps: number
   timeLeft(): number
@@ -202,6 +204,8 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
   let notes = ''
   // What was wrong with the last answer, when it was out of its form (fixed words), or null: told with the next step.
   let retry: string | null = null
+  /** The rule the last answer broke, while `retry` stands. */
+  let broke: ReturnType<typeof answerProblemOf> | null = null
   /** How many times in a row the operator gave no answer. */
   let unanswered = 0
   /** The plan carried a label once already (`plan-label`): a second one ends the run. */
@@ -327,6 +331,13 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
   }
   /** Whether the page's field already holds what the action puts in. */
   const holds = async (field: BrowserFillField) => typedIn(fieldNow(field, (await o.win.fieldsNow?.([field.ref]).catch(() => null))?.[0] ?? null))
+  /** Every screen looked at, as the operator is told of it (no ref, no picture), and how many looks in a row showed none new. */
+  const screens = new Set<string>()
+  let staleLooks = 0
+  /** The last action got somewhere the screen's words may not show: a row kept, or a scroll that moved. */
+  let moved = false
+  /** The scrolls that moved, by way: going back and forth between two is not getting anywhere. */
+  const scrolls: string[] = []
   for (let round = 1; round <= o.going.steps; round++) {
     // The page's writes are decided before the operator sees the page again, so its material never shows a frame's unit
     // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
@@ -354,6 +365,10 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (o.writes.halted()) return writesHalted()
     if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
     saw(shown)
+    const screen = JSON.stringify([shown.address, shown.title, shown.textBefore, shown.text, shown.elements.map(e => [e.role, e.name, e.value, e.checked, e.selected])])
+    staleLooks = moved || !screens.has(screen) ? 0 : staleLooks + 1
+    moved = false
+    screens.add(screen)
     // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
     if (browserPageAsksSignIn(shown)) {
       o.record.trail.end('stop', null)
@@ -367,14 +382,24 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     const left = o.going.timeLeft()
     if (left <= 0) return outOfTime()
+    // A run that got nowhere, or is at its last step, is told so once: what it read and did comes back rather than being lost.
+    const stuck = o.going.stalled(round, staleLooks)
+    const last = stuck || round >= o.going.steps
+    /** A run cut off for standing still, out of form to the end: ends as one, for that is what stopped it. */
+    const cutOff = (problem = broke): PageOperationEnd => {
+      if (problem === null) return { kind: 'end', reason: 'rounds', end: stopped('rounds') }
+      o.record.trail.problem(problem)
+      return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+    }
     const step = await o.operator.ask({
       signal: o.going.signal, timeoutMs: Math.min(BL.roundMs, left),
-      material: o.task.material({ page, history, notes, round, rounds: o.going.steps, retry }),
+      material: o.task.material({ page, history, notes, round, rounds: stuck ? round : o.going.steps, retry: last ? WORK_LAST_ASK : retry }),
       image,
     })
     if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     if (!step.ok) {
+      if (stuck) return cutOff()
       // No answer (its service busy, its time out): nothing was done with the page, so it is asked again on a fresh look.
       const againMs = o.going.againMs ?? OPERATOR_AGAIN_MS
       if (unanswered >= againMs.length || round >= o.going.steps) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
@@ -389,21 +414,25 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and
       // the time end a run for it (owner's policy 2026-12-24), the card's trail naming the rule.
       const problem = answerProblemOf(parsed.problem)
-      if (round < o.going.steps) { retry = workRetrySentence(problem); continue }
+      if (stuck) return cutOff(problem)
+      if (round < o.going.steps) { retry = workRetrySentence(problem); broke = problem; continue }
       o.record.trail.problem(problem)
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
     retry = null
+    broke = null
     if (parsed.sends) o.task.sendCount?.(parsed.sends)
     if (parsed.notes !== undefined) notes = parsed.notes
     o.record.trail.notes(parsed.notes)
     o.record.trail.unlisted(parsed.unlisted)
+    // Cut off: only an answer that ends the run is taken; nothing more is done to the page.
+    if (stuck && ('fields' in parsed || !['plan', 'done', 'stop'].includes(parsed.answer.do))) return cutOff()
     if ('fields' in parsed) { await fill(parsed.fields, parsed.reason, page); continue }
     const answer = parsed.answer
     // A plan whose values carry a file's label would promise the person text the run never types (independent review of
     // #1629): asked again once like an answer out of form, then the run ends naming it.
     if (answer.do === 'plan' && o.task.typesLabel && answer.values.some(v => o.task.typesLabel?.(v.value))) {
-      if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label'); continue }
+      if (!planLabelAsked && !last) { planLabelAsked = true; retry = workRetrySentence('plan-label'); broke = 'plan-label'; continue }
       o.record.trail.problem('plan-label')
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
@@ -416,9 +445,10 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       else of.file = news
       fileSourced(history.at(-1)!, o.files?.from())
       // An end on the last step stands: what the file gave is the app's to say.
-      if (round < o.going.steps || !(next && 'end' in next)) continue
+      if (!stuck && (round < o.going.steps || !(next && 'end' in next))) continue
+      if (stuck) return cutOff()
     }
-    if (answer.do === 'stop' && answer.why === 'need-person' && answer.question && o.askPerson && round < o.going.steps) {
+    if (answer.do === 'stop' && answer.why === 'need-person' && answer.question && o.askPerson && !last) {
       // Replied: on from the top, where the writes, the run, the page and its sign-in are all looked at anew.
       if (await o.askPerson({ question: answer.question, options: answer.options ?? [] })) continue
       if (o.writes.halted()) return writesHalted()
@@ -437,6 +467,7 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     }
     if (answer.do === 'keep_row') {
       const word = await o.files?.row(answer)
+      moved = word === 'row-picture-kept'
       history.push({ do: 'keep_row', ...('ref' in answer ? { ref: answer.ref } : {}), ...(word === 'row-picture-kept' ? { outcome: 'ok' as const } : { outcome: 'refused' as const }), ...(word ? { file: word } : {}) })
       continue
     }
@@ -497,6 +528,11 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (action.do === 'back') reopen = null
     acted = mayWrite
     const entry = browseHistoryEntry(action, done)
+    if (action.do === 'scroll' && (done.scrolled?.result === 'moved' || done.scrolled?.result === 'moved-to-end')) {
+      const way = 'text' in action ? `at ${action.text}` : action.to
+      moved = way === scrolls.at(-1) || !scrolls.includes(way)
+      scrolls.push(way)
+    }
     if (entry.outcome === 'refused' && entry.why) o.record.trail.refused(entry.why)
     if (again && done.outcome === 'ok' && !(await writeFirst()) && lastPress !== null && o.writes.heldCount() === lastPress.since) {
       Object.assign(entry, { outcome: 'stopped', saved: lost === 'kept-back' ? 'unknown-reopen' : 'unknown' })

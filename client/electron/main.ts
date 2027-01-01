@@ -153,8 +153,8 @@ import { consentProvider, registerConsentIpc } from './features/consent/ipc'
 import { MAIL_CONSENTS } from '../shared/outbound-mail'
 import { createRemindersHttp } from './features/reminders/api'
 import { createChaseDesk } from './features/reminders/chase'
+import { createThingSearch } from './features/browser/search-thing'
 import { chasedInReminders } from './features/reminders/chased-store'
-import { readingFiles } from './features/reminders/reading-files'
 import { createReminderDesk } from './features/reminders/desk'
 import { registerRemindersIpc } from './features/reminders/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
@@ -1296,22 +1296,19 @@ const reminderDesk = createReminderDesk({
   changed: companyId => remindersChanged(companyId),
 })
 onSignOut.forget(() => reminderDesk.clear())
-// An application already filed, chased from here on (features/reminders/chase.ts): read by the member's own watch.yaml.
+// An application already filed, chased from here on (features/reminders/chase.ts): found on the site by the AI, read by the app.
 const chaseHttp = createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const chaseLooksHttp = reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const chaseDesk = createChaseDesk({
   http: chaseHttp,
+  looks: chaseLooksHttp,
   store: chasedInReminders(chaseHttp, session.userId),
-  readingTexts: async companyId => {
-    const root = await companyRootOf(companyId)
-    return root ? readingFiles(root) : []
-  },
-  look: pageLook,
+  search: createThingSearch({ browse: browserBrowseDeps, windows: browser }),
   userId: session.userId,
   service: reminderService,
   changed: companyId => remindersChanged(companyId),
 })
-onSignOut.forget(() => chaseDesk.clear())
-registerRemindersIpc(ipc, { chase: chaseDesk, desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const reminderLooks = createReminderLooks({
   api: {
     ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),

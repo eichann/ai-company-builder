@@ -192,11 +192,13 @@ function endedView(kind: string): BrowserWriteView {
     mine: params.get('carried') === 'calc' ? CALC_MINE : [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, ...(params.get('carried') === 'money' ? [{ label: '見積の金額', value: '88000', money: true as const, from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '金額 | 88,000' } }] : []), { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
   }
 }
+/** A written text of many lines, one of them worded like another row of the card. */
+const WRITTEN = ['お世話になっております。', '送り先　other.example.test', ...Array.from({ length: 40 }, (_, i) => `本文の ${i + 1} 行目です。`)].join('\n')
 const frameView = (): BrowserWriteView => ({
   ...ABOUT,
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
-  values: [{ name: 'v1', label: '複製元', value: '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],
+  values: [{ name: 'v1', label: '複製元', value: params.get('values') === 'long' ? WRITTEN : '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],
   // `?summary=long`: what the AI wrote of the work, as main hands it to the card (its value numbers already put as the values).
   sentences: [params.get('summary') === 'long' ? '新しい申請の画面で、『件名』に「社内報の印刷 500部」、『取引先』に「株式会社みほん食品」、『金額』に「88000」を入れて、［確認へ］、［申請する］の順に押します' : '秋のクーポンを複製して、冬のクーポンを作ります', 'サイトへ書くこと：送る（作る・保存する） 1回まで', '書く先の決まった項目：status=公開'],
   addresses: ['書く先：/coupons に送る（作る・保存する）：1回まで'],
@@ -211,6 +213,8 @@ const frameView = (): BrowserWriteView => ({
   ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
   ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),
   ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  // `?ask=long`: the same wait over a long written text, both as a value nobody was shown and as an item.
+  ...(params.get('ask') === 'long' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [`項目「本文」に「${WRITTEN}」を入れます`], unseen: [{ label: '理由', shown: null, value: WRITTEN }] } } : {}),
   // `?own=16` | `40` | `41`: how the card holds many values the member gave, and more than it takes; the 20th left empty.
   ...(params.has('own') ? { mine: Array.from({ length: Number(params.get('own')) }, (_, i) => ({ label: `寸法 ${i + 1}`, value: i === 19 ? '' : String(1200 + i) })) } : {}),
   ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),

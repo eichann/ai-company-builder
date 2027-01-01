@@ -25,6 +25,20 @@ export type Standing =
   /** Every place it could be was read whole, and it is in none of them: put away, perhaps. */
   | { is: 'not_found' }
   | { is: 'unsure' }
+
+/** A member as a name read off a page is looked for among them. `self`: the one the reminder is of. */
+export interface ReminderRoster { self: string; members: ReadonlyArray<{ userId: string; name: string | null }> }
+
+/**
+ * The `reading` of the one kind in which nobody is fixed at the press: no way of reading was confirmed, the page is
+ * searched each time, and whom it waits for is taken then, off the names seen (`namedIn`). Kept in stored contents and
+ * sent by released apps: never changed.
+ */
+export const SEARCHED_READING = 'sha256:5ea7c4ed00000000000000000000000000000000000000000000000000000001'
+export const isSearched = (c: Pick<ReminderContent, 'reading'>): boolean => c.reading === SEARCHED_READING
+/** The one step its people are kept under: such a page's steps are not remembered. */
+export const SEARCHED_STEP = 0
+
 /**
  * `now`: each step it waits in. `number`: its place on the page (1…, those passed over counted too), `step`: what the page
  * calls it; null when the page does not say. `people`: as the page writes them; null when it names nobody of a step at all,
@@ -59,7 +73,7 @@ export interface ReminderContent {
   /** The record's field that keeps that number, when it has one: corrected there, the number shown here is no longer trusted. */
   subjectIn: string | null
   /**
-   * The fingerprint (`sha256:…`) of the way of reading the person confirmed, where no business type says how (watch-reading.ts);
+   * The fingerprint (`sha256:…`) of the way of reading the person confirmed, where no business type says how (`SEARCHED_READING` for one found by searching);
    * left out: the record's type says it. A look read any other way says nothing (`sameReading`).
    */
   reading?: string
@@ -200,8 +214,11 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
   if (c.reading !== undefined && !/^sha256:[0-9a-f]{64}$/.test(c.reading)) return '画面の読み方を確かめられませんでした。'
   // The three go together, or one thing outside could be entrusted twice.
   if (c.reading === undefined ? c.site !== undefined : c.subject === null || typeof c.site !== 'string' || !/^[a-z0-9.-]{1,253}$/.test(c.site)) return 'どのサイトのどの申し込みかを、確かめられませんでした。'
-  if (c.steps.length === 0 || c.steps.length > L.steps) return `催促する順番は、1段から ${L.steps} 段までです。`
-  if (c.people.length === 0 || c.people.length > L.people || c.steps.some(s => s.people.length > L.people)) return `催促する相手は、合わせて1人から ${L.people} 人までです。`
+  const searched = isSearched(c)
+  // Nobody to show and nothing to keep: a name given at the press would never pass the checks a look's name does.
+  if (searched && (c.steps.length > 0 || c.people.length > 0 || c.onlyOne || c.subjectIn !== null || Object.keys(c.watched).length > 0)) return '催促の内容を確かめられませんでした。'
+  if (!searched && (c.steps.length === 0 || c.steps.length > L.steps)) return `催促する順番は、1段から ${L.steps} 段までです。`
+  if (!searched && (c.people.length === 0 || c.people.length > L.people || c.steps.some(s => s.people.length > L.people))) return `催促する相手は、合わせて1人から ${L.people} 人までです。`
   if (!c.steps.every(s => line(s.name, L.name) && s.people.every(p => line(p.seenAs, L.name)))) return `段の名前とサイトでの名前は、それぞれ ${L.name} 文字までで書いてください。`
   const numbered = c.steps.some(s => s.number !== null)
   if (numbered && !c.steps.every((s, i) => Number.isSafeInteger(s.number) && s.number! > (i === 0 ? 0 : c.steps[i - 1].number!))) return 'サイトでの段の順番を、確かめられませんでした。'
@@ -234,8 +251,9 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
   if (c.texts.length === 0 || c.texts.length > L.texts) return `文は、1人に1通から ${L.texts} 通までです。`
   if (c.texts.some(t => typeof t !== 'string')) return '本文を書いてください。'
   if (c.texts.some(t => /[{}]/.test(t.replace(/\{相手\}|\{段\}/g, '')))) return '本文の { } には、{相手} と {段} だけを書けます。'
-  // As each of them would read it: nobody reads it again before it leaves.
-  for (const { texts } of renderedReminders(c)) {
+  if (searched && c.texts.some(t => t.includes('{段}'))) return '本文に {段} は使えません。{相手} だけを書いてください。'
+  // As each of them would read it: nobody reads it again before it leaves. Whom is not known yet: read with a stand-in.
+  for (const texts of searched ? [c.texts.map(t => t.replace(/\{相手\}/g, '相手'))] : renderedReminders(c).map(r => r.texts)) {
     for (const body of texts) {
       if (body === '') return '本文に入れる相手の名前が分かりません。{相手} を使わずに書いてください。'
       const words = chatReplyProblems({ body })
@@ -282,6 +300,7 @@ export type ReminderEndReason = typeof REMINDER_END_REASONS[number]
 export type ReminderHold =
   | 'not_looked' | 'not_now' | 'stale' | 'unsure' | 'no_subject' | 'other_subject' | 'not_found' | 'not_asked' | 'who_unknown' | 'not_shown' | 'recipient_gone' | 'unavailable'
   | 'day_off' | 'cannot_check' | 'destination_changed' | 'too_soon' | 'just_began' | 'enough' | 'quiet'
+  | 'not_colleague' | 'own_turn' | 'not_asker' | 'unreachable' | 'too_many'
 /** Nothing went wrong and nothing is asked of the member: said on the screen, not told. */
 export const REMINDER_CALM_HOLDS: ReadonlySet<string> = new Set<ReminderHold>(['not_asked', 'just_began', 'enough', 'quiet'])
 
@@ -363,6 +382,38 @@ export function turnsNow(c: Pick<ReminderContent, 'steps' | 'onlyOne'>, turn: Re
   return out
 }
 
+/**
+ * Whom a searched page waits for, off the names read there. A name is a person only when it is the whole name of exactly
+ * one member, written the same but for width and spaces: nothing is guessed, and never the one who entrusted it.
+ * `others`: why some name on the page is not among them.
+ */
+export function namedIn(turn: ReminderTurn, roster: ReminderRoster): { turns: ReminderPerson[] | 'who_unknown' | 'not_colleague' | 'own_turn'; others: ReminderHold | null } {
+  // One step whose people could not be read, and whoever was read elsewhere may not be all.
+  if (turn.is === 'unread' || turn.now.length === 0 || turn.now.some(t => !t.people || t.people.length === 0)) return { turns: 'who_unknown', others: null }
+  const found = new Set<string>()
+  let unmatched = false
+  let self = false
+  for (const name of turn.now.flatMap(t => t.people ?? [])) {
+    const who = roster.members.filter(m => m.name !== null && sameWords(m.name, name))
+    if (who.length !== 1) unmatched = true
+    else if (who[0].userId === roster.self) self = true
+    else found.add(who[0].userId)
+  }
+  const others = unmatched ? 'not_colleague' : self ? 'own_turn' : null
+  if (found.size === 0) return { turns: others ?? 'who_unknown', others: null }
+  return { turns: [...found].map(member => ({ step: SEARCHED_STEP, member })), others: unmatched ? 'not_colleague' : null }
+}
+
+/** The first instant a text may leave for one whose turn began at `since`, among the rounds still to come; null: none. */
+export function firstSendAt(rounds: ReadonlyArray<{ from: string; until: string; state: string }>, since: string, waitHours: number): string | null {
+  const ready = Date.parse(since) + waitHours * 3_600_000
+  for (const r of rounds) {
+    const at = Math.max(Date.parse(r.from), ready)
+    if (r.state === 'waiting' && at < Date.parse(r.until)) return new Date(at).toISOString()
+  }
+  return null
+}
+
 export interface ReminderFacts {
   nowMs: number
   /** The company's own days off. */
@@ -374,11 +425,13 @@ export interface ReminderFacts {
   missedBefore: boolean
   /** The round it would be. */
   round: { from: string; until: string } | null
-  /** When the look began (the server's clock) and what it saw. */
-  look: { startedAt: string; subject: string; standing: Standing }
+  /** When the look began (the server's clock) and what it saw. `askedBy`: who the page says asked for the thing; null: it does not say. */
+  look: { startedAt: string; subject: string; standing: Standing; askedBy?: string | null }
+  /** The company's members now, and whose reminder it is. */
+  roster: ReminderRoster
 }
-/** `waiting`: the look may be believed; `hold`: why nobody at all is reminded by it, though. */
-export type ReminderVerdict = { is: 'stop'; why: ReminderEndReason } | { is: 'hold'; why: ReminderHold } | { is: 'waiting'; turns: ReminderPerson[] | null; hold: ReminderHold | null }
+/** `waiting`: the look may be believed; `hold`: why nobody at all is reminded by it, though; `others`: why some are not. */
+export type ReminderVerdict = { is: 'stop'; why: ReminderEndReason } | { is: 'hold'; why: ReminderHold } | { is: 'waiting'; turns: ReminderPerson[] | null; hold: ReminderHold | null; others: ReminderHold | null }
 
 const stop = (why: ReminderEndReason): ReminderVerdict => ({ is: 'stop', why })
 const hold = (why: ReminderHold): ReminderVerdict => ({ is: 'hold', why })
@@ -394,29 +447,41 @@ export function judgeLook(f: ReminderFacts): ReminderVerdict {
   if (f.look.subject !== f.subject) return hold('other_subject')
   const { record } = f.owner
   if (record.is === 'read' && f.content.subjectIn !== null && !sameSubject(record.fields[f.content.subjectIn], f.subject)) return hold('other_subject')
+  const searched = isSearched(f.content)
+  // Whose thing it is, before anything of it is believed: an end read off somebody else's would stop this one.
+  if (searched) {
+    const by = f.look.askedBy
+    if (by === undefined) return hold('unsure')
+    // Two members of the same name: the page may mean the other one.
+    const asker = by === null ? [] : f.roster.members.filter(m => m.name !== null && sameWords(m.name, by))
+    if (by !== null && !(asker.length === 1 && asker[0].userId === f.roster.self)) return hold('not_asker')
+  }
   const s = f.look.standing
   switch (s.is) {
     case 'done': case 'cannot_go_on': return stop(s.is)
     case 'waiting': break
     // Once may be a page not drawn yet, or one put in order just now.
-    case 'not_found': return f.missedBefore ? stop('not_found') : hold('not_found')
+    // A search that did not find it says nothing of it: never an end.
+    case 'not_found': return f.missedBefore && !searched ? stop('not_found') : hold('not_found')
     default: return hold('unsure')
   }
-  const turns = turnsNow(f.content, s.turn, record.is === 'read' && record.onlyOne)
-  const why: ReminderHold | null = !f.round || !(f.nowMs >= Date.parse(f.round.from) && f.nowMs < Date.parse(f.round.until)) ? 'not_now'
+  const named = searched ? namedIn(s.turn, f.roster) : null
+  const turns = named ? named.turns : turnsNow(f.content, s.turn, record.is === 'read' && record.onlyOne)
+  // Said also between two rounds: such a page's people are told to the member as soon as they are seen, or why not.
+  const why: ReminderHold | null = named && typeof turns === 'string' ? turns : !f.round || !(f.nowMs >= Date.parse(f.round.from) && f.nowMs < Date.parse(f.round.until)) ? 'not_now'
     : !isBusinessDay(companyNow(f.nowMs, f.content.timeZone).slice(0, 10), f.holidays) ? 'day_off'
       : record.is !== 'read' || f.owner.hears !== 'yes' ? 'cannot_check'
         : typeof turns === 'string' ? turns : turns.length === 0 ? 'not_asked' : null
-  return { is: 'waiting', turns: typeof turns === 'string' ? null : turns, hold: why }
+  return { is: 'waiting', turns: typeof turns === 'string' ? null : turns, hold: why, others: named?.others ?? null }
 }
 
 /** One of those whose turn it is, and what they had already. */
 export interface ReminderPersonFacts {
   nowMs: number
   content: Pick<ReminderContent, 'texts' | 'waitHours'>
-  entrustedAt: string
+  entrustedAt: string | null
   isMember: boolean
-  /** When their turn in this step was first seen (`entrustedAt` for the first step: its times were chosen for them). */
+  /** When their turn in this step was first seen (`entrustedAt` for the first step: its times were chosen for them). `entrustedAt` null: nobody was named at the press, and everyone waits. */
   since: string
   /** They answered, or one may have reached them unconfirmed. */
   quiet: boolean
@@ -440,6 +505,11 @@ export type ReminderNotice =
   | { of: 'round'; round: number; what: 'skipped' | 'not_sent' | 'partly'; why: string; last: boolean; unsent?: string[] }
   /** One gets no more; the others still do. `last_sent`: that was the last of the texts in this turn of theirs. */
   | { of: 'person'; member: string; name: string | null; why: ReminderPersonEnd; step: number; turnNo: number }
+  /**
+   * Of a searched page's people, whom nobody saw before the press: `next`, one is to be reminded, told before anything
+   * leaves (`at`: from when; null: no time is left for it); `sent`, one left. `n`: which turn of theirs, or which text.
+   */
+  | { of: 'to'; what: 'next' | 'sent'; member: string; name: string | null; n: number; at?: string | null; last?: boolean }
   /** `unsent`: those who never got one, where they may be named. */
   | { of: 'end'; why: ReminderEndReason; said?: string; unsent?: string[] }
 export const REMINDER_PERSON_ENDS = ['replied', 'unsure_sent', 'last_sent'] as const
@@ -465,6 +535,11 @@ const HOLD_WORDS: Record<ReminderHold, string> = {
   enough: '同じ人への催促が、決めた数に届いたため',
   quiet: 'その人への催促を、もう止めているため',
   too_soon: '同じ件の催促が、少し前に同じ人へ届いているため',
+  not_colleague: '画面の名前が、会社のメンバー1人に決まらなかったため',
+  own_turn: 'いまはあなたの番のため',
+  not_asker: '画面で出した人の名前が、あなたではなかったため',
+  unreachable: '相手に送る先が見つからないため',
+  too_many: `催促する相手が ${REMINDER_LIMITS.people} 人を超えるため`,
 }
 const END_WORDS: Record<Exclude<ReminderEndReason, 'person' | 'owner_gone'>, string> = {
   done: '済んだことを確かめたので、催促を止めました。',
@@ -487,10 +562,21 @@ export const reminderHoldWords = (why: string): string => (own(HOLD_WORDS, why) 
 export const reminderSaid = (s: unknown): string | null => (line(s, REMINDER_LIMITS.said) ? s : null)
 
 /** The notice in the member's words. `title`: null once it may not be named (its record is not theirs to read). */
+/** `YYYY-MM-DDTHH:MM` of the company as a member reads it. */
+const shortTime = (local: string) => `${Number(local.slice(5, 7))}月${Number(local.slice(8, 10))}日 ${Number(local.slice(11, 13))}時${local.slice(14, 16) === '00' ? '' : `${Number(local.slice(14, 16))}分`}`
+
 export function reminderNoticeText(n: ReminderNotice, title: string | null): string {
   const about = title === null || (n.of === 'end' && n.why === 'record_gone') ? '' : `「${title}」：`
   const said = n.of === 'end' && (n.why === 'done' || n.why === 'cannot_go_on') ? reminderSaid(n.said) : null
   if (said !== null) return `${about}「${said}」になっていたので、催促を止めました。`
+  if (n.of === 'to') {
+    const who = n.name === null ? '相手の1人' : `${n.name}さん`
+    if (n.what === 'sent') return `${about}${who}に催促を送りました。${n.last ? `${who}への催促は、これで終わりです。` : ''}`
+    const stop = '送らないときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してください。'
+    // No time to say: it ended, or none may leave to them any more, so there is nothing to stop.
+    if (n.at === undefined) return `${about}${who}を、催促の相手にしました。`
+    return n.at === null ? `${about}${who}を催促の相手にしましたが、残りの回には間に合わないため、送りません。` : `${about}${who}を、催促の相手にしました。${shortTime(n.at)}以降に送ります。${stop}`
+  }
   if (n.of === 'person') {
     const who = n.name === null ? '相手の1人' : `${n.name}さん`
     if (n.why === 'last_sent') return `${about}${who}への催促は、決めた数を送り終えました。まだ済んでいなくても、${who}には、この番ではこれ以上送りません。`

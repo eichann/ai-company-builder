@@ -58,7 +58,8 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
   /** Every value the work will enter, not a few chosen ones. */
   values: 20,
   valueLabel: 40,
-  value: 200,
+  /** One value of the plan: as long as one `type` takes, so the card shows whole what will go in. */
+  value: BROWSER_BROWSE_LIMITS.typeText,
   /** The operator's checks after writing (AI が確かめた). */
   checks: 20,
   checkItem: 60,
@@ -1007,6 +1008,9 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
 /** Many fields at once in the preview: no slip of form, and typing them one by one there would be as much in vain. */
 const WORK_PREVIEW_NO_FILL = '下見で入れた文字は消えます。欄の一覧ができたら、計画を出してください。'
 
+/** Told with the one step a run has left before the app ends it: its answer is what remains of the run. */
+export const WORK_LAST_ASK = 'これが最後の返事です。これより後は操作できません。ここまでに読めた事とできた事を done で返してください（読めなかった見出しは unread へ）。書く作業が終わっていなければ stop で返してください（下見なら plan か stop）。'
+
 /**
  * The app's one re-ask after an answer out of its form (fixed words: the rule it broke, never the operator's own
  * text).
@@ -1104,7 +1108,7 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
  * (`unseenFields`). What the AI writes itself counts most, and only what one `type` takes goes in as the card showed it
  * (told with room: an AI counts letters roughly). The person's own values are on the card already.
  */
-const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
+const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 200} 字まで（長い欄の改行はそのまま）で書ききる。person.values の値は、もう見せてあるので書かない。`
 
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
@@ -1478,7 +1482,7 @@ export const BROWSER_WORK_WORDS = {
     'stop-button': '止まりました：止めるボタンが押されたか、相談が閉じられました。',
     'ai-stopped': '止まりました：AI の動きが止められました（緊急停止）。',
     timeout: '止まりました：時間切れです（この作業に使える時間を使い切りました）。',
-    rounds: '止まりました：この作業で操作できる回数の上限に達しました。',
+    rounds: '止まりました：画面が先に進まなくなったか、操作できる回数の上限に達しました。',
     'window-closed': '止まりました：サイトの窓が閉じられました。',
     'context-changed': '止まりました：アプリのサインイン・会社・設定が変わりました。',
     operator: '止まりました：ブラウザ操作の係の AI が、決まった形で答えられませんでした。',

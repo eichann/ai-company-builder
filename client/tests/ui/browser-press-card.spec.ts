@@ -285,3 +285,30 @@ test('fields that are not on it are counted; one that could not be taken is said
   await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: 'unseen', picture: 'failed' }))
   await expect(page.locator('[data-promise-ask]')).toContainText('入力した画面は写せませんでした。')
 })
+
+test('［書いてよい］ over a long written text counts once all of it has been on screen; where it goes stands above the text', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 500 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: 'long' }))
+  const card = page.locator('[data-promise-ask]')
+  const allow = card.getByRole('button', { name: '書いてよい' })
+  await allow.evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await expect(allow).not.toHaveAttribute('aria-disabled', 'true')
+  await allow.click()
+  await expect(card).toContainText('まだ表示していない値がある')
+  expect(await calls(page)).toEqual([])
+  // The text is framed, so no line of it passes for a row of the card, and the real destination comes first.
+  await expect(card.locator('[data-written-value]')).toHaveCount(2)
+  const to = (await card.getByText('送り先　shop.example.test').boundingBox())!
+  expect(to.y).toBeLessThan((await card.locator('[data-written-value]').first().boundingBox())!.y)
+  const rows = await card.locator('[data-row-piece]').count()
+  for (let i = 0; i < rows; i++) await card.locator('[data-row-piece]').nth(i).evaluate(el => new Promise(r => { el.scrollIntoView({ block: 'center' }); requestAnimationFrame(() => requestAnimationFrame(r)) }))
+  await allow.scrollIntoViewIfNeeded()
+  await expect(allow).not.toHaveAttribute('aria-disabled', 'true')
+  await allow.click()
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite 4 true'])
+})
+
+test('a long text the preview wrote is framed on the card ［任せる］ lets go', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', values: 'long' }))
+  await expect(page.locator('[data-write-phase="ready"] [data-written-value]')).toContainText('本文の 40 行目です。')
+})

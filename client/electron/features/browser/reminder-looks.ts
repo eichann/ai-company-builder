@@ -15,12 +15,15 @@ import { GONE_IN_A_WHILE } from '../../../shared/reminder-views'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 
 /** The parts of the server's ReminderView this door needs; anything else of it is not read. */
-export interface EntrustedReminder { id: string; recordId: string; subject: string | null; subjectIn: string | null; reading: string | null; title: string; ended: boolean; lastLookAt: number | null; rounds: Array<{ round: number; from: number; until: number; over: boolean }> }
+export interface EntrustedReminder { id: string; recordId: string; subject: string | null; subjectIn: string | null; reading: string | null; site: string | null; title: string; ended: boolean; lastLookAt: number | null; rounds: Array<{ round: number; from: number; until: number; over: boolean }> }
 export type Standing =
   | { is: 'waiting'; turn: { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }>; route: Array<{ number: number; step: string }> | null } | { is: 'unread' } }
   | { is: 'done'; said?: string } | { is: 'cannot_go_on'; said?: string }
   /** Every place it is looked for came whole, and it is on none: never 「済み」. */
   | { is: 'not_found' } | { is: 'unsure' }
+
+/** What a search read of a reminder's thing (search-thing.ts): with who the page says asked for it. */
+export type SearchedLook = SeenOutcome | { kind: 'searched'; standing: Standing; askedBy: string | null }
 
 export interface ReminderLooksDeps {
   api: {
@@ -28,11 +31,11 @@ export interface ReminderLooksDeps {
     list(companyId: string): Promise<EntrustedReminder[] | null>
     begin(companyId: string, id: string, reading?: string): Promise<string | null>
     /** `again`: nobody got one, for a reason that may be gone in a while. Null: no answer came back; it is not asked again with the same look. */
-    answer(companyId: string, id: string, lookId: string, body: { subject: string; standing: Standing; reading?: string }): Promise<'taken' | 'again' | 'ended' | null>
+    answer(companyId: string, id: string, lookId: string, body: { subject: string; standing: Standing; askedBy?: string | null; reading?: string }): Promise<'taken' | 'again' | 'ended' | null>
   }
   look(ask: { companyId: string; recordId: string; waitsBy: string; person: false; signal: AbortSignal }): Promise<SeenOutcome>
-  /** For one pinned to the member's own `watch.yaml` (features/reminders/chase.ts): its look, and the fingerprint the server holds it to. */
-  own?(companyId: string, of: { subject: string; reading: string }): Promise<{ reading: string | undefined; look(signal: AbortSignal): Promise<SeenOutcome> }>
+  /** For one the app reads its own way (features/reminders/chase.ts): its look, and what the server holds it to. Null: a way this app has no more. */
+  own?(companyId: string, of: { subject: string; reading: string; site: string | null }): Promise<{ reading: string; look(signal: AbortSignal): Promise<SearchedLook> } | null>
   /** Nobody is there: the company's switches were confirmed a moment ago, and AI may run. */
   mayRun(companyId: string): Promise<boolean>
   userId(): string | null
@@ -42,15 +45,16 @@ export interface ReminderLooksDeps {
   now?: () => number
 }
 
-export const REMINDER_LOOKS = Object.freeze({ tickMs: 60_000, listMs: 5 * 60_000, noneMs: 30 * 60_000, againMs: 10 * 60_000, answerMs: 10 * 60_000, betweenMs: 24 * 60 * 60_000 })
+export const REMINDER_LOOKS = Object.freeze({ tickMs: 60_000, listMs: 5 * 60_000, noneMs: 30 * 60_000, againMs: 10 * 60_000, /** A search is a window and an AI's whole task: this many in one round, or between two. */ searches: 2, answerMs: 10 * 60_000, betweenMs: 24 * 60 * 60_000 })
 export const REMINDER_LOOK_WORDS = {
   windowOpen: 'サイトの窓が開いていたので、見に行けませんでした。今回は催促を送っていません。',
   needLogin: 'サイトのログインが切れているので、見に行けません。ACB でサイトを開いてログインし、窓を閉じてください。それまで催促は送りません。',
+  oldReading: 'この催促は、このパソコンの ACB では見に行けません。ACB が最新の版かを確かめてください。最新の版でもこの知らせが出るときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してから、もう一度任せてください。',
   notConfirmed: 'AI が見る場所を、まだ確かめてもらっていません。この記録の［状況を見る］を1回押してください。それまで催促は送りません。',
 }
 
 /** A person has to press once: for the place of the state, or, that one confirmed, for the place of whose turn it is. */
-const toBeConfirmed = (r: SeenOutcome) => r.kind === 'unsure' && r.why === 'not-confirmed'
+const toBeConfirmed = (r: SearchedLook) => r.kind === 'unsure' && r.why === 'not-confirmed'
 
 /** What the server is told: only a state that is in the record now says anything of who waits. */
 export function standingOf(r: SeenOutcome): { number: string | null; standing: Standing } {
@@ -66,7 +70,7 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
   const now = deps.now ?? Date.now
   const known = new Map<string, { reminders: EntrustedReminder[]; readAt: number }>()
   /** Per reminder and round: when it may be tried next (Infinity: done with) and whether the site's window was in the way. */
-  const rounds = new Map<string, { next: number; open: boolean; until: number; companyId: string; reminder: EntrustedReminder }>()
+  const rounds = new Map<string, { next: number; searched: number; open: boolean; until: number; companyId: string; reminder: EntrustedReminder }>()
   /** What was told of a reminder, once each until it was read for certain. */
   const told = new Set<string>()
   let person: string | null = null
@@ -92,14 +96,16 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
   /** `round` null: between two of them, once a day, so that a turn that went on is known in time (nothing is sent then). */
   async function one(companyId: string, reminder: EntrustedReminder, round: EntrustedReminder['rounds'][number] | null): Promise<void> {
     const key = `${companyId}/${reminder.id}/${round?.round ?? 'between'}`
-    const at = rounds.get(key) ?? { next: 0, open: false, until: round?.until ?? Infinity, companyId, reminder }
+    const at = rounds.get(key) ?? { next: 0, searched: 0, open: false, until: round?.until ?? Infinity, companyId, reminder }
     rounds.set(key, at)
     if (at.next > now()) return
     const { signal } = cut
     const mine = () => !signal.aborted && deps.userId() === person
     at.next = now() + REMINDER_LOOKS.againMs * (round ? 1 : 6)
     // Asked for first: the server counts the look's age from here.
-    const own = reminder.reading ? await deps.own?.(companyId, { subject: reminder.subject!, reading: reminder.reading }) ?? null : null
+    const own = reminder.reading ? await deps.own?.(companyId, { subject: reminder.subject!, reading: reminder.reading, site: reminder.site }) ?? null : null
+    // Never looked at another way than the one it was entrusted with.
+    if (reminder.reading && !own) { if (mine()) tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.oldReading); return }
     const lookId = await deps.api.begin(companyId, reminder.id, own?.reading)
     const began = now()
     if (!lookId || !mine()) return
@@ -112,8 +118,15 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     if (r.kind === 'not-looked' && r.why === 'need-login') tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.needLogin)
     if (toBeConfirmed(r)) tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.notConfirmed)
     if (now() - began > REMINDER_LOOKS.answerMs) return
-    const { number, standing } = standingOf(r)
-    const answered = await deps.api.answer(companyId, reminder.id, lookId, { subject: number ?? reminder.subject!, standing, ...(own?.reading ? { reading: own.reading } : {}) })
+    // A search that got to a page counts. One kept from it (a login, no window) is tried again.
+    if (own && r.kind === 'searched') at.searched += 1
+    const spent = r.kind === 'searched' && at.searched >= REMINDER_LOOKS.searches
+    if (spent) {
+      at.next = round ? Infinity : now() + REMINDER_LOOKS.betweenMs
+      if (!round) at.searched = 0
+    }
+    const { number, standing, askedBy } = r.kind === 'searched' ? { number: null, standing: r.standing, askedBy: r.askedBy } : { ...standingOf(r), askedBy: own ? null : undefined }
+    const answered = await deps.api.answer(companyId, reminder.id, lookId, { subject: number ?? reminder.subject!, standing, ...(askedBy === undefined ? {} : { askedBy }), ...(own ? { reading: own.reading } : {}) })
     if (!mine() || !answered) return
     reminder.lastLookAt = now()
     deps.seen?.(companyId)
@@ -122,6 +135,7 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     else if (standing.is !== 'unsure' && !(round && standing.is === 'waiting' && standing.turn.is === 'unread')) {
       if (!round) at.next = now() + REMINDER_LOOKS.betweenMs
       else if (answered !== 'again') at.next = Infinity
+      if (!round) at.searched = 0
       // Another time it is in the way, it is said again.
       told.delete(toldKey(companyId, reminder, REMINDER_LOOK_WORDS.notConfirmed))
       told.delete(toldKey(companyId, reminder, REMINDER_LOOK_WORDS.needLogin))
@@ -184,11 +198,11 @@ const isRound = (x: unknown): x is { round: number; from: string; until: string;
 }
 /** The server's ReminderView, as far as this door reads it; one it cannot read is left out (it is then not looked at). */
 export function entrustedReminderOf(v: unknown): EntrustedReminder | null {
-  const r = v as { id?: unknown; recordId?: unknown; subject?: unknown; endedAt?: unknown; lastLookAt?: unknown; content?: { title?: unknown; subjectIn?: unknown; reading?: unknown } | null; rounds?: unknown } | null
+  const r = v as { id?: unknown; recordId?: unknown; subject?: unknown; endedAt?: unknown; lastLookAt?: unknown; content?: { title?: unknown; subjectIn?: unknown; reading?: unknown; site?: unknown } | null; rounds?: unknown } | null
   if (typeof r?.id !== 'string' || typeof r.recordId !== 'string' || !Array.isArray(r.rounds) || !r.rounds.every(isRound)) return null
   const text = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null)
   return {
-    id: r.id, recordId: r.recordId, subject: text(r.subject), subjectIn: text(r.content?.subjectIn), reading: text(r.content?.reading), title: text(r.content?.title) ?? '任せた催促', ended: r.endedAt !== null && r.endedAt !== undefined,
+    id: r.id, recordId: r.recordId, subject: text(r.subject), subjectIn: text(r.content?.subjectIn), reading: text(r.content?.reading), site: text(r.content?.site), title: text(r.content?.title) ?? '任せた催促', ended: r.endedAt !== null && r.endedAt !== undefined,
     lastLookAt: typeof r.lastLookAt === 'string' && Number.isFinite(Date.parse(r.lastLookAt)) ? Date.parse(r.lastLookAt) : null,
     rounds: r.rounds.map(x => ({ round: x.round, from: Date.parse(x.from), until: Date.parse(x.until), over: x.state === 'over' })),
   }

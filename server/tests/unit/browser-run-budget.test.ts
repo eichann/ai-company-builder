@@ -5,7 +5,7 @@
  * and work fit in its frames run's life; the log keeps every step a budget allows.
  */
 import { describe, expect, it } from 'vitest'
-import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS, browserFrameApproveMs, browserRunBudget, browserRunBudgetFor, browserRunWindow } from '../../../shared/core/browser-run-budget'
+import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS, BROWSER_RUN_STALE_LOOKS, browserFrameApproveMs, browserRunBudget, browserRunBudgetFor, browserRunStalled, browserRunWindow } from '../../../shared/core/browser-run-budget'
 import { BROWSER_RUN_LIMITS } from '../../../shared/core/browser-run-log'
 import { BROWSER_FRAME_TIMES } from '../../src/services/browser-frames'
 
@@ -33,6 +33,18 @@ describe('which budget a run gets', () => {
     expect(browserRunBudget('large')).toBe(BROWSER_RUN_BUDGETS.standard)
     expect(browserRunBudget('skill')).toBe(BROWSER_RUN_BUDGETS.skill)
     expect(browserRunBudget('skill_preview')).toBe(BROWSER_RUN_BUDGETS.skill_preview)
+  })
+})
+
+describe('going on past the free part', () => {
+  it('within it a screen that stands still ends nothing; past its steps or its time, only a run still getting somewhere goes on', () => {
+    const b = BROWSER_RUN_BUDGETS.standard
+    const at = (step: number, ranMs: number, staleLooks: number) => browserRunStalled(b, { step, ranMs, staleLooks })
+    expect(at(b.free.steps, b.free.operateMs, 100)).toBe(false)
+    expect(at(b.free.steps + 1, 0, BROWSER_RUN_STALE_LOOKS)).toBe(true)
+    expect(at(1, b.free.operateMs + 1, BROWSER_RUN_STALE_LOOKS)).toBe(true)
+    expect(at(b.free.steps + 1, b.free.operateMs + 1, BROWSER_RUN_STALE_LOOKS - 1)).toBe(false)
+    for (const x of Object.values(BROWSER_RUN_BUDGETS)) expect(x.free.steps <= x.steps && x.free.operateMs <= x.operateMs).toBe(true)
   })
 })
 
@@ -80,11 +92,11 @@ describe('the times agree', () => {
     expect(BROWSER_RUN_LIMITS.steps).toBe(60)
   })
 
-  it('today\'s numbers (stated in the PR): standard 20 steps / 5 min / 6 min, skill 60 / 15 / 17, skill_preview 40 / 10 / 11, frames 10 (a Skill\'s 21) / 40 min', () => {
+  it('today\'s numbers (stated in the PR): standard 60 steps / 12 min / 13 min (20 / 5 min whatever the screen does), skill 60 / 15 / 17, skill_preview 60 / 10 / 11 (40 / 10), frames 10 (a Skill\'s 21) / 40 min', () => {
     expect(BROWSER_RUN_BUDGETS).toEqual({
-      standard: { steps: 20, operateMs: 300_000, runMs: 360_000 },
-      skill: { steps: 60, operateMs: 900_000, runMs: 1_020_000 },
-      skill_preview: { steps: 40, operateMs: 600_000, runMs: 660_000 },
+      standard: { steps: 60, operateMs: 720_000, runMs: 780_000, free: { steps: 20, operateMs: 300_000 } },
+      skill: { steps: 60, operateMs: 900_000, runMs: 1_020_000, free: { steps: 60, operateMs: 900_000 } },
+      skill_preview: { steps: 60, operateMs: 600_000, runMs: 660_000, free: { steps: 40, operateMs: 600_000 } },
     })
     expect(BROWSER_FRAME_RUN_TIMES).toEqual({ approve: 600_000, approveSkill: 1_260_000, run: 2_400_000 })
   })
