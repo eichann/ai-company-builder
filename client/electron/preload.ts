@@ -684,7 +684,6 @@ const api: ElectronAPI = {
   pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed, choice),
   actOnCardReminder: (companyId: string, cardId: string, act: ReminderCardAct) => invoke('browserLines:reminder', companyId, cardId, act),
   getRecordReminders: (companyId: string, recordId: string) => invoke('reminders:onRecord', companyId, recordId),
-  getChaseCard: (companyId: string, cardId: string) => invoke('reminders:chaseCard', companyId, cardId),
   actOnRecordReminder: (companyId: string, recordId: string, act: ReminderCardAct) => invoke('reminders:act', companyId, recordId, act),
   listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
   onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),

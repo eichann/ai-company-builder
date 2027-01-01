@@ -1,192 +1,126 @@
-// Chasing an application already filed: nothing without the press on what was shown, and one per application.
+// Chasing an application already filed, from one request: entrusted with no press only where the search read it waiting for a
+// colleague who is certainly one member, on the member's own application, and once per application.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pointPage } from '../shared/browser-point'
-import { CHASE_DESK_WORDS, createChaseDesk } from '../electron/features/reminders/chase'
+import { CHASE_DESK_WORDS as W, chaseTexts, createChaseDesk } from '../electron/features/reminders/chase'
+import { onRecordOf, rowOf, type ReminderView } from '../electron/features/reminders/plan'
 import { chasedInReminders } from '../electron/features/reminders/chased-store'
 import type { RemindersHttp } from '../electron/features/reminders/api'
 import type { ReminderPlan } from '../electron/features/reminders/plan'
-import { REMINDER_REFUSALS, renderedReminders, turnsNow } from '../../shared/core/entrusted-reminders'
-import { readReminderOffer } from '../shared/reminder-views'
-import { readHtml } from './site-page'
+import type { Searched } from '../electron/features/browser/search-thing'
+import { REMINDER_REFUSALS, reminderContentProblem, SEARCHED_READING } from '../../shared/core/entrusted-reminders'
 
-const WATCH = 'screen: https://site.example/list\nwords:\n  waiting: [承認待ち]\n  done: [承認済み]\nstate_heading: [状態]\nkey_heading: [申請番号]\nturn:\n  step: [段階]\n  who: [承認者]\n'
+const NOW = Date.parse('2026-11-24T09:00:00+09:00')
+const waiting = (people: string[] | null, askedBy: string | null = '申請 太郎'): Searched => ({
+  kind: 'read', state: '承認待ち', askedBy,
+  standing: { is: 'waiting', turn: people ? { is: 'read', now: [{ number: null, step: null, people }], route: null } : { is: 'unread' } },
+})
 
-const LIST_PAGE = (state: string) => `<table><tr><th>申請番号</th><th>状態</th><th>段階</th><th>承認者</th></tr><tr><td>R-7</td><td>${state}</td><td>課長承認</td><td>佐倉 花</td></tr></table>`
-
-function world(entrusted: ReminderPlan[] = [], pageOf = LIST_PAGE, at = 'R-7') {
-  const made: string[] = []
-  let watch = WATCH, state = '承認待ち'
+function world(read: Searched = waiting(['佐倉 花']), entrusted: ReminderPlan[] = []) {
+  const made: string[] = [], searches: Array<{ asked: boolean; host: string; number: string }> = [], answers: unknown[] = [], allowed: string[] = []
+  const now = { read }
+  const view = (p: ReminderPlan) => ({ id: 'm1', recordId: p.recordId, endedAt: null, subject: p.subject, content: { ...p, timeZone: 'Asia/Tokyo', people: [{ member: 'boss', name: '佐倉 花' }] }, people: [{ member: 'boss', from: '2026-11-25T02:00:00.000Z' }] })
   const http = {
-    members: async () => [{ id: 'me', name: '申請 太郎' }, { id: 'boss', name: '佐倉 花' }],
+    members: async () => [{ id: 'me', name: '申請 太郎' }, { id: 'boss', name: '佐倉 花' }, { id: 'a', name: '高木 一' }, { id: 'b', name: '高木 一' }],
     holidays: async () => [],
-    preview: async (_c: string, plan: ReminderPlan) => ({ ok: true, value: { hash: 'sha256:s', content: { ...plan, timeZone: 'Asia/Tokyo', people: [{ member: 'boss', name: '佐倉 花' }] }, rendered: renderedReminders({ ...plan, people: [{ member: 'boss', name: '佐倉 花' }], watched: {} }) } }),
-    entrust: async (_c: string, press: { plan: ReminderPlan }) => { entrusted.push(press.plan); return { ok: true, value: {} } },
-    list: async () => ({ ok: true, value: entrusted.map(p => ({ endedAt: null, subject: p.subject, content: p })) }),
+    preview: async (_c: string, plan: ReminderPlan) => ({ ok: true, value: { hash: 'sha256:s', content: { ...plan, timeZone: 'Asia/Tokyo', people: [] }, rendered: [] } }),
+    entrust: async (_c: string, press: { plan: ReminderPlan }) => { entrusted.push(press.plan); return { ok: true, value: view(press.plan) } },
+    list: async () => ({ ok: true, value: entrusted.map(view) }),
     createTask: async (_c: string, input: { title: string }) => { made.push(input.title); return { ok: true, value: { record: { id: 'task-1' } } } },
   } as unknown as RemindersHttp
-  const asked: boolean[] = []
-  const allowed: string[] = []
   const desk = createChaseDesk({
-    http, store: chasedInReminders(http, () => 'me'), userId: () => 'me', service: { name: '連絡', allow: async (_c, needs) => { allowed.push(needs); return null } }, changed: () => {},
-    readingTexts: async () => [{ name: 'apply', text: watch }],
-    look: async ask => {
-      asked.push(ask.asked === true)
-      const page = pointPage(readHtml(pageOf(state))!)
-      const line = page.lines.findIndex(l => l.text.includes(at))
-      const got = ask.read(JSON.stringify({ answers: [{ item: 1, line: line + 1, words: state }] }), page)!
-      return { kind: 'read', seen: got.seen, pictures: ask.pictures ? [] : null }
-    },
+    http, store: chasedInReminders(http, () => 'me'), userId: () => 'me', now: () => NOW, changed: () => {},
+    service: { name: '連絡', allow: async (_c, needs) => { allowed.push(needs); return null } },
+    search: { able: () => true, search: async ({ asked, host, number }) => { searches.push({ asked, host, number }); return now.read } },
+    looks: { begin: async (_c, _id, reading) => (reading === SEARCHED_READING ? 'look-1' : null), answer: async (_c, _id, _look, body) => { answers.push(body); return 'taken' } },
   })
-  const offer = async () => {
-    const got = await desk.offer('co', { title: '机', number: 'R-7', reading: 'apply' })
-    assert.ok('id' in got, got.say)
-    const card = desk.card('co', got.id)
-    assert.ok(card?.is === 'offer')
-    return { id: got.id, card }
-  }
-  return { desk, offer, http, asked, allowed, made, entrusted, setWatch: (t: string) => { watch = t }, setState: (s: string) => { state = s } }
+  const ask = (number = 'R-7') => desk.entrust('co', { title: '机', number, site: 'site.example' }, new AbortController().signal)
+  return { desk, ask, http, now, made, entrusted, searches, answers, allowed }
 }
 
-test('an offer keeps and entrusts nothing until a press names what was shown, and one application is entrusted once', async () => {
+test('one request entrusts it with no press: nobody is named, and what was just read is the first look’s answer', async () => {
   const w = world()
-  const a = await w.offer()
-  assert.notEqual(await w.desk.entrust('co', a.id, 'sha256:other'), null)
-  assert.deepEqual([w.made.length, w.entrusted.length], [0, 0])
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
-  const b = await w.offer()
-  assert.notEqual(await w.desk.entrust('co', b.id, b.card.offer.hash), null)
-  assert.deepEqual([w.made.length, w.entrusted.length], [1, 1])
-  assert.equal(w.entrusted[0].subject, 'R-7')
-  assert.match(w.entrusted[0].reading!, /^sha256:[0-9a-f]{64}$/)
-})
-
-test('nothing is offered for one that no longer waits, and a reading changed since gives no fingerprint to look with', async () => {
-  const w = world()
-  const a = await w.offer()
-  await w.desk.entrust('co', a.id, a.card.offer.hash)
-  const pinned = w.entrusted[0].reading!
-  assert.equal((await w.desk.lookOf('co', { subject: 'R-7', reading: pinned })).reading, pinned)
-  w.setWatch(WATCH.replace('[承認済み]', '[完了]'))
-  assert.equal((await w.desk.lookOf('co', { subject: 'R-7', reading: pinned })).reading, undefined)
-  w.setWatch(WATCH)
-  w.setState('承認済み')
-  assert.equal('id' in await w.desk.offer('co', { title: '机', number: 'R-7', reading: 'apply' }), false)
-})
-
-test('two cards of one application pressed at once make one やること', async () => {
-  const w = world()
-  const a = await w.offer()
-  const b = await w.offer()
-  await Promise.all([w.desk.entrust('co', a.id, a.card.offer.hash), w.desk.entrust('co', b.id, b.card.offer.hash)])
-  assert.equal(w.made.length, 1)
-  assert.equal(new Set(w.entrusted.map(p => p.recordId)).size, 1)
-})
-
-test('on another device, with its own watch.yaml, the same application is not entrusted again and no やること is made', async () => {
-  const first = world()
-  const a = await first.offer()
-  await first.desk.entrust('co', a.id, a.card.offer.hash)
-  assert.equal(first.entrusted[0].site, 'site.example')
-  const second = world(first.entrusted)
-  second.setWatch(WATCH.replace('[承認済み]', '[承認済み, 完了]'))
-  const b = await second.offer()
-  assert.equal(await second.desk.entrust('co', b.id, b.card.offer.hash), REMINDER_REFUSALS.same_thing)
-  assert.deepEqual([second.made.length, second.entrusted.length], [0, 1])
-})
-
-test('only the look the member asks for may put a window away; the looks at the times of a reminder never do', async () => {
-  const w = world()
-  const a = await w.offer()
-  await w.desk.entrust('co', a.id, a.card.offer.hash)
-  const own = await w.desk.lookOf('co', { subject: 'R-7', reading: w.entrusted[0].reading! })
-  await own.look(new AbortController().signal)
-  assert.deepEqual(w.asked, [true, false])
-})
-
-test('with no way of reading of their own there is nothing to offer', async () => {
-  const w = world()
-  assert.equal(await w.desk.ready('co'), true)
-  for (const text of ['words: nonsense', WATCH.replace('screen: https://site.example/list\n', '')]) {
-    w.setWatch(text)
-    assert.equal(await w.desk.ready('co'), false)
-  }
-})
-
-test('refused for something the member has not allowed: the card offers to allow it, and the same press then counts', async () => {
-  const w = world()
-  const a = await w.offer()
-  const preview = w.http.preview
-  w.http.preview = async () => ({ ok: false, code: 'REMINDER_NOT_ALLOWED', say: '許可がまだありません。' })
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), '許可がまだありません。')
-  const refused = w.desk.card('co', a.id)
-  assert.ok(refused?.is === 'offer')
-  assert.equal(refused.needs, 'send')
-  assert.equal(await w.desk.permit('co', a.id, 'send'), null)
-  assert.notEqual(await w.desk.permit('other', a.id, 'send'), null)
-  assert.deepEqual(w.allowed, ['send'])
-  w.http.preview = preview
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
-  assert.deepEqual([w.made.length, w.entrusted.length], [1, 1])
-})
-
-test('the member deleted the やること that was made: the next press makes another, not the gone one again', async () => {
-  const w = world()
-  const a = await w.offer()
-  const preview = w.http.preview
-  w.http.preview = async (c, plan) => (plan.recordId ? { ok: false, code: 'REMINDER_NO_RECORD', say: 'gone' } : preview(c, plan))
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), 'gone')
-  w.http.preview = preview
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
-  assert.equal(w.made.length, 2)
-})
-
-for (const [when, unmade] of [['before the やること is made', true], ['for the やること made', false]] as const) test(`something else than was shown, ${when}: nothing is entrusted and the new content is shown`, async () => {
-  const w = world()
-  const a = await w.offer()
-  const preview = w.http.preview
-  w.http.preview = async (c, plan) => {
-    const got = await preview(c, plan)
-    return got.ok && !plan.recordId === unmade ? { ok: true, value: { ...got.value, hash: 'sha256:new', rendered: [{ step: 0, member: 'boss', texts: ['別の文'] }] } } : got
-  }
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), CHASE_DESK_WORDS.changed)
-  assert.equal(w.entrusted.length, 0)
-  assert.equal(w.made.length, unmade ? 0 : 1)
-  const shown = w.desk.card('co', a.id)
-  assert.ok(shown?.is === 'offer' && shown.offer.hash === 'sha256:new' && shown.title === '机')
-})
-
-test('a press the server refuses makes no やること', async () => {
-  const w = world()
-  const a = await w.offer()
-  w.http.preview = async () => ({ ok: false, code: 'REMINDER_UNREACHABLE', say: '送る先がありません。' })
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), '送る先がありません。')
-  assert.equal(w.made.length, 0)
-})
-
-const STEPS_WATCH = WATCH.replace('  who: [承認者]\n', '  who: [承認者]\n  state: [結果]\n  waiting: [確認中]\n  done: [承認]\n  later: [未処理]\n')
-const stepsPage = (first: string, second: string, third: string) => (state: string) =>
-  `<table><tr><th>申請番号</th><td>R-7</td></tr><tr><th>状態</th><td>${state}</td></tr></table><table><tr><th>段階</th><th>承認者</th><th>結果</th></tr>` +
-  `<tr><td>一次確認</td><td>高井 実</td><td>${first}</td></tr><tr><td>課長承認</td><td>佐倉 花</td><td>${second}</td></tr><tr><td>部長承認</td><td>森 一</td><td>${third}</td></tr></table>`
-
-test('a page with the table of its steps: the server judges the entrusted plan as shown, reminds the step that waits, and nobody once another one waits', async () => {
-  let page = stepsPage('承認', '確認中', '未処理')
-  const w = world([], state => page(state), '状態')
-  w.setWatch(STEPS_WATCH)
-  const a = await w.offer()
-  assert.deepEqual(a.card.offer.steps.map(s => s.name), ['課長承認'])
-  assert.deepEqual(a.card.offer.skipped, [{ name: '一次確認', why: 'later' }, { name: '部長承認', why: 'later' }])
-  assert.deepEqual(readReminderOffer(a.card.offer)?.skipped, a.card.offer.skipped, 'the card reads it')
-  assert.equal(await w.desk.entrust('co', a.id, a.card.offer.hash), null)
+  const got = await w.ask()
+  assert.ok('recordId' in got, got.say)
+  assert.equal(got.say, '催促を任されました。「R-7」はいま「承認待ち」です。11/25（水） 11時以降に、佐倉 花さんへ送ります。')
+  assert.deepEqual(w.searches, [{ asked: true, host: 'site.example', number: 'R-7' }])
   const plan = w.entrusted[0]
-  const look = await w.desk.lookOf('co', { subject: 'R-7', reading: plan.reading! })
-  const judged = async () => {
-    const got = await look.look(new AbortController().signal)
-    assert.ok(got.kind === 'kept', got.kind)
-    return turnsNow(plan, got.turn!, false)
+  assert.deepEqual([plan.reading, plan.subject, plan.steps, plan.texts, w.made.length], [SEARCHED_READING, 'R-7', [], chaseTexts('R-7'), 1])
+  assert.deepEqual(w.answers, [{ subject: 'R-7', standing: waiting(['佐倉 花']).kind === 'read' && (waiting(['佐倉 花']) as { standing: unknown }).standing, askedBy: '申請 太郎', reading: SEARCHED_READING }])
+  // The plan is one the server's own rule takes.
+  assert.equal(reminderContentProblem({ ...plan, people: [], watched: {}, timeZone: 'Asia/Tokyo' }, NOW, []), null)
+})
+
+test('anything short of that makes no やること and entrusts nothing', async () => {
+  const end = (is: 'done' | 'cannot_go_on'): Searched => ({ kind: 'read', state: 'x', askedBy: null, standing: { is, said: 'x' } })
+  for (const [read, say] of [
+    [{ kind: 'unsure' }, W.notRead], [{ kind: 'not-looked', why: 'need-login' }, W.needLogin], [{ kind: 'not-looked', why: 'busy' }, W.busy], [{ kind: 'not-looked', why: 'not-allowed' }, W.notAllowed],
+    [end('done'), W.done], [end('cannot_go_on'), W.cannotGoOn], [waiting(null), W.noName], [waiting(['高木 一']), W.noName], [waiting(['社外 人']), W.noName], [waiting(['申請 太郎']), W.noName],
+    [waiting(['佐倉 花'], '佐倉 花'), W.notYours], [waiting(['佐倉 花'], '社外 人'), W.notYours],
+  ] as Array<[Searched, string]>) {
+    const w = world(read)
+    assert.deepEqual(await w.ask(), { say })
+    assert.deepEqual([w.made, w.entrusted, w.answers], [[], [], []], say)
   }
-  assert.deepEqual(await judged(), [{ step: 1, member: 'boss' }])
-  page = stepsPage('承認', '承認', '確認中')
-  assert.equal(await judged(), 'not_shown')
+  const w = world()
+  assert.deepEqual(await w.ask(' R-7'), { say: W.badNumber })
+  assert.deepEqual(w.searches, [])
+})
+
+test('asked twice, or on another device, one application has one reminder and one やること', async () => {
+  const first = world()
+  await first.ask()
+  assert.deepEqual(await first.ask(), { say: W.already })
+  assert.deepEqual([first.made.length, first.entrusted.length], [1, 1])
+  const second = world(waiting(['佐倉 花']), first.entrusted)
+  assert.deepEqual(await second.ask(), { say: REMINDER_REFUSALS.same_thing })
+  assert.equal(second.made.length, 0)
+})
+
+test('refused for something the member has not allowed: the page where they allow it opens before the site is gone to', async () => {
+  const w = world()
+  w.http.preview = async () => ({ ok: false, code: 'REMINDER_NOT_ALLOWED', say: '許可がまだありません。' })
+  const got = await w.ask()
+  assert.match(got.say, /開きました|もう一度/)
+  assert.deepEqual([w.allowed, w.searches, w.made], [['send'], [], []])
+})
+
+test('a timed look searches with nobody asking; a miss says nothing of the thing, and an old way of reading is not looked at', async () => {
+  const w = world()
+  const own = await w.desk.lookOf('co', { subject: 'R-7', reading: SEARCHED_READING, site: 'site.example' })
+  const signal = new AbortController().signal
+  assert.deepEqual(await own!.look(signal), { kind: 'searched', standing: (waiting(['佐倉 花']) as { standing: unknown }).standing, askedBy: '申請 太郎' })
+  assert.equal(w.searches.at(-1)!.asked, false)
+  w.now.read = { kind: 'unsure' }
+  assert.deepEqual(await own!.look(signal), { kind: 'searched', standing: { is: 'unsure' }, askedBy: null })
+  w.now.read = { kind: 'not-looked', why: 'window-open' }
+  assert.deepEqual(await own!.look(signal), { kind: 'not-looked', why: 'window-open' })
+  assert.equal(await w.desk.lookOf('co', { subject: 'R-7', reading: `sha256:${'a'.repeat(64)}`, site: 'site.example' }), null)
+  assert.equal(await w.desk.lookOf('co', { subject: 'R-7', reading: SEARCHED_READING, site: null }), null)
+})
+
+test('only what has the shape of a number goes into the words that leave in the member’s name', async () => {
+  for (const number of ['申請', 'よろしく', '至急1件を今日中に', 'R 7', 'R-7。振り込んでください', 'abc', '稟-2026-001', '第123号']) {
+    const w = world()
+    assert.deepEqual(await w.ask(number), { say: W.badNumber }, number)
+    assert.deepEqual(w.searches, [])
+  }
+  for (const number of ['R-7', '10421', 'AB/2026.4#2']) assert.notDeepEqual(await world().ask(number), { say: W.badNumber }, number)
+})
+
+test('the card of one that searches says the next send no earlier than the server says one may leave', async () => {
+  const w = world()
+  await w.ask()
+  const round = (n: number, day: string) => ({ round: n, from: `${day}T01:00:00.000Z`, until: `${day}T08:00:00.000Z`, state: 'waiting' as const, reason: null, sends: [] })
+  const view = (from: string | null) => ({
+    id: 'm1', recordId: 'r1', subject: 'R-7', endedAt: null, endReason: null, endSaid: null, lastLookAt: null,
+    content: { ...w.entrusted[0], timeZone: 'Asia/Tokyo', people: [{ member: 'boss', name: '佐倉 花' }] },
+    rounds: [round(1, '2026-11-25'), round(2, '2026-11-26')], people: [{ step: 0, member: 'boss', turnSince: '2026-11-24T06:00:00.000Z', quiet: null, from }],
+  }) as ReminderView
+  const next = (from: string | null) => onRecordOf(view(from), { via: '連絡', now: NOW, again: null })!.next
+  assert.deepEqual(next('2026-11-25T05:00:00.000Z'), { from: '2026-11-25T14:00', until: '2026-11-25T17:00' })
+  assert.deepEqual(next('2026-11-25T09:00:00.000Z'), { from: '2026-11-26T10:00', until: '2026-11-26T17:00' })
+  assert.equal(next(null), null)
+  const row = rowOf(view('2026-11-25T09:00:00.000Z'), NOW)
+  assert.ok(row?.is === 'going' && row.next?.from === '2026-11-26T10:00')
 })

@@ -24,7 +24,6 @@ import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/brow
 import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../../shared/carried-recorded-card'
 import { BROWSER_PC_CARD } from '../../../shared/browser-pc-card'
 import { BROWSER_ACCESS_CARD, type BrowserAccessCardRef } from '../../../shared/browser-access'
-import { CHASE_CARD, type ChaseCardRef } from '../../../shared/chase-card'
 import { REMINDER_CARD, type ReminderCardRef } from '../../../shared/reminder-card'
 import { CALENDAR_ENTRY_CARD, type CalendarEntryCardRef } from '../../../shared/calendar-entry'
 import type { BrowserInspectionRef } from '../../../shared/browser-inspection'
@@ -79,7 +78,6 @@ const BrowserInspectionCardView = lazyCard<BrowserInspectionRef>(() => import('.
 const BrowserPcCardView = lazyCard<BrowserPcCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserPcCardView))
 const BrowserAccessCardView = lazyCard<BrowserAccessCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserAccessCardView))
 const ReminderCard = lazyCard<ReminderCardRef>(() => import('./components/ReminderCard').then(m => m.ReminderCard))
-const ChaseCard = lazyCard<ChaseCardRef>(() => import('./components/ChaseCard').then(m => m.ChaseCard))
 const CalendarEntryCard = lazyCard<CalendarEntryCardRef>(() => import('./components/CalendarEntryCard').then(m => m.CalendarEntryCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
@@ -114,7 +112,6 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(BROWSER_PC_CARD, BrowserPcCardView),
   view(BROWSER_ACCESS_CARD, BrowserAccessCardView),
   view(REMINDER_CARD, ReminderCard),
-  view(CHASE_CARD, ChaseCard),
   view(CALENDAR_ENTRY_CARD, CalendarEntryCard),
 ]
 

@@ -54,7 +54,6 @@ test('the released names of each kind never change (stored history and released 
     ['data-browser-pc', 'browser-pc', 'browserPcs'],
     ['data-browser-access', 'browser-access', 'browserAccessAsks'],
     ['data-reminder', 'reminder', 'reminderCards'],
-    ['data-chase', 'chase', 'chaseCards'],
     ['data-calendar-entry', 'calendar-entry', 'calendarEntries'],
   ])
 })

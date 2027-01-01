@@ -67,22 +67,24 @@ test('asked to stop one, the AI shows the card and nothing else: it holds the re
   assert.equal(w.cards.length, 1)
 })
 
-test('the chase tool is there only where a chase can be read, and what it puts up is a card alone', async () => {
-  const offered: unknown[] = []
-  const names = async (ready: () => Promise<boolean>) => {
+test('the chase tool is there only where a chase can be read, and shows the reminder’s own card only when one was entrusted', async () => {
+  const asked: unknown[] = []
+  let answer: { say: string; recordId?: string } = { say: '読めませんでした。' }
+  const names = async (ready: () => boolean) => {
     const cards: AppCardPart[] = []
-    const provider = reminderToolsProvider('co', { items: async () => null, userId: () => 'me', chase: { ready, offer: async (_c, ask) => { offered.push(ask); return { id: 'chase-1', say: 'shown' } } } }, c => { cards.push(c) })
+    const provider = reminderToolsProvider('co', { items: async () => null, userId: () => 'me', chase: { ready, entrust: async (_c, ask) => { asked.push(ask); return answer as { recordId: string; say: string } } } }, c => { cards.push(c) })
     const tools = (await provider({ scope: 'act', memberTurn: true, boundToRun: false, call: async () => ({}), close: async () => {} } as unknown as RecordTurnAccess))!
     return { tools, cards, names: tools.specs.map(s => s.name) }
   }
-  for (const none of [async () => false, async () => { throw new Error('x') }]) {
-    const w = await names(none)
-    assert.equal(w.names.includes('chase_offer'), false)
-    assert.ok(JSON.parse(await w.tools.execute('chase_offer', { title: 't', number: 'R-7', reading: 'apply' }) as string).error)
-  }
-  assert.deepEqual(offered, [])
-  const w = await names(async () => true)
-  assert.equal(w.names.includes('chase_offer'), true)
-  await w.tools.execute('chase_offer', { title: 't', number: 'R-7', reading: 'apply' })
-  assert.equal(w.cards.length, 1)
+  const input = { title: 't', number: 'R-7', site: 'site.example' }
+  const none = await names(() => false)
+  assert.equal(none.names.includes('chase_entrust'), false)
+  assert.ok(JSON.parse(await none.tools.execute('chase_entrust', input) as string).error)
+  assert.deepEqual(asked, [])
+  const w = await names(() => true)
+  await w.tools.execute('chase_entrust', input)
+  assert.deepEqual([asked, w.cards], [[input], []])
+  answer = { say: '任されました。', recordId: 'request-000001' }
+  await w.tools.execute('chase_entrust', input)
+  assert.deepEqual(REMINDER_CARD.read(w.cards[0].data)!.recordId, 'request-000001')
 })

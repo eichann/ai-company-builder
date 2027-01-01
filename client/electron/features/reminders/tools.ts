@@ -13,7 +13,6 @@ import { OUTSIDE_VALUE_NOTE, outsideValue } from '../../../../shared/core/outsid
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import { appCardPart, type AppCardSink } from '../../../shared/app-card'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
-import { CHASE_CARD } from '../../../shared/chase-card'
 import type { ChaseDesk } from './chase'
 import { REMINDER_CARD } from '../../../shared/reminder-card'
 import { reminderDay, reminderRowText, type ReminderItem } from '../../../shared/reminder-views'
@@ -22,8 +21,8 @@ import type { RecordToolDescriptor, RecordToolProvider } from '../../records/too
 export interface ReminderToolDeps {
   items: (companyId: string) => Promise<{ member: string; items: readonly ReminderItem[] } | null>
   userId: () => string | null
-  /** An application already filed: the app reads its page and puts up the offer (chase.ts). Nothing is entrusted by it. */
-  chase?: Pick<ChaseDesk, 'ready' | 'offer'>
+  /** An application already filed: the app finds it on the site and entrusts the reminder (chase.ts). */
+  chase?: Pick<ChaseDesk, 'ready' | 'entrust'>
 }
 
 const LIST: RecordToolDescriptor = {
@@ -39,12 +38,15 @@ const SHOW: RecordToolDescriptor = {
     'Show one of them as the app\'s card, when the member asks to stop or see it. You never stop it; the member\'s press on the card does.',
 }
 const line = (max: number) => z.string().min(1).max(max)
-const OFFER_INPUT = z.object({ title: line(100).describe('何の申請かの短い名前'), number: line(100).describe('サイトの申請番号'), reading: line(64).describe('会社のフォルダの .personal/skills/<名前>/watch.yaml の <名前>') }).strict()
-const OFFER: RecordToolDescriptor = {
-  name: 'chase_offer', readOnly: true, display: recordToolDisplay('chase_offer'),
-  schema: OFFER_INPUT,
-  description: 'もう出した申請の「承認されるまで催促を任せたい」に使う。アプリがその画面を読むだけで確かめ、送る文と相手をカードに出す。何も任せず、何も送らない：メンバーがカードのボタンを押すと任せられる。\n' +
-    'Offer to chase the approval of an application already filed. Nothing is entrusted until the member presses the card.',
+const ENTRUST_INPUT = z.object({
+  title: line(100).describe('何の申請かの短い名前'), number: line(100).describe('サイトの申請番号（画面にそのまま出ている文字）'), site: line(253).describe('その申請があるサイトのホスト名'),
+}).strict()
+const ENTRUST: RecordToolDescriptor = {
+  name: 'chase_entrust', readOnly: false, display: recordToolDisplay('chase_entrust'),
+  schema: ENTRUST_INPUT,
+  description: 'メンバーが、もう出した申請の催促を「任せたい」と頼んだときだけ使う。アプリがサイトを見るだけで様子を確かめ、承認を待たれている人へ、メンバーの名前の催促を任せる。' +
+    '確認のボタンは無い：だれに送るかは、送る前にメンバーへ知らせる。カードの［催促を止める］で止められる。メンバーに頼まれていないのに使わない。返る say のとおりに伝える。\n' +
+    'Entrust chasing an application the member already filed, only when they ask for it. The app reads the site and entrusts it at once; the member is told whom before anything is sent, and may stop it.',
 }
 const LISTED = 50
 const json = (v: unknown) => JSON.stringify(v)
@@ -53,23 +55,23 @@ const UNKNOWN = { checked: false, why: 'いまは催促の様子を読めませ�
 export function reminderToolsProvider(companyId: string, deps: ReminderToolDeps, onAppCard?: AppCardSink): RecordToolProvider {
   // Now, as the turn begins: another member signed in later is not whom it is for.
   const member = deps.userId()
-  return async access => {
+  return async (access, signal) => {
     const theirs = () => access.memberTurn === true && access.boundToRun !== true && member !== null && deps.userId() === member
     if (!theirs()) return null
     // Offered only where a chase can be read at all, so nobody is led to a tool that can only say no.
-    const chase = onAppCard && await deps.chase?.ready(companyId).catch(() => false) ? deps.chase : undefined
-    const cards = onAppCard ? [SHOW, ...(chase ? [OFFER] : [])] : []
+    const chase = onAppCard && deps.chase?.ready() ? deps.chase : undefined
+    const cards = onAppCard ? [SHOW, ...(chase ? [ENTRUST] : [])] : []
     return {
       specs: [LIST, ...cards],
-      instructions: `\n任せた催促のことを聞かれたら reminders_list で読む。${onAppCard ? '止めたいと言われたら reminders_show でカードを出す（AI は止められない）。' : ''}${chase ? 'もう出した申請の催促を任せたいと言われたら chase_offer。' : ''}`,
+      instructions: `\n任せた催促のことを聞かれたら reminders_list で読む。${onAppCard ? '止めたいと言われたら reminders_show でカードを出す（AI は止められない）。' : ''}${chase ? 'もう出した申請の催促を任せたいと言われたら chase_entrust。' : ''}`,
       async execute(name, raw) {
         const spec = [LIST, ...cards].find(s => s.name === name)
         const input = spec?.schema.safeParse(raw ?? {})
         if (!input?.success) return json({ error: spec ? '入力が正しくありません。' : 'この道具はありません。' })
-        if (spec === OFFER) {
+        if (spec === ENTRUST) {
           if (!theirs()) return json(UNKNOWN)
-          const got = await chase!.offer(companyId, OFFER_INPUT.parse(input.data))
-          if ('id' in got && theirs()) onAppCard!(appCardPart(CHASE_CARD, { id: got.id, companyId }))
+          const got = await chase!.entrust(companyId, ENTRUST_INPUT.parse(input.data), signal ?? new AbortController().signal)
+          if ('recordId' in got && theirs()) onAppCard!(appCardPart(REMINDER_CARD, { id: randomUUID(), companyId, recordId: got.recordId }))
           return json({ say: got.say })
         }
         const own = theirs() ? await deps.items(companyId).catch(() => null) : null
