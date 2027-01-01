@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { BROWSER_WORK_CARD_WORDS as CW, pressCardItems, pressMoneyText, readHeldWrite, type HeldBody, type HeldPageWrite, type WorkFrame } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS as CW, pressCardItems, pressMoneyText, readHeldWrite, workRefusedWords, type HeldBody, type HeldPageWrite, type WorkFrame } from '../shared/browser-frame-writes'
 import { browserHeldWriteFingerprint } from '../../shared/core/browser-press'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { createFrameWriter, type FrameWritesApi, type PressAsk, type WriterPress } from '../electron/features/browser/frame-writes'
@@ -97,6 +97,25 @@ test('an app without the press refuses the write (never sends it unpressed)', as
   assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
   assert.deepEqual([permits.length, sent.length], [0, 0])
   assert.deepEqual(writer.records().map(r => r.why), ['no-permit'])
+})
+
+test('a permit refused because this record was already sent is told as that, not as a missing permit', async () => {
+  const sent: string[] = []
+  const { writer } = world({ press: { sha256Hex: sha, ask: async () => ({ kind: 'pressed', seq: 1 }) }, permit: () => ({ kind: 'refused', code: 'BROWSER_ALREADY_SENT' }) })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.equal(sent.length, 0)
+  assert.deepEqual(writer.records().map(r => r.why), ['sent-before'])
+})
+
+test('a permit refused because the send belongs to a step is told as that', async () => {
+  const sent: string[] = []
+  const { writer } = world({ press: { sha256Hex: sha, ask: async () => ({ kind: 'pressed', seq: 1 }) }, permit: () => ({ kind: 'refused', code: 'BROWSER_SKILL_STEP_ONLY' }) })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual(writer.records().map(r => r.why), ['step-only'])
+})
+
+test('a start refused because the Skill belongs to a step says to begin from the step', () => {
+  assert.match(workRefusedWords({ kind: 'refused', code: 'BROWSER_SKILL_STEP_ONLY' }, 0), /その仕事の画面で手順を始めてから/)
 })
 
 test('without the run\'s promise (nothing checked that every field is explained) the write is refused before any card', async () => {

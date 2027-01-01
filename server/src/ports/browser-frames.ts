@@ -173,6 +173,17 @@ export interface FrameRunStepWork extends FrameRunStep {
   writes: Array<{ state: FrameWriteState; target: string | null; account: string | null; confirmed: 'done' | 'not_done' | null }>
 }
 
+/** What the company's business steps say about sending, asked by the frames service (the rules: services/plugins/step-sends.ts). */
+export interface BrowserSendRules {
+  /** The company Skills the business steps name: `own`, those of the step this consultation was started from; `others`, the rest. */
+  stepSkills(member: { companyId: string; userId: string }, conversationId: string | null): { own: string[]; others: string[] }
+  /**
+   * Another work of the same record's step already sent to this destination, or may have (asked inside the permit's
+   * transaction). `listRow`: the application this write is a list's row of — earlier rows of that list are the same work.
+   */
+  sentBefore(member: { companyId: string; userId: string }, run: { id: string; conversationId: string | null; host: string }, target: string, listRow: string | null): boolean
+}
+
 export interface BrowserFrameRepository {
   /** Mark a run for a step (only at its start: the trigger). */
   insertRunStep(runId: string, mark: FrameRunStep, createdAt: string): void
@@ -182,6 +193,18 @@ export interface BrowserFrameRepository {
   setRunStepResult(runId: string, result: BrowserResultWord): void
   /** Every run marked for a record's step, whoever's, in the order they began. */
   worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]
+  /**
+   * The writes to this destination that went in, or may have, among the works of consultations started from this very
+   * record's step (anyone's), leaving out `exceptRun`'s. Not counted: `not_sent`, a refused write read again and found
+   * unchanged, one its person answered was not done; and, with `exceptListOf`, the rows of the same list as that member's
+   * application (the same `origin`).
+   */
+  sendsForStep(of: { recordId: string; pluginId: string; step: string }, host: string, target: string, exceptRun: string, exceptListOf: { userId: string; applicationId: string } | null): Array<{
+    permittedAt: string
+    settledAt: string | null
+    /** Closed because no report came: `settledAt` is when it was closed, not when the send was over. */
+    unanswered: boolean
+  }>
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

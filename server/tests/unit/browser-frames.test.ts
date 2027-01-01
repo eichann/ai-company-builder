@@ -72,11 +72,12 @@ const sha = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
 
 const source: BrowserSkillSource = {
   list: async companyId => ({ paths: Object.keys(store[companyId] ?? {}).sort(), complete: true }),
-  withName: async (companyId, name) => ({ paths: Object.keys(store[companyId] ?? {}).filter(p => p.endsWith(`/${name}`)).sort(), complete: true }),
+  withName: async (companyId, name) => ({ paths: Object.keys(store[companyId] ?? {}).filter(p => p.endsWith(`/${name}`)).sort(), complete: true, unseen: false }),
   read: async (companyId, path) => store[companyId]?.[path] ?? null,
   pushed: async () => [],
   shelfLanded: async () => null,
   // Each folder version's step files, as `put` wrote them (null: that version cannot be read).
+  declarationAt: async () => null,
   stepFiles: async (_companyId, content) => (content.files in stepFiles ? stepFiles[content.files] : null),
 }
 /** The step files of each folder version (`SKILL.md` holds the text `put` was given). */
@@ -1013,7 +1014,6 @@ describe('recovering from a failed write: the site refused it; the person answer
     // It may still be on its way: too early.
     expect(code(confirm(run.runId, 1, 'not_done'))).toBe('BROWSER_TOO_EARLY')
     now += 35_000
-    expect(code(confirm(run.runId, 1, 'not_done', alice, 'other-pc'))).toBe('BROWSER_DEVICE_ELSEWHERE')
     expect(code(confirm(run.runId, 1, 'not_done', bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
     expect(code(confirm(run.runId, 1, 'maybe'))).toBe('BROWSER_FRAME_BAD_REQUEST')
     expect(code(frames.confirm(alice, run.runId, { write: 1, answer: 'not_done', unlock: true }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')

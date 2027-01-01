@@ -344,6 +344,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     catalog: options.browserConnectors, opened: options.browserOpened,
     // Built below; called only after construction.
     stepWorkOf: (member, conversationId, recordId, skill) => pluginsLane.pluginSteps.siteWorkFor(member, conversationId, recordId, skill),
+    sendRules: {
+      stepSkills: (member, conversationId) => pluginsLane.pluginSteps.sends.stepSkills(member, conversationId),
+      sentBefore: (member, run, target, listRow) => pluginsLane.pluginSteps.sends.sentBefore(member, run, target, listRow),
+    },
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     noticesOutside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
   })

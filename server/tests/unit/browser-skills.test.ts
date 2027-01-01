@@ -12,6 +12,7 @@
  * for owners / admins.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { browserSkillSource } from '../../src/adapters/browser-skill-source'
 import Database from 'better-sqlite3'
 import { createHash, randomBytes } from 'crypto'
 import { initDatabase } from '../../src/db'
@@ -62,17 +63,22 @@ const source: BrowserSkillSource = {
   withName: async (companyId, name) => ({
     paths: [...Object.keys(store[companyId] ?? {}), ...(plainFolders[companyId] ?? [])].filter(p => p.endsWith(`/${name}`)).sort(),
     complete: everyPlaceRead,
+    unseen: !everyPlaceRead,
   }),
   read: async (companyId, path) => store[companyId]?.[path] ?? null,
   pushed: async () => [],
   shelfLanded: async () => null,
   stepFiles: async () => [],
+  declarationAt: async (_companyId, content) => history.get(content.files) ?? null,
 }
+/** `browser.yaml` at each folder version `put` made. */
+const history = new Map<string, string>()
 /** Put a Skill into the server's copy: a bare name is the company's, else a path. */
 function put(companyId: string, skill: string, declaration: string, text = 'v1'): BrowserSkillContent {
   const path = skill.includes('/') ? skill : `.claude/skills/${skill}`
   const content = { path, declaration, files: `git:${sha(`${path}\0${declaration}\0${text}`).slice(0, 40)}` }
   store[companyId] = { ...(store[companyId] ?? {}), [path]: content }
+  history.set(content.files, declaration)
   return content
 }
 /** A change landed by `by` (what afterPush / shelfChanged hand the service, without waiting for them), awaited until recorded. */
@@ -765,5 +771,57 @@ describe('department Skills: the review of #879', () => {
     expect(svc.noticeText(owner, company)).toContain('全社の Skill「order-copy」の宣言')
     // A key naming no department folder is shown as nothing.
     expect(svc.noticeText(owner, 'browser_skill:waiting:.x/order-copy:0123456789abcdef')).toBeNull()
+  })
+})
+
+describe('where a Skill writes, asked to refuse a send', () => {
+  const paths = async () => (await svc.declaredWrites(CO, [SKILL]))?.flatMap(d => d.writes.map(w => w.path)) ?? null
+  const moved = yaml().replace('/api/orders/register', '/api/orders/moved')
+
+  it('is also where the approved version wrote, while the folder says something else', async () => {
+    put(CO, SKILL, yaml())
+    value(await approveAt(owner, P))
+    expect(await paths()).toEqual(['/api/orders/register'])
+    put(CO, SKILL, moved)
+    expect(await paths()).toEqual(['/api/orders/moved', '/api/orders/register'])
+    put(CO, SKILL, ': not yaml [')
+    expect(await paths()).toEqual(['/api/orders/register'])
+  })
+
+  it('is not known when the approved version cannot be read, or reads as something else', async () => {
+    const approved = put(CO, SKILL, yaml())
+    value(await approveAt(owner, P))
+    put(CO, SKILL, moved)
+    history.delete(approved.files)
+    expect(await paths()).toBeNull()
+    history.set(approved.files, yaml(3))
+    expect(await paths()).toBeNull()
+  })
+
+  it('is not known when a Skill of that name may stand where it was not looked into', async () => {
+    put(CO, SKILL, yaml())
+    everyPlaceRead = false
+    expect(await paths()).toBeNull()
+  })
+})
+
+describe('`browser.yaml` at a version, from the shelf', () => {
+  it('reads the version asked for, not the one handed out now', async () => {
+    const stored: Record<string, string> = { v1: yaml(1), v2: yaml(2) }
+    const shelf = browserSkillSource({
+      hasCompanyFolder: () => false,
+      companyData: {
+        forCompany: () => ({
+          privateFolders: { paths: () => [] },
+          departments: { folders: () => [] },
+          skillShelf: {
+            itemAt: () => ({ id: 'item-1', currentVersion: 'v2' }),
+            versionFiles: (_item: string, version: string) => (version in stored ? [{ path: 'browser.yaml', base64: Buffer.from(stored[version]).toString('base64') }] : null),
+          },
+        }),
+      } as unknown as Parameters<typeof browserSkillSource>[0]['companyData'],
+    })
+    expect(await shelf.declarationAt(CO, { path: P, files: 'shelf:v1' })).toBe(yaml(1))
+    expect(await shelf.declarationAt(CO, { path: P, files: 'shelf:gone' })).toBeNull()
   })
 })

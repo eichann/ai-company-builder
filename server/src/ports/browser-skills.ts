@@ -127,7 +127,8 @@ export interface BrowserSkillSource {
    * Every Skill folder of this name — the company's and each department's, **with or without `browser.yaml`** (the AI sees
    * both) —, not bounded like `list` (`resolve` must see them all to refuse a name two share).
    */
-  withName(companyId: string, name: string): Promise<BrowserSkillPaths>
+  /** `unseen`: a Skill folder of this name stands, or may stand, where it was not looked into. */
+  withName(companyId: string, name: string): Promise<BrowserSkillPaths & { unseen: boolean }>
   /** One Skill now, by its path (null: no such Skill, no `browser.yaml` in it, not a Skill path, or a private folder's). */
   read(companyId: string, path: string): Promise<BrowserSkillContent | null>
   /**
@@ -147,4 +148,6 @@ export interface BrowserSkillSource {
    * `BROWSER_SKILL_STEPS_LIMITS.fileBytes`); a file not there is left out. Null when that version cannot be read.
    */
   stepFiles(companyId: string, content: Pick<BrowserSkillContent, 'path' | 'files'>): Promise<BrowserSkillStepFile[] | null>
+  /** `browser.yaml`'s text at exactly the folder version `content.files` names. Null when it cannot be read. */
+  declarationAt(companyId: string, content: Pick<BrowserSkillContent, 'path' | 'files'>): Promise<string | null>
 }

@@ -276,6 +276,14 @@ function parseBrowserSkills(where: string, v: YamlValue | undefined, byPerson: b
   return list
 }
 
+/** A step's `many_sends` (`PluginStepCommon.manySends`): only where the step sends at all. */
+function parseManySends(where: string, v: YamlValue | undefined, browserSkills: readonly string[] | undefined, err: (m: string) => void): true | undefined {
+  if (v === undefined) return undefined
+  if (typeof v !== 'boolean') { err(`${where}の many_sends は true か false です`); return undefined }
+  if (!browserSkills) err(`${where}の many_sends は、browser_skills がある手順に書けます`)
+  return v || undefined
+}
+
 /**
  * A step's `site_reads` (step-site-reads.ts): what a run started by a time or a meeting's minutes may read on a site. Only
  * there: a person's step names `browser_skills`, a record's own turn and one started from outside read no site yet.
@@ -452,7 +460,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'programs', 'browser_skills', 'site_reads', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'programs', 'browser_skills', 'many_sends', 'site_reads', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -511,6 +519,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
       if (tools?.includes('records') && (s.actions === undefined || s.creates === undefined)) err(`${where}は when の手順なので、AI が押してよい操作（actions）と作ってよい型（creates）を書いてください（無ければ []）`)
     }
     const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
+    const manySends = parseManySends(where, s.many_sends, browserSkills, err)
     const siteReads = parseSiteReads(where, s.site_reads, byWhen && !arrival, tools ?? [], types, err)
     const runsAs = parseRunsAs(where, s.runs_as, roles, err)
     const sends = parseSends(where, s.sends, tools ?? [], err)
@@ -520,7 +529,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
-      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(programs ? { programs } : {}), ...(browserSkills ? { browserSkills } : {}), ...(siteReads ? { siteReads } : {}),
+      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(programs ? { programs } : {}), ...(browserSkills ? { browserSkills } : {}), ...(manySends ? { manySends } : {}), ...(siteReads ? { siteReads } : {}),
       ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}), ...(onResult ? { onResult } : {}),
     }
     if (!procedure) continue

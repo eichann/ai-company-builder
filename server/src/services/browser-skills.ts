@@ -36,8 +36,7 @@
 import {
   browserSendMarkable, BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
   browserConfirmDropped, parseBrowserSkillDeclaration, parseBrowserSkillPath,
-  type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
-} from '../../shared/core/browser-skill'
+  type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { browserSkillStepsSeal, browserSkillStepsText, type BrowserSkillStepFile, type BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
 import { isValidFolderName, isValidSkillName } from '../../shared/core/names'
@@ -511,6 +510,34 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     readsSkill(member: Member, skill: string): Outcome<string> {
       const place = browserSkillPlaceOf(skill)
       return place !== null && mayUse(member, place) ? ok(place.path) : notFound()
+    },
+
+    /**
+     * Where the company's Skills of these names say they write — as they stand now, and as last approved where that
+     * differs (a broken or edited `browser.yaml` does not move where the company's procedure sends) — whoever may use
+     * them: asked only to refuse a send, and never answered to a caller. Null when that cannot be known now.
+     */
+    async declaredWrites(companyId: string, names: readonly string[]): Promise<Array<{ domain: string; writes: readonly BrowserSkillWrite[] }> | null> {
+      const declared: Array<{ domain: string; writes: readonly BrowserSkillWrite[] }> = []
+      for (const name of names) {
+        const found = await deps.source.withName(companyId, name)
+        if (found.unseen) return null
+        for (const path of found.paths) {
+          const place = parseBrowserSkillPath(path)
+          if (place?.name !== name) continue
+          const now = await readJudged(companyId, place)
+          if (now?.declaration) declared.push({ domain: now.declaration.domain, writes: now.declaration.writes })
+          const approval = repo(companyId).latest(place.path)
+          if (!approval || approval.declarationHash === now?.hash) continue
+          const files = approvedFilesOf(approval)
+          const text = files === null ? null : await deps.source.declarationAt(companyId, { path: place.path, files })
+          if (text === null || `sha256:${deps.sha256(text)}` !== approval.declarationHash) return null
+          const approved = parseBrowserSkillDeclaration(text)
+          if (!approved.ok) return null
+          declared.push({ domain: approved.declaration.domain, writes: approved.declaration.writes })
+        }
+      }
+      return declared
     },
 
     /**

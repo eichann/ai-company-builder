@@ -86,23 +86,25 @@ async function readAt(repo: string, treeish: string, place: BrowserSkillPlace): 
  * a folder that could be a department's was left out: more than `MAX_FOLDERS`, or a name not in NFC (a Mac commit
  * without precomposed Unicode) — a name lookup then refuses rather than guesses.
  */
-async function skillPathspecs(repo: string, treeishes: readonly string[]): Promise<{ specs: string[]; complete: boolean }> {
-  const folders = new Set<string>()
-  let skipped = false
+async function skillPathspecs(repo: string, treeishes: readonly string[]): Promise<{ specs: string[]; complete: boolean; unread: string[] }> {
+  const folders = new Map<string, string>()
+  const skipped: string[] = []
   for (const treeish of treeishes) {
     const out = await gitAsync(['-C', repo, 'ls-tree', '-z', '-d', treeish], GIT)
     for (const entry of out.split('\0')) {
       const tab = entry.indexOf('\t')
       if (tab < 0) continue
-      const name = entry.slice(tab + 1)
-      if (isValidFolderName(name) && name.normalize('NFC') === name) folders.add(name)
-      else if (isValidFolderName(name.normalize('NFC'))) skipped = true
+      const name = entry.slice(tab + 1), tree = entry.slice(0, tab).split(' ')[2]
+      if (isValidFolderName(name) && name.normalize('NFC') === name) folders.set(name, tree)
+      else if (isValidFolderName(name.normalize('NFC'))) skipped.push(tree)
     }
   }
-  const sorted = [...folders].sort()
+  const sorted = [...folders.keys()].sort()
+  const unread = [...skipped, ...sorted.slice(MAX_FOLDERS).map(f => folders.get(f)!)]
   return {
     specs: [`${SKILLS}/`, ...sorted.slice(0, MAX_FOLDERS).map(f => `${f}/${SKILLS}/`)],
-    complete: !skipped && sorted.length <= MAX_FOLDERS,
+    complete: unread.length === 0,
+    unread,
   }
 }
 
@@ -234,19 +236,22 @@ export function browserSkillSource(deps: { companyData: CompanyDataSource; hasCo
           const specs = await skillPathspecs(git.repo, [git.ref])
           const out = await gitAsync(['-C', git.repo, 'ls-tree', '-r', '-z', '--name-only', git.ref, '--', ...specs.specs.map(s => `${s}${name}/`)], GIT)
           const found = placesIn(out.split('\0'), false, privatePaths(companyId), Infinity)
-          return { paths: found.places.filter(p => p.name === name).map(p => p.path), complete: specs.complete }
+          // The folders left out, asked by their trees (never by a name git might spell another way).
+          let unseen = false
+          for (const tree of specs.unread) unseen ||= (await gitAsync(['-C', git.repo, 'ls-tree', '-z', tree, '--', `${SKILLS}/${name}`], GIT)) !== ''
+          return { paths: found.places.filter(p => p.name === name).map(p => p.path), complete: specs.complete, unseen }
         } catch {
-          return { paths: [], complete: false }
+          return { paths: [], complete: false, unseen: true }
         }
       }
-      if (deps.hasCompanyFolder(companyId)) return { paths: [], complete: false }
+      if (deps.hasCompanyFolder(companyId)) return { paths: [], complete: false, unseen: true }
       // The shelf: every Skill item of that name handed out now, with or without `browser.yaml`.
       const paths = deps.companyData.forCompany(companyId).skillShelf.items()
         .filter(i => i.kind === 'skill' && i.name === name && i.currentVersion !== null)
         .map(i => shelfPathOf(companyId, i))
         .filter((p): p is string => p !== null)
         .sort()
-      return { paths, complete: true }
+      return { paths, complete: true, unseen: false }
     },
 
     async read(companyId, path) {
@@ -282,6 +287,24 @@ export function browserSkillSource(deps: { companyData: CompanyDataSource; hasCo
         previousFiles: versions.before === null ? null : `shelf:${versions.before}`,
         sameElsewhere: { paths: elsewhere, complete: true },
       }
+    },
+
+    async declarationAt(companyId, content) {
+      const place = placeOf(companyId, content.path)
+      if (!place) return null
+      if (content.files.startsWith('git:')) {
+        const tree = content.files.slice(4)
+        const git = await repoOf(companyId)
+        if (!git || !OBJECT_RE.test(tree)) return null
+        const blob = await entryOf(git.repo, tree, BROWSER_SKILL_FILE, 'blob')
+        return blob ? blobText(git.repo, blob) : null
+      }
+      if (!content.files.startsWith('shelf:') || deps.hasCompanyFolder(companyId)) return null
+      const department = shelfDepartment(companyId, place.department)
+      if (department === undefined) return null
+      const row = deps.companyData.forCompany(companyId).skillShelf.itemAt('skill', department?.id ?? null, place.name)
+      const stored = row ? shelfDeclaration(companyId, row.id, content.files.slice(6)) : null
+      return stored === null ? null : declarationText(stored)
     },
 
     async stepFiles(companyId, content) {
