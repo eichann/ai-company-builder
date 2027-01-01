@@ -63,6 +63,18 @@ export const isBrowserRunBudgetName = (v: unknown): v is BrowserRunBudgetName =>
 export const browserRunBudget = (name: unknown): Readonly<BrowserRunBudget> => BROWSER_RUN_BUDGETS[isBrowserRunBudgetName(name) ? name : 'standard']
 
 /**
+ * What the app may use of a run the server started: its budget's ceilings, never past what the server said. A server that
+ * says no `steps` is one from before budgets grew past their free part, and holds the run to that part's steps (and, saying
+ * no `operateMs`, to its time): the operator is never told of room the server would refuse.
+ */
+export function browserRunAllowance(answer: unknown): { budget: Readonly<BrowserRunBudget>; steps: number; operateMs: number } {
+  const said = (answer ?? {}) as { budget?: unknown; steps?: unknown; operateMs?: unknown }
+  const number = (v: unknown, absent: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : absent)
+  const budget = browserRunBudget(said.budget)
+  return { budget, steps: Math.min(budget.steps, number(said.steps, budget.free.steps)), operateMs: Math.min(budget.operateMs, number(said.operateMs, budget.free.operateMs)) }
+}
+
+/**
  * The one rule: which budget an operator run gets — from whether it is a write task's run and the frames run it names as
  * the server holds it (null: it names none, or none holds the domain for it). Only a write task's run naming an approved
  * company Skill's frames run gets more: `skill` when that frames run is open (its work), `skill_preview` while it still

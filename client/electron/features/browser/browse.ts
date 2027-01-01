@@ -9,7 +9,7 @@
 // headings by number (`browseWordsForAi`); what the operator read is on the member's card alone, kept here in memory
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
-import { BROWSER_RUN_BUDGETS, browserRunStalled } from '../../../../shared/core/browser-run-budget'
+import { browserRunAllowance, browserRunStalled } from '../../../../shared/core/browser-run-budget'
 import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
 import { OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
@@ -200,8 +200,9 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     const onTurn = () => cut.abort()
     input.signal.addEventListener('abort', onTurn, { once: true })
     const startedAt = now()
-    const deadline = startedAt + L.totalMs
-    const timer = setTimeout(() => cut.abort(), L.totalMs)
+    const { budget, steps: rounds, operateMs } = browserRunAllowance(started.value)
+    const deadline = startedAt + operateMs
+    const timer = setTimeout(() => cut.abort(), operateMs)
     // The emergency stop ends the operator's step at once (its CLI killed), not only after its answer (review L5).
     const watchStop = setInterval(() => { if (deps.stopped(companyId)) cut.abort() }, STOP_CHECK_MS)
     const current = () => !cut.signal.aborted && stillCurrent() && !deps.stopped(companyId)
@@ -299,7 +300,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         ...(files ? { files } : {}),
         going: {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
-          current, whyNot: () => 'context-changed', steps: L.rounds, stalled: (step, staleLooks) => browserRunStalled(BROWSER_RUN_BUDGETS.standard, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: cut.signal,
+          current, whyNot: () => 'context-changed', steps: rounds, stalled: (step, staleLooks) => browserRunStalled(budget, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: cut.signal,
           ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },

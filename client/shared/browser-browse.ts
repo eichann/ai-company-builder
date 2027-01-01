@@ -1183,6 +1183,8 @@ export function browseMaterial(input: {
   /** The operator's notes from its previous step (its own words, outside text to it as well). */
   notes?: string
   round: number
+  /** The steps this run has in all (the server's allowance); absent: the standard ceiling. */
+  rounds?: number
   /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
   retry?: string | null
   /** The run can receive a file: the app's fixed sentence. */
@@ -1199,7 +1201,7 @@ export function browseMaterial(input: {
     history: input.history.map(h => ({ ...h })),
     notes: o(input.notes ?? ''),
     round: input.round,
-    roundsLeft: L.rounds - input.round,
+    roundsLeft: (input.rounds ?? L.rounds) - input.round,
     ...(input.files ? { files: input.files } : {}),
     ...(input.retry ? { retry: input.retry } : {}),
   }

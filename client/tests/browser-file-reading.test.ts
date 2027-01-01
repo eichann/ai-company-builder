@@ -53,7 +53,7 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; stopped?: boolean; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; rowText?: string; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
+async function run(more: { press: Press; stopped?: boolean; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; rowText?: string; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[]; /** What the server says of the run's steps and time. */ allowed?: { steps: number; operateMs: number } }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
@@ -77,7 +77,7 @@ async function run(more: { press: Press; stopped?: boolean; answers?: string[]; 
     ...(more.keeps ? { kept: () => more.keeps! } : {}),
     ...(more.part ? { part: async () => ({ part: { site: HOST, task: '申込みの一覧', steps: null, gives: [{ label: '件数', own: {} as never, asked: { field: 'f', value: 'v' }, shown: (v: string) => v }], reader: () => ({ item: () => ({}) as never, read: () => null }) } }) } : {}),
     api: {
-      runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }),
+      runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000, ...more.allowed } }), runContinue: async () => ({ kind: 'ok', value: {} }),
       runFinish: async (_c: string, _r: string, body: unknown) => { finished.push(body); return { kind: 'ok', value: {} } },
     } as never,
     operator: () => ({
@@ -299,6 +299,17 @@ test('a PDF is not read: it is kept by the app, the AI gets its name only, and a
 test('with nowhere to keep it a PDF is not received', async () => {
   const said = await words(await run({ press: hands(PDF), answers: [click, done] }))
   assert.doesNotMatch(said, /置きました/); assert.match(said, /受け取れませんでした/)
+})
+
+test('a row kept is getting somewhere: a screen that stays the same through them does not cut the run off', async () => {
+  const { free, steps } = BROWSER_RUN_BUDGETS.standard
+  const wait = '{"do":"wait","seconds":1}', keep = '{"do":"keep_row","words":"みほん商店","date":"2026-12-03","amount":1200}'
+  // Rows kept across the end of the free steps, on a page whose words never change.
+  const answers = [...Array<string>(free.steps - 4).fill(wait), ...Array<string>(8).fill(keep), '{"do":"done","result":"見ました","unread":[]}']
+  const r = await run({ press: () => {}, answers, items: [], keeps: keptStore().files, rowText: '2026/12/3 みほん商店 1,200円', allowed: { steps, operateMs: 720_000 } })
+  await r.got
+  // The operator's own steps (what was read is looked over after them, in another shape).
+  assert.equal(r.materials.filter(m => 'history' in (m as object)).length, answers.length)
 })
 
 test('a row\'s picture is kept beside the files when the row says what was read off it, and not otherwise', async () => {

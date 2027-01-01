@@ -1007,6 +1007,9 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
 /** Many fields at once in the preview: no slip of form, and typing them one by one there would be as much in vain. */
 const WORK_PREVIEW_NO_FILL = '下見で入れた文字は消えます。欄の一覧ができたら、計画を出してください。'
 
+/** Told with the one step a run has left before the app ends it: its answer is what remains of the run. */
+export const WORK_LAST_ASK = 'これが最後の返事です。これより後は操作できません。ここまでに読めた事とできた事を done で返してください（読めなかった見出しは unread へ）。書く作業が終わっていなければ stop で返してください（下見なら plan か stop）。'
+
 /**
  * The app's one re-ask after an answer out of its form (fixed words: the rule it broke, never the operator's own
  * text).

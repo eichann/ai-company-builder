@@ -295,7 +295,7 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
           const still = r.runningOn(host)
           return refuse('conflict', W.busy, { code: 'BROWSER_RUN_BUSY', ...(still ? { freeAt: iso(endOf(still)) } : {}) })
         }
-        return ok({ runId: id, leaseMs: BROWSER_RUN_LIMITS.leaseMs, budget, operateMs: window.operateMs, logSteps: BROWSER_RUN_LIMITS.stepsKept })
+        return ok({ runId: id, leaseMs: BROWSER_RUN_LIMITS.leaseMs, budget, steps: BROWSER_RUN_BUDGETS[budget].steps, operateMs: window.operateMs, logSteps: BROWSER_RUN_LIMITS.stepsKept })
       })
     },
 

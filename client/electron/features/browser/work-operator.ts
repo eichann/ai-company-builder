@@ -6,7 +6,7 @@ import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurfac
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, parseWorkAnswer, readHeldWrite, type PlanTimes, workMaterial, workPersonButtons, workRefusedWords, type HeldWritePage, type WorkApprovedPlan, type WorkFrame, type WorkPerson } from '../../../shared/browser-frame-writes'
 import type { WorkStopReason } from '../../../shared/browser-work-outcome'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
-import { browserRunBudget, browserRunStalled } from '../../../../shared/core/browser-run-budget'
+import { browserRunAllowance, browserRunStalled } from '../../../../shared/core/browser-run-budget'
 import type { OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { readPageValues, type SentPages } from './page-values'
 import type { AfterSendLook, FrameWriter } from './frame-writes'
@@ -237,21 +237,19 @@ export function createOperatorRuns(deps: OperatorDeps) {
     const browseRunId = (started.value as { runId?: unknown } | null)?.runId
     if (typeof browseRunId !== 'string' || !BROWSER_RUN_ID_RE.test(browseRunId)) return { kind: 'refused', words: W.failed, why: 'server-refused' }
     if (o.ran) o.ran.runId = browseRunId
-    // The run's budget is the server's choice (a Skill's approved work gets more room); an older server's answer: standard.
-    // It operates no longer than the budget allows and the server said (never past the frames run's end).
-    const answered = started.value as { budget?: unknown; operateMs?: unknown } | null
-    const budget = browserRunBudget(answered?.budget)
-    const told = typeof answered?.operateMs === 'number' && Number.isFinite(answered.operateMs) ? Math.max(0, answered.operateMs) : budget.operateMs
+    // The run's budget is the server's choice (a Skill's approved work gets more room). It operates no longer than the
+    // budget allows and the server said (never past the frames run's end), and takes no more steps than it will let go on.
+    const { budget, steps: rounds, operateMs } = browserRunAllowance(started.value)
     const startedAt = now()
-    const deadline = startedAt + Math.min(budget.operateMs, told)
+    const deadline = startedAt + operateMs
     o.onDeadline?.(deadline)
     const log = o.log ?? []
     const writer = o.writer
     // While the person answers a card (a press, 「書いてよい」) the operator takes no step, so nothing renews the run's lease:
     // kept here (`{ wait: true }`, no step) so a card shown for its ten minutes is still pressable then (whole-picture check 4,
     // item 4). An older server takes a step for it; a refusal changes nothing here (the run's next step or permit says so).
-    const leaseMs = typeof (answered as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((answered as { leaseMs: number }).leaseMs) && (answered as { leaseMs: number }).leaseMs > 0
-      ? (answered as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
+    const leaseMs = typeof (started.value as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((started.value as { leaseMs: number }).leaseMs) && (started.value as { leaseMs: number }).leaseMs > 0
+      ? (started.value as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
     let keeping = false
     /** The person is asked by the operator itself (`askPerson`): no step is taken meanwhile either. */
     let waiting = false
@@ -333,7 +331,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
           fillLost: () => writer.fillLost(), askSend: async n => { const ready = await writer.askSend(n); return { ready, told: ASK_SEND_TOLD[ready ? 'ready' : 'no'] } },
         } : { ...NO_PAGE_WRITES, acting: n => { acting = n }, halted: () => (mayHaveLeft ? 'in-doubt' : null) },
         going: {
-          current: o.current, whyNot: o.whyNot, steps: budget.steps, stalled: (step, staleLooks) => browserRunStalled(budget, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
+          current: o.current, whyNot: o.whyNot, steps: rounds, stalled: (step, staleLooks) => browserRunStalled(budget, { step, staleLooks, ranMs: now() - startedAt }), timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
         ...(o.askPerson ? { askPerson: async (q: { question: string; options: readonly string[] }) => {

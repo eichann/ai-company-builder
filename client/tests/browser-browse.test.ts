@@ -33,7 +33,7 @@ import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, OPERATOR_LINK_LINE, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot, BROWSER_BROWSE_CARD_WORDS,
 } from '../shared/browser-browse'
-import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
+import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT, WORK_LAST_ASK } from '../shared/browser-frame-writes'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
 import { BROWSER_RUN_BUDGETS, BROWSER_RUN_STALE_LOOKS } from '../../shared/core/browser-run-budget'
 import { createOperatorTrail, readBrowserOperatorTrail } from '../shared/browser-operator-trail'
@@ -541,25 +541,43 @@ test('answers that would act outside what is offered act on nothing; the operato
   assert.deepEqual([w.acted.length, w.finished.map(f => f.reason)], [0, ['bad-answer']])
 })
 
-test('past the steps a run has anyway it goes on only while the screen shows something new, up to the ceiling; the member\'s stop still ends it', async () => {
+test('past the steps a run has anyway it goes on only while it gets somewhere, up to the ceiling; the one answer left is asked for as the last', async () => {
   const { free, steps } = BROWSER_RUN_BUDGETS.standard
+  const server: Partial<World> = { start: { kind: 'ok', value: { runId: RUN, leaseMs: 120_000, steps, operateMs: 720_000 } } }
   const WAIT_ONE = '{"do":"wait","seconds":1}'
-  const asked = async (screen: (look: number) => number, over: Partial<World> = {}, signal?: AbortSignal) => {
-    const t = world({ answers: new Array(100).fill(WAIT_ONE), ...over })
+  const asked = async (screen: (look: number) => number, over: Partial<World> = {}, o: { signal?: AbortSignal; answers?: string[]; scrolled?: boolean } = {}) => {
+    const t = world({ answers: o.answers ?? new Array(100).fill(WAIT_ONE), ...server, ...over })
     let looks = 0
-    ;(t.w.window as BrowserBrowseSurface).snapshot = async () => ({ ...page(), text: `${screen(++looks)}ページ目` })
-    await t.run({ ...(signal ? { signal } : {}) })
-    return { calls: t.materials.length, reasons: t.w.finished.map(f => f.reason) }
+    const window = t.w.window as BrowserBrowseSurface
+    window.snapshot = async () => ({ ...page(), text: `${screen(++looks)}ページ目` })
+    if (o.scrolled) window.act = async () => ({ outcome: 'ok', scrolled: { result: 'moved' } })
+    await t.run({ ...(o.signal ? { signal: o.signal } : {}) })
+    const materials = t.materials as Array<{ retry?: string; roundsLeft: number }>
+    return { calls: materials.length, last: materials.at(-1)!, reasons: t.w.finished.map(f => f.reason), outcomes: t.w.finished.map(f => f.outcome) }
   }
   // A list gone through page by page: the ceiling, not the free steps.
-  assert.deepEqual(await asked(n => n), { calls: steps, reasons: ['rounds'] })
-  // Standing still, and going round between two screens: ended right past the free steps.
-  assert.deepEqual(await asked(() => 1), { calls: free.steps, reasons: ['rounds'] })
-  assert.deepEqual(await asked(n => n % 2), { calls: free.steps, reasons: ['rounds'] })
+  const through = await asked(n => n)
+  assert.deepEqual([through.calls, through.reasons], [steps, ['rounds']])
+  assert.deepEqual([through.last.retry, through.last.roundsLeft], [WORK_LAST_ASK, 0])
+  // Standing still, and going round between two screens: one last ask right past the free steps, nothing more done.
+  for (const screen of [() => 1, (n: number) => n % 2]) {
+    const stood = await asked(screen)
+    assert.deepEqual([stood.calls, stood.last.retry, stood.last.roundsLeft, stood.reasons], [free.steps + 1, WORK_LAST_ASK, 0, ['rounds']])
+  }
+  // The last ask answered with what was read: it is the run's result, not lost.
+  const kept = await asked(() => 1, {}, { answers: [...new Array(free.steps).fill(WAIT_ONE), done('途中まで読めた')] })
+  assert.deepEqual([kept.calls, kept.outcomes], [free.steps + 1, ['done']])
+  // A scroll that moves on the same way is getting somewhere, though the words stay; back and forth is not.
+  const scroll = (to: string) => JSON.stringify({ do: 'scroll', to })
+  assert.equal((await asked(() => 1, {}, { answers: new Array(100).fill(scroll('down')), scrolled: true })).calls, steps)
+  assert.equal((await asked(() => 1, {}, { answers: Array.from({ length: 100 }, (_, i) => scroll(i % 2 ? 'up' : 'down')), scrolled: true })).calls, free.steps + 1)
   // Still moving at the free steps' end, then no longer: a few looks more, and it ends.
-  assert.equal((await asked(n => Math.min(n, 30))).calls, 30 + BROWSER_RUN_STALE_LOOKS - 1)
+  assert.equal((await asked(n => Math.min(n, 30))).calls, 30 + BROWSER_RUN_STALE_LOOKS)
+  // A server from before says no steps: held to what it will let go on, and told so.
+  const old = await asked(n => n, { start: { kind: 'ok', value: { runId: RUN, leaseMs: 120_000 } } })
+  assert.deepEqual([old.calls, old.last.roundsLeft], [free.steps, 0])
   const stop = new AbortController()
-  assert.equal((await asked(n => n, { onStep: n => { if (n === 39) stop.abort() } }, stop.signal)).calls, 40)
+  assert.equal((await asked(n => n, { onStep: n => { if (n === 39) stop.abort() } }, { signal: stop.signal })).calls, 40)
 })
 
 /** The point world (an image and a viewport), whose press by position reaches the search field. */
