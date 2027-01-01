@@ -17,7 +17,7 @@ const go = JSON.stringify({ do: 'go', path: '/orders?page=1' })
 const DONE = JSON.stringify({ do: 'done', result: '見つけました', unread: [] })
 const shipped = (page: PointPage) => JSON.stringify({ state: { line: page.lines.findIndex(l => (l.cells ?? []).includes('42')) + 1, words: '出荷済み', means: 'done' }, waitingFor: [], askedBy: null })
 
-function world(answers: Array<string | ((page: PointPage) => string)> = [go, DONE, shipped], signedOut = false, timed?: { now(): number; operateMs: number; step(job: { prompt?: string; timeoutMs: number }): void }) {
+function world(answers: Array<string | ((page: PointPage) => string)> = [go, DONE, shipped], signedOut = false, timed?: { now(): number; operateMs: number; steps?: number; step(job: { prompt?: string; timeoutMs: number }): void }) {
   const { surface } = madeWindow(made, signedOut)
   const now = { met: 0, way: 'free' as 'free' | 'window-open' | 'need-login', person: false, on: true, opened: 0, closed: 0, there: false }
   const materials: string[] = [], prompts: Array<string | undefined> = [], runs: string[] = []
@@ -38,7 +38,7 @@ function world(answers: Array<string | ((page: PointPage) => string)> = [go, DON
       window: () => surface, openWindow: async () => { if (now.there) return { kind: 'open' }; now.opened++; now.there = true; return { kind: 'opened' } },
       registered: (_c, host) => host === made.host, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
       api: {
-        async runStart(_c, { host }) { runs.push(host); return { kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000, ...(timed ? { budget: 'standard', steps: 60, operateMs: timed.operateMs } : {}) } } },
+        async runStart(_c, { host }) { runs.push(host); return { kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000, ...(timed ? { budget: 'standard', steps: timed.steps ?? 60, operateMs: timed.operateMs } : {}) } } },
         async runContinue() { return { kind: 'ok', value: { leaseMs: 120_000 } } }, async runFinish() { return { kind: 'ok', value: {} } },
       },
     },
@@ -108,4 +108,13 @@ test('a search nobody is waiting for is cut well before its answer would be too 
     assert.deepEqual(pointing, [left], `asked: ${asked}`)
   }
   assert.ok(LOOK_SEARCH_MS <= LOOK_FRESH_MS - 2 * 60_000, 'room to open the window, answer and send')
+})
+
+test('a search nobody waits for that runs out of time or of steps is a search that read nothing, not one to try the next minute', async () => {
+  for (const [why, operateMs, steps] of [['time', 60_000, 60], ['steps', BROWSER_RUN_BUDGETS.standard.operateMs, 1]] as const) {
+    let clock = 0
+    const w = world([() => { if (why === 'time') clock = operateMs + 1; return go }, go, go], false, { now: () => clock, operateMs, steps, step: () => {} })
+    assert.deepEqual(await w.ask(), { kind: 'unsure' }, why)
+    assert.equal(w.runs.length, 1)
+  }
 })

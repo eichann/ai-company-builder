@@ -427,7 +427,10 @@ describe('探して読む催促：相手は、見に行くたびの名前から�
     expect(posted).toHaveLength(1)
     expect(svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:moved:0.2`))
       .toBe('「北浜精機さまの契約の申請」：kashiwagiさんの連絡先が、前と変わりました。11月26日 10時以降に、新しい連絡先へ送ります。送らないときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してください。')
-    expect(told.filter(t => (t as { what?: string }).what === 'moved')).toHaveLength(1)
+    hour(6)
+    await see(id, on('kashiwagi'))
+    // Every telling asked for, not only the ones a notice's key would keep.
+    expect((told as Array<{ of: string; what?: string }>).filter(t => t.of === 'to').map(t => t.what)).toEqual(['next', 'sent', 'moved'])
     hour(25)
     expect(await see(id, on('kashiwagi'))).toMatchObject({ is: 'sends' })
     expect(posted.map(x => x.destination)).toEqual(['place-of-u-kashiwagi', 'place-of-other'])

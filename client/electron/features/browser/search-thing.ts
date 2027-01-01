@@ -31,6 +31,8 @@ export interface SearchAsk {
   signal: AbortSignal
 }
 
+/** Ends of a run that had its time or its steps and found nothing: a search was made, whatever refused words it came back with. */
+const CUT_SHORT: ReadonlySet<string> = new Set(['timeout', 'rounds'])
 /** The one step that points has this long. */
 const POINT_MS = 90_000
 const PERSON_CHECK_MS = 500
@@ -106,6 +108,7 @@ export function createThingSearch(deps: ThingSearchDeps) {
           hints.set(key, address)
           while (hints.size > HINTS) hints.delete(hints.keys().next().value!)
         }
+        if (!asked && reason !== undefined && CUT_SHORT.has(reason)) return read
         // Refused before it could look (no window, the server's no): another time may do.
         return read.kind === 'unsure' && got.kind === 'refused' && got.words !== '' ? not('busy') : read
       } finally {

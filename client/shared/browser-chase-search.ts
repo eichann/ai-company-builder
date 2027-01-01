@@ -8,8 +8,6 @@
  * - the state's words are letters of the pointed line; a name is all the words of a cell or a `dl`'s value, or the whole
  *   value after its heading: one that the page's elements do not hold whole is nobody (`PointLine.wholes`);
  * - a pointed line with another number written the same way is another thing's;
- * - where another thing is listed on the page (another number under the same words, or in the same column), a person on a
- *   line without the number is nobody: a page of one thing is read as it is;
  * - anything else is 「分からない」, which sends nothing and ends nothing: never 「not found」.
  * Which of two states is the thing's, and whether a person named is still to act, is the AI's judgment.
  *
@@ -55,22 +53,6 @@ const NUMBER = /^(?=.*[0-9])[A-Za-z0-9#][A-Za-z0-9_./#-]{0,39}$/
 export const isChaseNumber = (s: string): boolean => NUMBER.test(s)
 
 /**
- * Where each number written like the thing's stands: its column in a row and the words that lead to it, figures aside. The
- * words: those before it; of a row of two, the cell naming the value; of a line holding nothing else, the line above.
- */
-const standing = (page: PointPage, number: string) => page.lines.flatMap((line, i) => (line.cells ?? [line.text]).flatMap((cell, column) => {
-  const text = bare(cell)
-  const named = line.cells ? (line.cells.length === 2 && column === 1 ? line.cells[0]! : '') : (page.lines[i - 1]?.text ?? '')
-  return likeKey(text, number).map(n => ({ n, at: [line.cells ? column : '', line.cells || text === n ? bare(named) : '', text.slice(0, text.indexOf(n)).replace(/\d+/g, '0').trim()].join('\n') }))
-}))
-/** Whether the page lists another thing beside this one: a number merely named elsewhere (an earlier application's, a figure) does not stand where this one's does. */
-function listsAnother(page: PointPage, number: string): boolean {
-  const all = standing(page, number)
-  const mine = new Set(all.filter(x => x.n === number).map(x => x.at))
-  return all.some(x => x.n !== number && mine.has(x.at))
-}
-
-/**
  * The pointed words as the app's line has them, or null: not on it. `whole` (a name): a value the page holds whole, or the
  * whole value after its heading — a surname cut out of a full name would be another member. A line with another number written like
  * the thing's is some other thing's.
@@ -82,7 +64,6 @@ function onLine(page: PointPage, at: unknown, number: string, whole: boolean): s
   const words = bare(said(a!.words))
   if (words === '') return null
   if (!whole) return bare(line.text).includes(words) ? words : null
-  if (!names(line.text, number) && listsAnother(page, number)) return null
   return line.wholes.some(({ text, headed }) => {
     const all = bare(text), value = all.replace(/^[^:]{1,40}: ?/, '')
     return value === words ? !headed || value !== all : !headed && all === words

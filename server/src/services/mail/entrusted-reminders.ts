@@ -314,11 +314,14 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     return { turns: taken, others, moved }
   }
 
-  /** The member is told of each one a searched page waits for before anything leaves to them: once for each turn of theirs. */
-  function announce(companyId: string, r: EntrustedReminderRow, c: ReminderContent, turns: ReminderPerson[], moved: ReadonlySet<string>): void {
+  /** Which turn of theirs each one is in, as kept: one whose number moves on began anew. */
+  const turnsBefore = (companyId: string, id: string) => new Map(repo(companyId).people(id).map(p => [p.member, p.turnNo]))
+
+  /** The member is told of each one a searched page waits for before anything leaves to them: once, by the look that begins their turn. */
+  function announce(companyId: string, r: EntrustedReminderRow, c: ReminderContent, turns: ReminderPerson[], before: ReadonlyMap<string, number>, moved: ReadonlySet<string>): void {
     for (const at of turns) {
       const p = repo(companyId).people(r.id).find(x => x.step === at.step && x.member === at.member)
-      if (!p || !p.since || p.quietAt !== null || reachedSends(companyId, r.id, p.member).length >= c.texts.length) continue
+      if (!p || !p.since || p.turnNo === before.get(p.member) || p.quietAt !== null || reachedSends(companyId, r.id, p.member).length >= c.texts.length) continue
       tell(companyId, r.userId, r.id, { of: 'to', what: moved.has(p.member) ? 'moved' : 'next', member: p.member, name: p.name, n: p.turnNo })
     }
   }
@@ -342,6 +345,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     let turns = v.is === 'waiting' ? v.turns : null
     let others = v.is === 'waiting' ? v.others : null
     let moved: ReadonlySet<string> = new Set()
+    const before = turnsBefore(companyId, id)
     if (turns && searched) {
       const admitted = admit(companyId, id, turns, look)
       turns = admitted.turns
@@ -352,7 +356,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       // The first step at the first sight of anybody's turn: it was theirs when it was entrusted. Any later one began just now, as far as is known.
       const first = repo(companyId).people(id).every(p => p.since === null)
       repo(companyId).seeTurns(id, turns.map(p => ({ ...p, since: first && p.step === 0 && !searched ? r.entrustedAt : look.startedAt })))
-      if (searched) announce(companyId, r, content, turns, moved)
+      if (searched) announce(companyId, r, content, turns, before, moved)
     } else repo(companyId).turnsUnread(id)
     const stays = v.is === 'hold' ? v.why : v.hold ?? (turns?.length === 0 ? others : null)
     if (stays !== null || !turns || !round) {
