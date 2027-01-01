@@ -237,10 +237,12 @@ beforeAll(async () => {
   expect((await works().setRoute(owner, BUSINESS, 'reply', { responsibleUserId: 'owc-holder', enabled: true })).ok).toBe(true)
 })
 
-let minute = 0
+// Each test runs an hour after the last, all later than what the setup wrote on the real clock.
+const AFTER_SETUP = Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)
+let hour = 0
 beforeEach(() => {
   fake.reset()
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2027, 0, 1, 0, 0, 0) + ++minute * 3_600_000 })
+  vi.useFakeTimers({ toFake: ['Date'], now: AFTER_SETUP + ++hour * 3_600_000 })
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
 
