@@ -335,6 +335,18 @@ describe('探して読む催促：相手は、見に行くたびの名前から�
     expect(posted).toEqual([])
   })
 
+  it.each([
+    ['番が外れた', async (id: string) => { hour(1); await see(id, on('morishita')) }],
+    ['返事をくれた', async (id: string) => { hour(2); await see(id, on('kashiwagi')); svc.heard(CO, 'talk', 'place-of-u-kashiwagi') }],
+  ])('%s人の知らせを後で読んでも、これから送るとは言わない', async (_, then) => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    await then(id)
+    const words = svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:next:0.1`)
+    expect(words).toContain('催促の相手にしました')
+    expect(words).not.toContain('以降に送ります')
+  })
+
   it('本人に知らせを残せなければ、相手は覚えず、何も送らない', async () => {
     const id = await made(plan)
     tellThrows = () => true

@@ -468,8 +468,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         }
         if (!p || p.turnNo < n) return null
         const c = reminderContentOf(r.content)
-        // The time is of the turn it was told for; of an earlier one it is not known any more.
-        const at = c && r.endedAt === null && p.turnNo === n && p.since ? firstSendAt(repo(who.companyId).rounds(id), p.since, c.waitHours) : undefined
+        // A time is said only while one may still leave to them in the turn it was told for; else what was done, alone.
+        const due = c && r.endedAt === null && p.turnNo === n && p.turn !== 'off' && p.quietAt === null && reachedSends(who.companyId, id, person).length < c.texts.length
+        const at = c && due && p.since ? firstSendAt(repo(who.companyId).rounds(id), p.since, c.waitHours) : undefined
         return reminderNoticeText({ of: 'to', what: 'next', member: person, name, n, ...(at === undefined ? {} : { at: at === null || !c ? null : companyNow(Date.parse(at), c.timeZone) }) }, title)
       }
       if (person !== undefined) {
