@@ -582,12 +582,15 @@ export interface PageMarks {
   lists: Array<{ at: number[]; items: MarkedItem[] | null }>
 }
 
+/** `unit`: all the words of a cell or of a `dl`'s value. `block`: all the words of a block of its own. null: a part, or not known. */
+export type PlaceWhole = 'unit' | 'block' | null
+
 /** The page's words as drawn (`BROWSER_POINT_SCRIPT`); outside text. */
 export interface BrowserPageWords {
   /** What belongs together, as the page's own elements say it (absent: not asked). Beside `lines`, which stay as they are. */
   marks?: PageMarks
   /** `row`: a table's row, its places the cells in order (an empty one is ''); else what is drawn side by side. */
-  lines: Array<{ row: boolean; places: string[] }>
+  lines: Array<{ row: boolean; places: string[]; /** Beside `places`; absent: none is known to be whole. */ whole?: PlaceWhole[] }>
   truncated: boolean
   /** A frame of the same site is shown, whose words are not here. */
   frames: boolean

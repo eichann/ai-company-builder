@@ -13,7 +13,7 @@
  * No site word and no business word. Pure.
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
-import { OPERATOR_OUTSIDE_LINE, dateFieldValue, type BrowserPageWords, type MarkedItem, type PageMarks, type MarkedRow } from './browser-browse'
+import { OPERATOR_OUTSIDE_LINE, dateFieldValue, type BrowserPageWords, type MarkedItem, type PageMarks, type MarkedRow, type PlaceWhole } from './browser-browse'
 
 export const BROWSER_POINT_LIMITS = Object.freeze({ code: 32, digits: 15, evidence: 200 })
 const L = BROWSER_POINT_LIMITS
@@ -53,6 +53,8 @@ export type PointValue =
  * chosen is not what is: a select, radio, tick box or option gives only the chosen one's words, as a place of its own; a
  * button, tab, menu and text field give nothing, but for a button in a table's heading (press to sort): its words head the
  * column, and stand in ‹ › as a link's do.
+ * `whole`, beside a line's places: which of them an element of the page holds as one value (`PlaceWhole`), for what may not be
+ * cut out of a longer one. A line break, another block or anything left out beside the words takes it away.
  * `marks`: which words are one table's rows and columns, and one `dl`'s headings and what is said of them, off the elements
  * themselves and never off where they are drawn. A table is laid out among the rows the page draws, with merged cells in every
  * place they reach over; none of its rows is given when one is not whole: a cell that reaches past its last row, columns that do
@@ -77,8 +79,9 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
   const tables = new Map()
   const lists = new Map()
   let part = null
+  let lost = 0
   // What the lines leave out without a word is told to the cell and the item it is in.
-  const lose = cell => { if (cell) cell.more = true; if (part) part.more = true }
+  const lose = cell => { lost++; if (cell) cell.more = true; if (part) part.more = true }
   let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity, boxes = []
   const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { boxes.push(box); top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
   const flush = cell => {
@@ -87,7 +90,7 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
       const place = { text, cell, top, bottom, line: 0, boxes }
       places.push(place)
       if (cell) cell.places.push(place)
-      if (part) part.places.push(place)
+      if (part) { part.places.push(place); if (!part.term) place.of = part }
       size += text.length + 1
     } else if (text) lose(cell)
     run = ''
@@ -147,6 +150,7 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
       if (!isRow && !isCell && (display === 'contents' || display.startsWith('inline'))) { walk(node, row, cell, linked); continue }
       flush(cell)
       const around = part
+      const first = places.length, lostBefore = lost
       if (list) {
         part = { term: tag === 'DT', places: [], more: false }
         lists.get(list).parts.push(part)
@@ -169,9 +173,15 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
       } else walk(node, row, cell, linked)
       flush(cell)
       part = around
+      if (places.length === first + 1 && lost === lostBefore) places[first].block = true
     }
   }
   if (document.body) { walk(document.body, null, null, false); flush(null) }
+  const wholeOf = p => {
+    const held = p.cell || p.of
+    if (held) return held.places.length === 1 && !held.more ? 'unit' : null
+    return p.block ? 'block' : null
+  }
   const rowOf = p => (p.cell && p.cell.row.data && p.cell.row.cells.every(c => c.places.length <= BLOCKS) ? p.cell.row : null)
   const loose = places.filter(p => !rowOf(p))
   loose.forEach((p, i) => { p.line = i })
@@ -189,11 +199,12 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
   const on = (line, p) => boxesOf.set(line, (boxesOf.get(line) || []).concat(p.boxes))
   for (const p of places) {
     const row = rowOf(p)
-    if (row) { if (!lines.has(row)) lines.set(row, { row: true, places: row.cells.map(c => c.places.map(x => x.text).join(' ')) }); on(row, p); continue }
+    if (row) { if (!lines.has(row)) lines.set(row, { row: true, places: row.cells.map(c => c.places.map(x => x.text).join(' ')), whole: row.cells.map(c => (c.more ? null : 'unit')) }); on(row, p); continue }
     const first = lineOf(p)
     on(first, p)
-    if (lines.has(first)) lines.get(first).places.push(p.text)
-    else lines.set(first, { row: false, places: [p.text] })
+    if (!lines.has(first)) lines.set(first, { row: false, places: [], whole: [] })
+    lines.get(first).places.push(p.text)
+    lines.get(first).whole.push(wholeOf(p))
   }
   // A cell's pictures (an icon for a state): the words the page keeps for each, '' for none. A cell without any words may also
   // have one drawn by the page's style alone, so that it is never taken for an empty one.
@@ -314,10 +325,11 @@ export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
     if (!ok || v.lines!.reduce((n, l) => n + l.places.join('').length, 0) > 60_000) return null
     const marks = v.marks === undefined ? undefined : readMarks(v.marks, v.lines!.length)
     if (marks === null) return null
-    return { lines: v.lines!.map(l => ({ row: l.row === true, places: [...l.places] })), truncated: v.truncated !== false, frames: v.frames !== false, ...(marks ? { marks } : {}) }
+    return { lines: v.lines!.map(l => ({ row: l.row === true, places: [...l.places], ...(Array.isArray(l.whole) ? { whole: l.places.map((_, i) => readWhole(l.whole![i])) } : {}) })), truncated: v.truncated !== false, frames: v.frames !== false, ...(marks ? { marks } : {}) }
   } catch { return null }
 }
 
+const readWhole = (v: unknown): PlaceWhole => (v === 'unit' || v === 'block' ? v : null)
 const FROM: ReadonlySet<unknown> = new Set(['own', 'left', 'above'])
 /** The marks as the script gives them, or null when anything of them is in another shape. */
 function readMarks(v: unknown, lines: number): PageMarks | null {
@@ -345,13 +357,20 @@ export const CELLS = ' | '
 /** The marks a link's words are shown between. */
 export const LINK_MARKS = /[‹›]/g
 /** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null; `at`: its place in `BrowserPageWords.lines`. */
-export interface PointLine { text: string; cells: string[] | null; at: number; /** `text` before it was put in one form to be compared. */ raw: string }
+export interface PointLine { text: string; cells: string[] | null; at: number; /** What the page's elements hold whole here; `headed`: only as the value after its heading. */ wholes: Array<{ text: string; headed: boolean }>; /** `text` before it was put in one form to be compared. */ raw: string }
 /** `truncated`: more was there than is held. `marks`: `BrowserPageWords.marks`, with these lines' own places; never the AI's. */
 export interface PointPage { lines: PointLine[]; truncated: boolean; marks?: PageMarks }
 export function pointPage(words: Pick<BrowserPageWords, 'lines' | 'truncated' | 'marks'>): PointPage {
   const lines = words.lines.map((l, at) => {
     const places = l.places.map(said)
-    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null, at, raw: l.places.join(CELLS) }
+    // A block's words by themselves say nothing of where they end (the next block may be the rest of a name): only after a
+    // heading, and with nothing beside them.
+    const alone = places.filter(p => p !== '').length === 1
+    const wholes = places.flatMap((text, i) => {
+      const is = l.whole?.[i]
+      return is === 'unit' || (is === 'block' && alone) ? [{ text, headed: is === 'block' }] : []
+    })
+    return { wholes, text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null, at, raw: l.places.join(CELLS) }
   })
   const kept = lines.flatMap((l, i) => (l.text.replace(/[ |]/g, '') !== '' ? [i] : []))
   const place = new Map(kept.map((line, i) => [line, i]))
