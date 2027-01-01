@@ -142,7 +142,7 @@ void test('many fields filled in one answer end the press before like any other 
     win: w.window.browse, writes: NO_PAGE_WRITES, record: { trail, log: [] },
     operator: { toolset: 'bulk', ask: async () => ({ ok: true, text: answers.shift()! }) },
     task: { host: 'op.test', items: 0, values: [], material: () => null, read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: true, domain: 'op.test' }) },
-    going: { current: () => true, whyNot: () => 'context-changed', nextStep: async () => null, nextField: async () => null, steps: 3, timeLeft: () => 60_000, signal: go() },
+    going: { current: () => true, whyNot: () => 'context-changed', nextStep: async () => null, nextField: async () => null, steps: 3, stalled: () => false, timeLeft: () => 60_000, signal: go() },
   })
   const steps = w.told.filter(t => /^(over|press|end)/.test(t))
   assert.deepEqual(trail.view().steps.map(s => [s.action, s.fill?.names.length]), [['click', undefined], ['fill', 2], ['wait', undefined]])

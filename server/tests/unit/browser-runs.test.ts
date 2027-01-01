@@ -413,6 +413,8 @@ describe('the run log: what was done, never with what', () => {
     const r = value(start(alice))
     // The app learns both here; an older server says neither, and gets at most `steps` and no count.
     expect(r.logSteps).toBe(BROWSER_RUN_LIMITS.stepsKept)
+    // The steps it will let go on: the app tells its operator no more than these.
+    expect((r as { steps?: number }).steps).toBe(BROWSER_RUN_BUDGETS.standard.steps)
     for (const stepsLeftOut of [0, -1, 1.5, '12', null]) {
       expect(refusal(runs.finish(alice, r.runId, { outcome: 'done', steps: full, stepsLeftOut }))).toBe('bad-request:BROWSER_BAD_RUN')
     }

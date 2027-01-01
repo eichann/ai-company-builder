@@ -236,7 +236,7 @@ test('an answer out of form does nothing and is asked again with the app\'s fixe
   }
 
   // Out of form at the last of the run's steps: no re-ask past the budget — the run ends on the slip, named, not on rounds.
-  const steps = BROWSER_RUN_BUDGETS.standard.steps
+  const steps = BROWSER_RUN_BUDGETS.standard.free.steps
   const last = workWorld({ answers: [...new Array(steps - 1).fill('{"do":"wait","seconds":1}'), 'nope'], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
   await last.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   assert.equal(last.w.materials.length, steps)
@@ -1785,7 +1785,7 @@ test('the work goes as far as the server\'s budget: a Skill\'s 60 steps when it 
       runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000, ...(budget ? { budget } : {}) } }),
     })
     const said = await plain.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-    assert.equal(workSteps(plain.w.calls), BROWSER_RUN_BUDGETS.standard.steps, String(budget))
+    assert.equal(workSteps(plain.w.calls), BROWSER_RUN_BUDGETS.standard.free.steps, String(budget))
     assert.equal(said.startsWith(W.done), false)
     assert.match(plain.w.calls.filter(c => c.startsWith('runFinish')).pop() ?? '', /"reason":"rounds"/)
   }
