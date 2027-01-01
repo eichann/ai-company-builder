@@ -147,4 +147,6 @@ export interface BrowserSkillSource {
    * `BROWSER_SKILL_STEPS_LIMITS.fileBytes`); a file not there is left out. Null when that version cannot be read.
    */
   stepFiles(companyId: string, content: Pick<BrowserSkillContent, 'path' | 'files'>): Promise<BrowserSkillStepFile[] | null>
+  /** `browser.yaml`'s text at exactly the folder version `content.files` names. Null when it cannot be read. */
+  declarationAt(companyId: string, content: Pick<BrowserSkillContent, 'path' | 'files'>): Promise<string | null>
 }

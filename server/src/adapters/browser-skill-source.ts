@@ -284,6 +284,24 @@ export function browserSkillSource(deps: { companyData: CompanyDataSource; hasCo
       }
     },
 
+    async declarationAt(companyId, content) {
+      const place = placeOf(companyId, content.path)
+      if (!place) return null
+      if (content.files.startsWith('git:')) {
+        const tree = content.files.slice(4)
+        const git = await repoOf(companyId)
+        if (!git || !OBJECT_RE.test(tree)) return null
+        const blob = await entryOf(git.repo, tree, BROWSER_SKILL_FILE, 'blob')
+        return blob ? blobText(git.repo, blob) : null
+      }
+      if (!content.files.startsWith('shelf:') || deps.hasCompanyFolder(companyId)) return null
+      const department = shelfDepartment(companyId, place.department)
+      if (department === undefined) return null
+      const row = deps.companyData.forCompany(companyId).skillShelf.itemAt('skill', department?.id ?? null, place.name)
+      const stored = row ? shelfDeclaration(companyId, row.id, content.files.slice(6)) : null
+      return stored === null ? null : declarationText(stored)
+    },
+
     async stepFiles(companyId, content) {
       const place = placeOf(companyId, content.path)
       if (!place) return null

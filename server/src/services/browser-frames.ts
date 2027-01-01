@@ -194,6 +194,7 @@ export const BROWSER_FRAME_WORDS = {
   confirmTooEarly: 'まだ送られるかもしれないため、少し待ってから確かめてください',
   confirmDone: 'この書き込みについては、もう答えてあります',
   stepOnly: 'ここへの送信は会社の手順で行うものなので、この相談からは送れません。その仕事の画面で、手順を始めてから頼んでください',
+  stepUnread: '会社の手順で使う Skill が今は読めないため、この相談からは送れません。少し待ってからもう一度頼むか、管理者に相談してください',
   sentBefore: 'この件はもう送っているか、届いたか分からないため、二重に届かないように送りません。サイトで届いているか確かめてください。届いていないときは、この件を送る前に戻すボタンがあれば押してから、もう一度頼んでください。ボタンがなければ、ACB からはまだ送り直せません',
   inDoubt: '前にこの送り先へ送った書き込みの結果が分からないままです。済んでいたかどうかを答えてから、もう一度頼んでください',
   promiseBroken: 'この書き込みは、この作業で約束した値と違うので送りません',
@@ -654,19 +655,23 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
   /**
    * The business steps' own sends (step-sends.ts), read before a transaction: what a run of this consultation is refused
    * for. A company Skill: that another step names it. A one-off plan or a draft: that it may write where such a Skill
-   * writes and the consultation's own step does not.
+   * writes and the consultation's own step does not — or, when where that is cannot be known, anywhere the own step
+   * does not write.
    */
   async function stepOnlyOf(member: Member, conversationId: string | null) {
     const { own, others } = deps.sendRules?.stepSkills(member, conversationId) ?? { own: [], others: [] }
     const theirs = others.length > 0 ? await deps.skills.declaredWrites(member.companyId, others) : []
-    const mine = theirs.length > 0 && own.length > 0 ? await deps.skills.declaredWrites(member.companyId, own) : []
+    const mine = (theirs === null || theirs.length > 0) && own.length > 0 ? await deps.skills.declaredWrites(member.companyId, own) ?? [] : []
     type Write = Parameters<typeof browserFramesMayMeet>[0]
     // A letter's case or a trailing `/` sends to the same place on many sites: asked without them, as this only refuses.
     const plain = (w: Write): Write => ({ ...w, path: w.path.replace(/\/+$/, '').toLowerCase() })
-    return (run: { source: string; skill: string | null; host: string }, writes: readonly Write[]): boolean => {
-      if (run.source === 'skill') return others.includes(parseBrowserSkillPath(run.skill as string)?.name ?? '')
-      const meets = (declared: typeof theirs, write: (typeof writes)[number]) => declared.some(d => d.domain === run.host && d.writes.some(o => browserFramesMayMeet(plain(write), plain(o))))
-      return writes.some(w => meets(theirs, w) && !meets(mine, w))
+    const no = (words: string, code: string) => refuse('conflict', words, { code })
+    return (run: { source: string; skill: string | null; host: string }, writes: readonly Write[]): Refusal | null => {
+      if (run.source === 'skill') return others.includes(parseBrowserSkillPath(run.skill as string)?.name ?? '') ? no(W.stepOnly, 'BROWSER_SKILL_STEP_ONLY') : null
+      const meets = (declared: typeof mine, write: (typeof writes)[number]) => declared.some(d => d.domain === run.host && d.writes.some(o => browserFramesMayMeet(plain(write), plain(o))))
+      const notMine = writes.filter(w => !meets(mine, w))
+      if (theirs === null) return notMine.length > 0 ? no(W.stepUnread, 'BROWSER_SKILL_STEP_UNREAD') : null
+      return notMine.some(w => meets(theirs, w)) ? no(W.stepOnly, 'BROWSER_SKILL_STEP_ONLY') : null
     }
   }
 
@@ -931,9 +936,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
         }
         // A test run sends nothing, so it is asked for from anywhere.
-        if (!trial && stepOnly(f, f.writes)) {
-          return refuse('conflict', W.stepOnly, { code: 'BROWSER_SKILL_STEP_ONLY' })
-        }
+        const closed = trial ? null : stepOnly(f, f.writes)
+        if (closed) return closed
         const now = clock.nowMs()
         const r = repo(member.companyId)
         // At most one waiting run per member (a partial unique index too): the older card is replaced, its domain freed.
@@ -1094,9 +1098,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         // Once per record, step and destination, whoever sends (another work's: this run's own count is its frame's `max`).
         // Here, beside the ledger row's insert, so two works cannot both pass. Nothing is taken and the run goes on.
         // Asked again here: a step may have come to name the Skill, or its destination, after the run started.
-        if (stepOnly(run, [{ ...frame, fields: JSON.parse(frame.fields) as Record<string, string> }])) {
-          return refuse('conflict', W.stepOnly, { code: 'BROWSER_SKILL_STEP_ONLY' })
-        }
+        const closed = stepOnly(run, [{ ...frame, fields: JSON.parse(frame.fields) as Record<string, string> }])
+        if (closed) return closed
         if (deps.sendRules?.sentBefore(member, run, target, application?.id ?? null)) return refuse('conflict', W.sentBefore, { code: 'BROWSER_ALREADY_SENT' })
         // The run's promise (agent-browser.md "The run's promise"): with one, every permit carries its check and the write
         // keeps it — a bound field with another value or missing is never permitted; anything not in it yet is asked of

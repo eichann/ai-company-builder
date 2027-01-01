@@ -513,16 +513,28 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     },
 
     /**
-     * Where the company's Skills of these names say they write, as the server reads them now — whoever may use them and
-     * approved or not: asked only to refuse a send (services/plugins/step-sends.ts), and never answered to a caller.
+     * Where the company's Skills of these names say they write — as they stand now, and as last approved where that
+     * differs (a broken or edited `browser.yaml` does not move where the company's procedure sends) — whoever may use
+     * them: asked only to refuse a send, and never answered to a caller. Null when that cannot be known now.
      */
-    async declaredWrites(companyId: string, names: readonly string[]): Promise<Array<{ domain: string; writes: readonly BrowserSkillWrite[] }>> {
+    async declaredWrites(companyId: string, names: readonly string[]): Promise<Array<{ domain: string; writes: readonly BrowserSkillWrite[] }> | null> {
       const declared: Array<{ domain: string; writes: readonly BrowserSkillWrite[] }> = []
       for (const name of names) {
-        for (const path of (await deps.source.withName(companyId, name)).paths) {
+        const found = await deps.source.withName(companyId, name)
+        if (!found.complete) return null
+        for (const path of found.paths) {
           const place = parseBrowserSkillPath(path)
-          const read = place?.name === name ? await readJudged(companyId, place) : null
-          if (read?.declaration) declared.push({ domain: read.declaration.domain, writes: read.declaration.writes })
+          if (place?.name !== name) continue
+          const now = await readJudged(companyId, place)
+          if (now?.declaration) declared.push({ domain: now.declaration.domain, writes: now.declaration.writes })
+          const approval = repo(companyId).latest(place.path)
+          if (!approval || approval.declarationHash === now?.hash) continue
+          const files = approvedFilesOf(approval)
+          const text = files === null ? null : await deps.source.declarationAt(companyId, { path: place.path, files })
+          if (text === null || `sha256:${deps.sha256(text)}` !== approval.declarationHash) return null
+          const approved = parseBrowserSkillDeclaration(text)
+          if (!approved.ok) return null
+          declared.push({ domain: approved.declaration.domain, writes: approved.declaration.writes })
         }
       }
       return declared

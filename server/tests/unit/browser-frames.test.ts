@@ -77,6 +77,7 @@ const source: BrowserSkillSource = {
   pushed: async () => [],
   shelfLanded: async () => null,
   // Each folder version's step files, as `put` wrote them (null: that version cannot be read).
+  declarationAt: async () => null,
   stepFiles: async (_companyId, content) => (content.files in stepFiles ? stepFiles[content.files] : null),
 }
 /** The step files of each folder version (`SKILL.md` holds the text `put` was given). */

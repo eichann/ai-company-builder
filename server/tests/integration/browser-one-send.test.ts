@@ -9,7 +9,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, rmSync, writeFileSync, renameSync } from 'fs'
 import { randomBytes } from 'crypto'
 import { dirname, join } from 'path'
 import { Hono } from 'hono'
@@ -167,6 +167,7 @@ beforeAll(async () => {
   // The company repository with the Skills, as a push would leave it.
   const git = (args: string[], cwd: string) => execFileSync('git', args, { cwd, stdio: 'pipe' })
   const bare = join(process.env.REPOS_DIR!, `${CO}.git`), clone = join(work, 'clone')
+  companyClone = clone
   git(['init', '-q', '--bare', '--initial-branch=main', bare], work)
   git(['init', '-q', '--initial-branch=main', clone], work)
   for (const name of [SKILL, OTHER_SKILL, MANY_SKILL, PRESS_SKILL]) {
@@ -258,6 +259,15 @@ const run = async (user: string, conversationId: string, skill = SKILL): Promise
   const r = await start(user, conversationId, skill)
   expect(typeof r, String(r)).toBe('object')
   return r as Run
+}
+let companyClone = ''
+/** A file changed in the company repository, as a push that approves nothing would leave it. */
+function commit(file: string, text: string) {
+  const git = (args: string[]) => execFileSync('git', args, { cwd: companyClone, stdio: 'pipe' })
+  writeFileSync(join(companyClone, file), text)
+  git(['add', '-A'])
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--no-verify', '-m', 'change'])
+  git(['push', '-q', join(process.env.REPOS_DIR!, `${CO}.git`), 'HEAD:main'])
 }
 const plan = (path: string) => ({ plan: { domain: HOST, writes: [{ method: 'POST', path, max: 1 }] } })
 /** A list's row as the app sends it: its digests drafted under the list's `origin`, pressed by the member, admitted to the run. */
@@ -403,6 +413,29 @@ describe('one record, one step, one destination: one work sends', () => {
     expect(await work(mori, b)).toBe('BROWSER_ALREADY_SENT')
   })
 
+  it.each([[0, 'BROWSER_ALREADY_SENT'], [60_000, 'ok']] as const)('no report ever comes (the app closed): a move %d ms after the permit, then the old run closed far later, gives %s', async (wait, then) => {
+    const id = record(), a = await begun(sato, id), b = await begun(mori, id)
+    await act(id, 'start_sending', 'ai')
+    expect((await (await run(sato.userId, a)).send()).code).toBe('ok')
+    later(wait)
+    await act(id, 'not_arrived', 'person')
+    // Past the run's own time: the next start closes it, and only then writes down that nobody answered.
+    later(41 * 60_000)
+    expect(await work(mori, b)).toBe(then)
+  })
+
+  it('a step whose plugin is turned off sends as before, also from its consultation', async () => {
+    const boss = member('os-owner', 'owner')
+    const id = record(), a = await begun(sato, id)
+    expect(await work(sato, a)).toBe('ok')
+    expect((await services.plugins.setEnabled(boss, PLUGIN, { enabled: false })).ok).toBe(true)
+    try {
+      expect(await work(sato, a)).toBe('ok')
+    } finally {
+      expect((await services.plugins.setEnabled(boss, PLUGIN, { enabled: true })).ok).toBe(true)
+    }
+  })
+
   it.each([['to another state', 'start_sending'], ['within the step\'s state', 'memo']])('a person\'s move %s is no move back', async (_name, action) => {
     const id = record(), a = await begun(sato, id), b = await begun(mori, id)
     expect(await work(sato, a)).toBe('ok')
@@ -471,6 +504,27 @@ describe('a Skill a step names sends only from that step\'s consultation', () =>
     for (const path of ['/requests', '/Requests/', '/requests/7/file']) {
       expect(await start(sato.userId, 'conv-ordinary', null, plan(path)), path).toBe('BROWSER_SKILL_STEP_ONLY')
       expect(await start(sato.userId, undefined, null, plan(path)), path).toBe('BROWSER_SKILL_STEP_ONLY')
+    }
+    await (await start(sato.userId, 'conv-ordinary', null, plan('/comments')) as Run).end()
+  })
+
+  it.each([['is broken', ': not yaml [', []], ['waits for approval with another path', PRESS_YAML.replace('/orders', '/orders-new'), ['/orders-new']]] as const)(
+    'while a step Skill\'s browser.yaml %s, closes where the approved one writes', async (_name, yaml, also) => {
+      commit(`.claude/skills/${PRESS_SKILL}/browser.yaml`, yaml)
+      try {
+        for (const path of ['/orders', ...also]) expect(await start(sato.userId, 'conv-ordinary', null, plan(path)), path).toBe('BROWSER_SKILL_STEP_ONLY')
+      } finally {
+        commit(`.claude/skills/${PRESS_SKILL}/browser.yaml`, PRESS_YAML)
+      }
+    })
+
+  it('while the company\'s Skills cannot be read, a one-off plan writes nowhere', async () => {
+    const bare = join(process.env.REPOS_DIR!, `${CO}.git`)
+    renameSync(bare, `${bare}.away`)
+    try {
+      expect(await start(sato.userId, 'conv-ordinary', null, plan('/comments'))).toBe('BROWSER_SKILL_STEP_UNREAD')
+    } finally {
+      renameSync(`${bare}.away`, bare)
     }
     await (await start(sato.userId, 'conv-ordinary', null, plan('/comments')) as Run).end()
   })
