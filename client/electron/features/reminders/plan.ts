@@ -4,12 +4,16 @@
 import { addBusinessDays, isBusinessDay } from '../../../../shared/core/business-days'
 import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason, type ReminderTime } from '../../../../shared/core/entrusted-reminders'
 import type { SeenRouteStep } from '../../../shared/browser-seen-route'
-import { mayStillGo, type ReminderChange, type ReminderOffer, type ReminderOnRecord, type ReminderRow, type ReminderSendState, type ReminderStepShown } from '../../../shared/reminder-views'
+import { mayStillGo, type ReminderChange, type ReminderNeed, type ReminderOffer, type ReminderOnRecord, type ReminderRow, type ReminderSendState, type ReminderStepShown } from '../../../shared/reminder-views'
 
 /** The plan as the server takes it (`POST …/entrusted-reminders-preview`). */
 export interface PlanStep { number: number | null; name: string; asks: 'all' | 'one' | 'nobody'; chosen: string | null; people: Array<{ member: string | null; seenAs: string }> }
 export interface ReminderPlan {
   title: string; recordId: string; subject: string | null; subjectIn: string | null; watched: string[]; onlyOne: boolean
+  /** The fingerprint of the member's own way of reading (watch.yaml); left out where the record's type says how. */
+  reading?: string
+  /** With `reading`: the site's host. With `subject` it says which application it is. */
+  site?: string
   steps: PlanStep[]; times: ReminderTime[]; texts: string[]; waitHours: number
 }
 /** What the server answers with: the plan with the names of now. */
@@ -143,8 +147,8 @@ export function changedPlan(plan: ReminderPlan, change: ReminderChange): Reminde
 
 /** What is left of one that stopped, to be entrusted again: the same people and texts, at times still to come. */
 export function planAgain(c: ShownContent, subject: string | null, today: string, holidays: readonly string[]): ReminderPlan {
-  const { title, recordId, subjectIn, watched, onlyOne, steps, texts, waitHours } = c
-  return { title, recordId, subject, subjectIn, watched, onlyOne, steps, texts, waitHours, times: firstTimes(steps, today, holidays) }
+  const { title, recordId, subjectIn, watched, onlyOne, steps, texts, waitHours, reading, site } = c
+  return { ...(reading === undefined ? {} : { reading }), ...(site === undefined ? {} : { site }), title, recordId, subject, subjectIn, watched, onlyOne, steps, texts, waitHours, times: firstTimes(steps, today, holidays) }
 }
 
 /** An instant as the company's local `YYYY-MM-DDTHH:MM`. */
@@ -219,3 +223,6 @@ export function rowOf(v: ReminderView, now: number): ReminderRow | null {
     enough: asked.length > 0 && asked.every(p => p.quiet !== null || hadAll(v, p, c.texts.length)),
   }
 }
+
+/** A refusal of the server's that the member lifts by allowing something (`ReminderPermit`); null: nothing to allow. */
+export const needOf = (code: string | null): ReminderNeed | null => (code === 'REMINDER_NOT_ALLOWED' ? 'send' : code === 'REMINDER_CANNOT_HEAR' ? 'hear' : null)

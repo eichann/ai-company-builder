@@ -146,7 +146,7 @@ const policy = (browser: unknown): AgentPolicy =>
   ({ version: 'v', sandbox: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable: 'record-only', source: 'company' }, ...(browser ? { browser } : {}) }) as AgentPolicy
 const on = (sites: BrowserSiteSetting[] = [site]) => ({ mode: 'on', sites, source: 'company' })
 
-function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: () => boolean; person?: (since?: number) => boolean } = {}) {
+function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: (seenToo?: boolean) => boolean; person?: (since?: number) => boolean } = {}) {
   const opened: Array<BrowserWindowSpec & { closed: boolean; site: BrowserSiteSetting; close: () => void }> = []
   const loaded: string[] = []
   const fronted: string[] = []
@@ -325,6 +325,28 @@ test('a window left over from the AI\'s finished work gives way to a look; any o
   failed.opened[0].close()
   assert.equal(await failed.browser.lookWindow('c1', site.host, LOOK, new AbortController().signal), null)
   assert.equal(failed.opened[1].closed, true, 'a page that did not open leaves no window')
+})
+
+test('asked for by the member, a window the AI is done with is closed even where it is seen; any other stays', () => {
+  let touched = true
+  // Seen on the screen: left over only when that is let pass.
+  const w = world({ leftOver: seenToo => !touched && seenToo === true })
+  w.browser.policyAnswered('c1', policy(on()))
+  w.browser.open('c1', site.host)
+  w.browser.closeDone('c1', site.host)
+  assert.equal(w.opened[0].closed, false, 'the person did something with it')
+  touched = false
+  assert.equal(w.browser.windowOpen('c1', site.host), true, 'on the screen: not left over to anyone else')
+  w.browser.closeDone('c1', site.host)
+  assert.equal(w.opened[0].closed, true)
+})
+
+test('a site the member is 使わない on is not opened to be read either', async () => {
+  const w = world()
+  w.browser.policyAnswered('c1', { ...policy(on()), browserLevels: [{ host: site.host, level: 'none' }] } as AgentPolicy)
+  assert.equal(await w.browser.lookWindow('c1', site.host, LOOK, new AbortController().signal), null)
+  assert.equal(w.opened.length, 0)
+  assert.deepEqual(w.browser.usableHosts('c1'), [], 'and the look says it is not allowed (main.ts `registered`)')
 })
 
 test('nothing opens before a valid answer, for an older server without `browser`, or when it is off', () => {

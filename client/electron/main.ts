@@ -152,6 +152,9 @@ import { registerSlackIpc } from './features/slack/ipc'
 import { consentProvider, registerConsentIpc } from './features/consent/ipc'
 import { MAIL_CONSENTS } from '../shared/outbound-mail'
 import { createRemindersHttp } from './features/reminders/api'
+import { createChaseDesk } from './features/reminders/chase'
+import { chasedInReminders } from './features/reminders/chased-store'
+import { readingFiles } from './features/reminders/reading-files'
 import { createReminderDesk } from './features/reminders/desk'
 import { registerRemindersIpc } from './features/reminders/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
@@ -1244,6 +1247,22 @@ stepSiteReads = createStepSiteReads({
   skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill),
 })
 onSignOut.forget(() => browserBrowses.clear())
+const pageLook = createBrowserLook({
+  aiSwitch: browserAiSwitch,
+  userId: session.userId,
+  context: browserPlans.context,
+  stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+  registered: (companyId, host) => browser.usableHosts(companyId).includes(host),
+  openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
+  windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
+  closeDone: (companyId, host) => browser.closeDone(companyId, host),
+  api: browserRunsHttp,
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
+  cliPath: () => claudeCli.path(),
+  parentEnv: () => shellEnv.env(),
+  busyWindows: browserPlans.busyWindows,
+  pendingEnds: browserPendingEnds,
+})
 // What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
 // 催促 the member entrusted. One page, in a hidden window that can write nothing, never beside the site's own window.
 const seenOnSite = createSeenOnSite({
@@ -1254,21 +1273,7 @@ const seenOnSite = createSeenOnSite({
     const userId = session.userId()
     return userId ? { folder: createHash('sha256').update(JSON.stringify([getServerApiUrl(), userId])).digest('hex').slice(0, 32), userId } : null
   }),
-  look: createBrowserLook({
-    aiSwitch: browserAiSwitch,
-    userId: session.userId,
-    context: browserPlans.context,
-    stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
-    registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
-    openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
-    windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
-    api: browserRunsHttp,
-    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
-    cliPath: () => claudeCli.path(),
-    parentEnv: () => shellEnv.env(),
-    busyWindows: browserPlans.busyWindows,
-    pendingEnds: browserPendingEnds,
-  }),
+  look: pageLook,
 })
 registerSeenOnSiteIpc(ipc, {
   seen: seenOnSite,
@@ -1278,19 +1283,35 @@ registerSeenOnSiteIpc(ipc, {
 // 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
 // the member, through the one chat service there is; the permission is asked for in its own page.
 let remindersChanged: (companyId: string) => void = () => {}
+const reminderService: Parameters<typeof createReminderDesk>[0]['service'] = {
+  name: 'Slack',
+  offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
+  // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
+  allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
+}
 const reminderDesk = createReminderDesk({
   http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
   userId: session.userId,
-  service: {
-    name: 'Slack',
-    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
-    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
-    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
-  },
+  service: reminderService,
   changed: companyId => remindersChanged(companyId),
 })
 onSignOut.forget(() => reminderDesk.clear())
-registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+// An application already filed, chased from here on (features/reminders/chase.ts): read by the member's own watch.yaml.
+const chaseHttp = createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const chaseDesk = createChaseDesk({
+  http: chaseHttp,
+  store: chasedInReminders(chaseHttp, session.userId),
+  readingTexts: async companyId => {
+    const root = await companyRootOf(companyId)
+    return root ? readingFiles(root) : []
+  },
+  look: pageLook,
+  userId: session.userId,
+  service: reminderService,
+  changed: companyId => remindersChanged(companyId),
+})
+onSignOut.forget(() => chaseDesk.clear())
+registerRemindersIpc(ipc, { chase: chaseDesk, desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const reminderLooks = createReminderLooks({
   api: {
     ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
@@ -1298,6 +1319,7 @@ const reminderLooks = createReminderLooks({
     list: async companyId => (await reminderDesk.list(companyId))?.flatMap(r => entrustedReminderOf(r) ?? []) ?? null,
   },
   look: ask => seenOnSite.look(ask),
+  own: (companyId, of) => chaseDesk.lookOf(companyId, of),
   mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
   userId: session.userId,
   seen: companyId => appWindow.send('records:changed', { companyId }),
@@ -1850,7 +1872,7 @@ app.whenReady().then(async () => {
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
-      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
+      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId, chase: chaseDesk },
       myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,

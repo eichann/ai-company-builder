@@ -828,3 +828,5 @@ export function openBrowserSite(companyId: string, host: string, site: ElectronP
 
 /** 「任せた催促」 of a record, the member's own, and their presses on it. */
 export const recordReminders = (ports: ElectronPort<'getRecordReminders' | 'actOnRecordReminder'> = window.electronAPI) => ({ read: ports.getRecordReminders, act: ports.actOnRecordReminder })
+
+export const chaseCard = (ports: ElectronPort<'getChaseCard'> = window.electronAPI) => ({ read: ports.getChaseCard })

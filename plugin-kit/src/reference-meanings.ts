@@ -384,7 +384,7 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
   'arrival_read', 'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_event_propose', 'calendar_free_slots',
-  'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
+  'chase_offer', 'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',

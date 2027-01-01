@@ -66,3 +66,23 @@ test('asked to stop one, the AI shows the card and nothing else: it holds the re
   assert.ok((await ask('reminders_show', { recordId: 'request-000009' })).error)
   assert.equal(w.cards.length, 1)
 })
+
+test('the chase tool is there only where a chase can be read, and what it puts up is a card alone', async () => {
+  const offered: unknown[] = []
+  const names = async (ready: () => Promise<boolean>) => {
+    const cards: AppCardPart[] = []
+    const provider = reminderToolsProvider('co', { items: async () => null, userId: () => 'me', chase: { ready, offer: async (_c, ask) => { offered.push(ask); return { id: 'chase-1', say: 'shown' } } } }, c => { cards.push(c) })
+    const tools = (await provider({ scope: 'act', memberTurn: true, boundToRun: false, call: async () => ({}), close: async () => {} } as unknown as RecordTurnAccess))!
+    return { tools, cards, names: tools.specs.map(s => s.name) }
+  }
+  for (const none of [async () => false, async () => { throw new Error('x') }]) {
+    const w = await names(none)
+    assert.equal(w.names.includes('chase_offer'), false)
+    assert.ok(JSON.parse(await w.tools.execute('chase_offer', { title: 't', number: 'R-7', reading: 'apply' }) as string).error)
+  }
+  assert.deepEqual(offered, [])
+  const w = await names(async () => true)
+  assert.equal(w.names.includes('chase_offer'), true)
+  await w.tools.execute('chase_offer', { title: 't', number: 'R-7', reading: 'apply' })
+  assert.equal(w.cards.length, 1)
+})

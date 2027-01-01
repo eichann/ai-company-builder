@@ -23,7 +23,7 @@ import { readSeenRoute } from '../../../shared/browser-seen-route'
 import { waitingOnSite } from '../../../shared/seen-on-site'
 import type { ReminderCard, ReminderChange, ReminderChoice, ReminderNeed, ReminderItem, ReminderOnRecord } from '../../../shared/reminder-views'
 import type { Answered, RemindersHttp } from './api'
-import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, onRecordOf, planAgain, rowOf, shownOf, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
+import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, needOf, offerOf, onRecordOf, planAgain, rowOf, shownOf, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
 
 export const REMINDER_DESK_WORDS = {
   // To the AI, before anything is opened.
@@ -192,10 +192,6 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     }
   }
 
-  /** What a refused plan means for the row: what the member must allow first, words, or nothing at all. */
-  const needsOf = (a: Extract<Answered<unknown>, { ok: false }>): ReminderNeed | null =>
-    (a.code === 'REMINDER_NOT_ALLOWED' ? 'send' : a.code === 'REMINDER_CANNOT_HEAR' ? 'hear' : null)
-
   return {
     list,
     clearWaiting,
@@ -238,7 +234,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         askedAt = now()
         if (!mine()) return REMINDER_DESK_WORDS.failed
         if (a.ok) { plan = next; here = offered(next, a.value); needs = null; return null }
-        needs = needsOf(a)
+        needs = needOf(a.code)
         // What stood there still stands when only a change of it was refused.
         if (needs) here = null
         return a.say ?? REMINDER_DESK_WORDS.failed
@@ -248,7 +244,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       if (!mine()) return null
       if (first.ok) here = offered(plan, first.value)
       else {
-        needs = needsOf(first)
+        needs = needOf(first.code)
         if (!needs) return first.code === 'REMINDER_BAD_PLAN' || first.code === 'REMINDER_NO_SUCH_FIELD' ? { refused: REMINDER_DESK_WORDS.refused(first.say ?? '') } : null
       }
 
@@ -258,7 +254,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         if (a.ok) { on = a.value; unsure = false; turnedOff.delete(box); return null }
         if (a.code === null) { unsure = true; return REMINDER_DESK_WORDS.unsure }
         // Of what is shown now, or it could be pressed for ever without going through.
-        if (a.code === 'REMINDER_CHANGED' || needsOf(a)) await show(plan)
+        if (a.code === 'REMINDER_CHANGED' || needOf(a.code)) await show(plan)
         return a.code === 'REMINDER_CHANGED' ? REMINDER_DESK_WORDS.changed : a.say ?? REMINDER_DESK_WORDS.failed
       }
       /** Nothing entrusted stays of it: also one whose answer never came, found by its record. */

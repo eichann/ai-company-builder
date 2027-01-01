@@ -28,6 +28,7 @@ const name = z.string().max(L.name * 2)
 const reading = z.string().max(80).optional()
 const Plan = z.object({
   reading,
+  site: z.string().max(253).optional(),
   title: z.string().max(L.title * 2), recordId: id, subject: z.string().max(L.subject * 2).nullable(),
   subjectIn: id.nullable(), watched: z.array(id).max(L.watched * 2), onlyOne: z.boolean(), waitHours: z.number(),
   steps: z.array(z.object({
@@ -37,6 +38,8 @@ const Plan = z.object({
   times: z.array(z.object({ from: z.string().max(40), until: z.string().max(40) }).strict()).max(L.times * 2),
   texts: z.array(z.string().max(L.body * 2)).max(L.texts * 2),
 }).strict()
+// Shown before a chase's やること is made: no record id yet. Only shown; the press names one.
+const Shown = Plan.extend({ recordId: z.string().max(200) })
 const Press = z.object({ plan: Plan, shownHash: z.string().max(200), pressId: z.string().max(200) }).strict()
 const said = z.string().max(200).optional()
 // Exactly what a PC may say it saw. More than it can name of whose turn it is: `unread`, never some of them.
@@ -71,7 +74,7 @@ const answer = <T>(c: Context, r: { ok: true; value: T } | Refusal) =>
   answerNoStore(c, r.ok ? r : { ok: false, kind: KINDS[r.refused] ?? 'conflict', body: { error: r.say, code: `REMINDER_${r.refused.toUpperCase()}` } })
 
 // Its own segment (not /entrusted-reminders/preview beside /entrusted-reminders/:id/…): keeps Hono's RegExpRouter (server.md).
-entrustedRemindersRoute.post('/entrusted-reminders-preview', companyMember, body(Plan), async c => answer(c, await entrustedReminders.show(c.var.member, c.var.body)))
+entrustedRemindersRoute.post('/entrusted-reminders-preview', companyMember, body(Shown), async c => answer(c, await entrustedReminders.show(c.var.member, c.var.body)))
 entrustedRemindersRoute.post('/entrusted-reminders', companyMember, body(Press), async c => {
   const { plan, ...press } = c.var.body
   return answer(c, await entrustedReminders.entrust(c.var.member, plan, press))

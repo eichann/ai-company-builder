@@ -60,7 +60,7 @@ export interface EntrustedReminderDeps {
 /** The member, from their own session. */
 export interface ReminderOwner { companyId: string; userId: string }
 
-export interface ReminderPlan extends Pick<ReminderContent, 'title' | 'recordId' | 'subject' | 'subjectIn' | 'reading' | 'steps' | 'onlyOne' | 'times' | 'texts' | 'waitHours'> {
+export interface ReminderPlan extends Pick<ReminderContent, 'title' | 'recordId' | 'subject' | 'subjectIn' | 'reading' | 'site' | 'steps' | 'onlyOne' | 'times' | 'texts' | 'waitHours'> {
   /** The names of the record's fields the texts were written from; their values are read here, never given. */
   watched: string[]
 }
@@ -179,8 +179,8 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     } catch { return { is: 'unsure' as const } }
   }
 
-  const stillStands = (who: ReminderOwner, c: Pick<ReminderContent, 'recordId' | 'watched'>) => ownerStop({
-    member: isMember(who.companyId, who.userId), record: deps.readRecord(who.companyId, who.userId, c.recordId), hears: deps.hears(who.companyId, who.userId),
+  const stillStands = (who: ReminderOwner, c: Pick<ReminderContent, 'recordId' | 'watched'>, unmade = false) => ownerStop({
+    member: isMember(who.companyId, who.userId), record: recordFor(who, c.recordId, unmade), hears: deps.hears(who.companyId, who.userId),
   }, c.watched) === null
 
   /** The record keeps another number already. None kept yet is fine: it is compared again before anything leaves. */
@@ -190,11 +190,25 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     return kept !== null && kept !== '' && !sameSubject(kept, subject)
   }
 
+  /**
+   * The member has one in force of this number that may be the same thing: on the same site, or either of the two
+   * names no site. Two that both name none are told apart by their records alone.
+   */
+  const heldElsewhere = (who: ReminderOwner, subject: string | null, site: string | undefined, but?: string): boolean =>
+    subject !== null && repo(who.companyId).liveOf(who.userId).some(x => {
+      if (x.id === but || x.subject?.trim() !== subject.trim()) return false
+      const other = reminderContentOf(x.content)?.site
+      return site === undefined ? other !== undefined : other === undefined || other === site
+    })
+  /** `unmade`: asked before the やること of a chase is made (`show` alone): there is no record to read yet. */
+  const recordFor = (who: ReminderOwner, recordId: string, unmade: boolean): ReminderOwnerNow['record'] =>
+    unmade ? { is: 'read', fields: {}, onlyOne: false } : deps.readRecord(who.companyId, who.userId, recordId)
+
   /** The content of a plan as the member is to see it, with the names of now; every person a member, none of them oneself. */
-  async function contentOf(who: ReminderOwner, plan: ReminderPlan): Promise<ReminderAnswer<{ canonical: string; hash: string; content: ReminderContent }>> {
+  async function contentOf(who: ReminderOwner, plan: ReminderPlan, unmade = false): Promise<ReminderAnswer<{ canonical: string; hash: string; content: ReminderContent }>> {
     const ready = await deps.sender.ready(who.companyId, who.userId).catch(() => 'unavailable' as const)
     const members = new Map(deps.members(who.companyId).map(m => [m.userId, m]))
-    const record = deps.readRecord(who.companyId, who.userId, plan.recordId)
+    const record = recordFor(who, plan.recordId, unmade)
     if (!members.has(who.userId)) return no('not_found')
     if (record.is === 'gone') return no('no_record')
     if (ready === 'not-allowed') return no('not_allowed')
@@ -207,9 +221,10 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     const watched = reminderWatched(plan.watched, record.fields)
     if (!watched || (plan.subjectIn !== null && !reminderWatched([plan.subjectIn], record.fields))) return no('no_such_field')
     if (plan.subject !== null && otherInRecord(who, plan.recordId, plan.subjectIn, plan.subject)) return no('other_subject')
-    const { title, recordId, subject, subjectIn, reading, steps, onlyOne, times, texts, waitHours } = plan
+    if (heldElsewhere(who, plan.subject, plan.site)) return no('same_thing')
+    const { title, recordId, subject, subjectIn, reading, site, steps, onlyOne, times, texts, waitHours } = plan
     const given: ReminderContent = {
-      title, recordId, subject, subjectIn, ...(reading === undefined ? {} : { reading }), steps, onlyOne, times, texts, waitHours, timeZone: deps.timeZoneOf(who.companyId),
+      title, recordId, subject, subjectIn, ...(reading === undefined ? {} : { reading }), ...(site === undefined ? {} : { site }), steps, onlyOne, times, texts, waitHours, timeZone: deps.timeZoneOf(who.companyId),
       people: [...new Set(remindedOf(steps).map(p => p.member))].map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), watched,
     }
     const problem = reminderContentProblem(given, deps.clock.nowMs(), deps.holidaysOf(who.companyId))
@@ -327,10 +342,11 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   return {
     /** What the member's screen shows before the press, and its hash. Keeps nothing. */
     async show(who: ReminderOwner, plan: ReminderPlan): Promise<ReminderAnswer<{ hash: string; content: ReminderShown; rendered: ReturnType<typeof renderedReminders> }>> {
-      const c = await contentOf(who, plan)
+      const unmade = plan.recordId === '' && plan.reading !== undefined
+      const c = await contentOf(who, plan, unmade)
       if (!c.ok) return c
       // The sender was asked in between: what was read before that is answered only while it still stands.
-      return stillStands(who, c.value.content) ? ok({ hash: c.value.hash, content: shownOf(c.value.content), rendered: renderedReminders(c.value.content) }) : no('changed')
+      return stillStands(who, c.value.content, unmade) ? ok({ hash: c.value.hash, content: shownOf(c.value.content), rendered: renderedReminders(c.value.content) }) : no('changed')
     },
 
     /** The member's one press on what they were shown. `pressId`: the app's id of the press; again, it is the same reminder. */
@@ -343,6 +359,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       }
       const already = kept()
       if (already) return already
+      if (plan.recordId === '') return no('no_record')
       const c = await contentOf(who, plan)
       if (!c.ok) return c
       return deps.transactions.run((): ReminderAnswer<ReminderView> => {
@@ -351,7 +368,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         // The sender was asked in between: nothing it was made from may have ended or changed.
         if (!stillStands(who, c.value.content)) return no('changed')
         if (c.value.hash !== press.shownHash) return no('changed')
-        const { recordId, subject, timeZone } = c.value.content
+        const { recordId, subject, site, timeZone } = c.value.content
+        // Their own only, asked again here: one may have been entrusted while the sender was asked.
+        if (heldElsewhere(who, subject, site)) return no('same_thing')
         const at = (local: string) => new Date(reminderTimeMs(local, timeZone)).toISOString()
         const rounds = c.value.content.times.map(t => ({ from: at(t.from), until: at(t.until) }))
         const id = deps.ids.newId()
@@ -402,6 +421,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       if (!r || r.endedAt !== null) return no('not_found')
       if (!isReminderSubject(subject)) return no('bad_subject')
       if (otherInRecord(who, r.recordId, reminderContentOf(r.content)?.subjectIn ?? null, subject)) return no('other_subject')
+      if (heldElsewhere(who, subject, reminderContentOf(r.content)?.site, id)) return no('same_thing')
       if (r.subject !== subject && !repo(who.companyId).setSubject(id, subject)) return no('subject_fixed')
       return ok(viewOf(who.companyId, own(who, id)!))
     },

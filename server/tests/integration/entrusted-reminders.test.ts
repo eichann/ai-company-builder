@@ -212,7 +212,7 @@ describe('見に行った答えで送る', () => {
 
   it('読み方を固定した催促は、同じ読み方を名乗る見に行きと答えだけが通る', async () => {
     const reading = `sha256:${'c'.repeat(64)}`
-    const id = await entrust(planOf(task('er-sakura'), { reading }))
+    const id = await entrust(planOf(task('er-sakura'), { reading, site: 'site.example' }))
     vi.setSystemTime(NOW + H)
     const begin = (body?: Json) => call('er-sakura', 'POST', `/entrusted-reminders/${id}/looks`, body)
     // As an app that knows no reading asks.
@@ -222,6 +222,14 @@ describe('見に行った答えで送る', () => {
     expect((await answer(seen('返却', '柏木 みのり'))).json.code).toBe('REMINDER_OTHER_READING')
     expect(sent()).toEqual([])
     expect((await answer({ ...seen('返却', '柏木 みのり'), reading })).json.data.is).toBe('sends')
+    // A second device, with its own やること: the same thing is not entrusted twice.
+    const plan = planOf(task('er-sakura'), { reading, site: 'site.example' })
+    const second = await call('er-sakura', 'POST', '/entrusted-reminders-preview', plan)
+    expect([second.status, second.json.code]).toEqual([409, 'REMINDER_SAME_THING'])
+    // Asked before a やること is made: only shown, never entrusted without one.
+    const unmade = { ...planOf('', { reading, site: 'other.example' }), watched: [] }
+    expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', unmade)).status).toBe(200)
+    expect((await call('er-sakura', 'POST', '/entrusted-reminders', { plan: unmade, shownHash: 'sha256:x', pressId: 'press-unmade' })).status).toBe(400)
   })
 
   it('済んだ・差し戻しと分かれば、送らずに終わる', async () => {
