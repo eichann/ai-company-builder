@@ -10,7 +10,7 @@
 //   over, and then the member is told. No answer = the server sends nothing in that round;
 // - nothing kept on disk: started again within a round, it looks again, and the server sends nobody anything twice in one round.
 // To throw it away: this file and its lines in main.ts; ［状況を見る］ stays.
-import { reminderSaid } from '../../../../shared/core/entrusted-reminders'
+import { LOOK_FRESH_MS, reminderSaid } from '../../../../shared/core/entrusted-reminders'
 import { GONE_IN_A_WHILE } from '../../../shared/reminder-views'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 
@@ -45,7 +45,7 @@ export interface ReminderLooksDeps {
   now?: () => number
 }
 
-export const REMINDER_LOOKS = Object.freeze({ tickMs: 60_000, listMs: 5 * 60_000, noneMs: 30 * 60_000, againMs: 10 * 60_000, /** A search is a window and an AI's whole task: this many in one round, or between two. */ searches: 2, answerMs: 10 * 60_000, betweenMs: 24 * 60 * 60_000 })
+export const REMINDER_LOOKS = Object.freeze({ tickMs: 60_000, listMs: 5 * 60_000, noneMs: 30 * 60_000, againMs: 10 * 60_000, /** A search is a window and an AI's whole task: this many in one round, or between two. */ searches: 2, answerMs: LOOK_FRESH_MS, betweenMs: 24 * 60 * 60_000 })
 export const REMINDER_LOOK_WORDS = {
   windowOpen: 'サイトの窓が開いていたので、見に行けませんでした。今回は催促を送っていません。',
   needLogin: 'サイトのログインが切れているので、見に行けません。ACB でサイトを開いてログインし、窓を閉じてください。それまで催促は送りません。',
@@ -117,14 +117,14 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     if (r.kind === 'not-looked' && r.why === 'interrupted') return
     if (r.kind === 'not-looked' && r.why === 'need-login') tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.needLogin)
     if (toBeConfirmed(r)) tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.notConfirmed)
-    if (now() - began > REMINDER_LOOKS.answerMs) return
-    // A search that got to a page counts. One kept from it (a login, no window) is tried again.
+    // A search that got to a page counts, answered or not. One kept from it (a login, no window) is tried again.
     if (own && r.kind === 'searched') at.searched += 1
     const spent = r.kind === 'searched' && at.searched >= REMINDER_LOOKS.searches
     if (spent) {
       at.next = round ? Infinity : now() + REMINDER_LOOKS.betweenMs
       if (!round) at.searched = 0
     }
+    if (now() - began > REMINDER_LOOKS.answerMs) return
     const { number, standing, askedBy } = r.kind === 'searched' ? { number: null, standing: r.standing, askedBy: r.askedBy } : { ...standingOf(r), askedBy: own ? null : undefined }
     const answered = await deps.api.answer(companyId, reminder.id, lookId, { subject: number ?? reminder.subject!, standing, ...(askedBy === undefined ? {} : { askedBy }), ...(own ? { reading: own.reading } : {}) })
     if (!mine() || !answered) return

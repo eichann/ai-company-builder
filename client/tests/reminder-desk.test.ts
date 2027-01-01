@@ -284,8 +284,9 @@ for (const offline of [false, true]) {
     // Whether that request arrived is not known: its 催促 stays. The member tries again and wants none.
     const r = await prepared(w)
     w.s.offline = offline
-    assert.equal(await r.press(null), null, 'the request itself goes')
+    assert.equal(await r.press(null), offline ? W.stillWaiting : null, 'without an answer the request waits: a restarted app would not know to stop the old one')
     w.s.offline = false
+    if (offline) assert.equal(await r.press(null), null, 'pressed again, it is stopped and the request goes')
     w.s.number = 'R-1042'
     await w.desk.list('c1')
     assert.deepEqual([w.kept[0].endReason, w.calls.filter(c => c.startsWith('subject'))], ['person', []])
@@ -303,9 +304,10 @@ for (const [name, offline] of [['', false], [', while the server does not answer
       if (card === 'none') await r?.page(drawn(['1次承認', '知らない 人']), 1)
       assert.equal(r?.card()?.is, card === 'not prepared' ? undefined : card)
       w.s.offline = offline
-      if (r) assert.equal(await r.press(undefined), null, 'the request itself goes')
-      else await w.desk.clearWaiting('c1', 'r1')
+      const go = () => (r ? r.press(undefined) : w.desk.clearWaiting('c1', 'r1'))
+      assert.equal(await go(), offline ? W.stillWaiting : null)
       w.s.offline = false
+      if (offline) assert.equal(await go(), null)
       w.s.number = 'R-1042'
       await w.desk.list('c1')
       assert.deepEqual([w.kept[0].endReason, w.calls.filter(c => c.startsWith('subject'))], ['person', []])

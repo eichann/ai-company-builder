@@ -8,6 +8,7 @@
 // - no answer but a read one says anything of the thing: a search that did not find it is 「not read」, never 「gone」.
 // To throw it away: this file, shared/browser-chase-search.ts, their lines in main.ts and features/reminders/.
 import { pointPage } from '../../../shared/browser-point'
+import { LOOK_SEARCH_MS } from '../../../../shared/core/entrusted-reminders'
 import { chaseMaterial, chaseSearchTask, readChase, type ChaseRead } from '../../../shared/browser-chase-search'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 import { wireBrowserBrowse, type BrowseLook, type BrowserBrowseDeps } from './browse'
@@ -67,7 +68,17 @@ export function createThingSearch(deps: ThingSearchDeps) {
           if (got.kind === 'opened') opened = true
           return got
         },
-        api: { ...deps.browse.api, runFinish: (c, id, body) => { reason = body.reason; return deps.browse.api.runFinish(c, id, body) } },
+        api: {
+          ...deps.browse.api,
+          // Nobody is waiting: a search longer than its answer is good for would say nothing to anybody.
+          async runStart(c, body) {
+            const got = await deps.browse.api.runStart(c, body)
+            const said = got.kind === 'ok' ? got.value as { operateMs?: unknown } | null : null
+            // One that says no time holds the run to less than this already.
+            return asked || got.kind !== 'ok' || typeof said?.operateMs !== 'number' ? got : { ...got, value: { ...said, operateMs: Math.min(said.operateMs, LOOK_SEARCH_MS) } }
+          },
+          runFinish: (c, id, body) => { reason = body.reason; return deps.browse.api.runFinish(c, id, body) },
+        },
       })
       const look: BrowseLook = {
         page: page => { address = page.address },

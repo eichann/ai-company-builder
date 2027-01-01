@@ -94,8 +94,8 @@ export interface EntrustedReminderRepository {
   holdRound(id: string, round: number, reason: string | null): void
   /** One whom a searched page waits for and nobody saw before; nothing changes for one kept already. */
   addPerson(id: string, person: { step: number; member: string; name: string | null; destination: string }): void
-  /** Where one added that way is reached now. */
-  reached(id: string, member: string, destination: string): void
+  /** One added that way is reached somewhere else now: their turn begins again at `since`, so they are told and waited for anew. False: the same place. */
+  moved(id: string, member: string, destination: string, since: string): boolean
   /** The last look told whose turn it is: these, and nobody else. One whose turn went on keeps when it began. */
   seeTurns(id: string, now: Array<{ step: number; member: string; since: string }>): void
   /** The last look could not tell. */

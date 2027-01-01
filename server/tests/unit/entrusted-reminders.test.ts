@@ -416,6 +416,23 @@ describe('探して読む催促：相手は、見に行くたびの名前から�
     expect(await see(id, on('morishita'))).toEqual({ is: 'sends', sends: [{ to: 'u-morishita', state: 'sent' }], held: [] })
   })
 
+  it('相手の連絡先が前と変わったら、知らせ直して待ち時間を置いてから、新しい連絡先に送る', async () => {
+    const id = await made(plan)
+    await see(id, on('kashiwagi'))
+    hour(2)
+    await see(id, on('kashiwagi'))
+    reach = { 'u-kashiwagi': 'place-of-other' }
+    hour(5)
+    expect(await see(id, on('kashiwagi'))).toEqual({ is: 'held', why: 'just_began' })
+    expect(posted).toHaveLength(1)
+    expect(svc.noticeText(sakura, `entrusted_reminder:${id}:person:u-kashiwagi:moved:0.2`))
+      .toBe('「北浜精機さまの契約の申請」：kashiwagiさんの連絡先が、前と変わりました。11月26日 10時以降に、新しい連絡先へ送ります。送らないときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してください。')
+    expect(told.filter(t => (t as { what?: string }).what === 'moved')).toHaveLength(1)
+    hour(25)
+    expect(await see(id, on('kashiwagi'))).toMatchObject({ is: 'sends' })
+    expect(posted.map(x => x.destination)).toEqual(['place-of-u-kashiwagi', 'place-of-other'])
+  })
+
   it('番が行って戻っても、1人への催促は全体で3通まで', async () => {
     const id = await made(plan)
     await see(id, on('kashiwagi'))

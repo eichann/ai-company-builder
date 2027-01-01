@@ -89,9 +89,10 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
       conn.prepare('INSERT OR IGNORE INTO entrusted_reminder_people (company_id, reminder_id, step, member, name, destination) VALUES (?, ?, ?, ?, ?, ?)')
         .run(companyId, id, person.step, person.member, person.name, person.destination)
     },
-    reached(id, member, destination) {
-      conn.prepare('UPDATE entrusted_reminder_people SET destination = ? WHERE company_id = ? AND reminder_id = ? AND member = ? AND destination IS NOT NULL')
-        .run(destination, companyId, id, member)
+    moved(id, member, destination, since) {
+      return conn.prepare(`UPDATE entrusted_reminder_people SET destination = ?, since_at = ?, turn_no = turn_no + 1
+          WHERE company_id = ? AND reminder_id = ? AND member = ? AND destination IS NOT NULL AND destination <> ?`)
+        .run(destination, since, companyId, id, member, destination).changes > 0
     },
     seeTurns(id, now) {
       conn.transaction(() => {

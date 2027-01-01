@@ -209,6 +209,17 @@ test('a look that took longer than an answer is good for is not answered', async
   assert.equal(w.answers.length, 0)
 })
 
+test('a search that keeps taking longer than its answer is good for is counted all the same: two in a round, not round and round', async t => {
+  const { w, deps } = searched()
+  let searches = 0
+  const looks = createReminderLooks({ ...deps, own: async () => ({ reading: SEARCHED, look: async () => { searches++; w.clock += 11 * MIN; return { kind: 'searched', standing: { is: 'unsure' }, askedBy: null } } }) })
+  t.after(() => looks.stop())
+  looks.know('co')
+  w.clock = T0 + HOUR
+  for (let i = 0; i < 12; i++) { await looks.tick(); w.clock += MIN }
+  assert.deepEqual([searches, w.answers.length], [2, 0])
+})
+
 test('the routes: the member\'s session, an older server has none, and a reminder that cannot be read is left out', async () => {
   const asked: string[] = []
   const http = (status: number, data: unknown) => reminderLooksHttp({

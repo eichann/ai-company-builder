@@ -107,6 +107,31 @@ test('the one said to have asked and not found on the page is doubt', () => {
   assert.deepEqual(readChase(answer, page, 'R-7'), { kind: 'unsure' })
 })
 
+test('the one who asked left out of the answer is doubt, not 「the page does not say」', () => {
+  const page = pageOf(LIST)
+  const answer = JSON.stringify({ state: { ...at(page, '承認待ち', 'R-7'), means: 'waiting' }, waitingFor: [at(page, '佐倉 花', 'R-7')] })
+  assert.deepEqual(readChase(answer, page, 'R-7'), { kind: 'unsure' })
+})
+
+test('where another application is listed on the screen, a person on a line without the number is nobody', () => {
+  const cards = '<p>申請番号 R-7 状態 承認待ち</p><p>承認者：佐倉 花</p><p>申請番号 R-8 状態 承認待ち</p><p>承認者：高木 一</p>'
+  for (const who of ['高木 一', '佐倉 花']) assert.deepEqual(people(read(cards, { state: ['承認待ち', 'R-7', 'waiting'], who: [[who, who.slice(0, 2)]] })), [], who)
+  assert.deepEqual(read(cards, { state: ['承認待ち', 'R-7', 'waiting'], by: ['高木 一', '高木'] }), { kind: 'unsure' })
+  const listed = table(HEAD, ['R-7', '申請 太郎', '承認待ち', '佐倉 花'], ['R-8', '申請 太郎', '承認待ち', '高木 一']) + '<p>承認者：高木 一</p>'
+  assert.deepEqual(people(read(listed, { state: ['承認待ち', 'R-7', 'waiting'], who: [['高木 一', '承認者：']] })), [])
+  assert.deepEqual(people(read(listed, { state: ['承認待ち', 'R-7', 'waiting'], who: [['佐倉 花', 'R-7']] })), ['佐倉 花'], 'on its own row')
+})
+
+test('a screen of one application is read as before, whatever other figures and numbers it names', () => {
+  const who = (html: string, number = 'R-7') => people(read(html, { state: ['承認待ち', '承認待ち', 'waiting'], who: [['佐倉 花', '佐倉']] }, number))
+  assert.deepEqual(who('<p>申請番号 R-7 状態 承認待ち</p><p>承認者：佐倉 花</p><p>申請番号 R-7</p>'), ['佐倉 花'])
+  assert.deepEqual(who('<p>申請番号 R-7 状態 承認待ち</p><p>元の申請 R-3</p><p>承認者：佐倉 花</p>'), ['佐倉 花'])
+  assert.deepEqual(who('<p>申請番号 1042 状態 承認待ち</p><p>金額 5500 円</p><p>申請日 2027年1月5日</p><p>承認者：佐倉 花</p>', '1042'), ['佐倉 花'])
+  // A label and its value in a table's row or one under the other.
+  assert.deepEqual(who('<table><tr><td>番号</td><td>1042</td></tr><tr><td>状態</td><td>承認待ち</td></tr><tr><td>金額</td><td>5500</td></tr><tr><td>承認者</td><td>佐倉 花</td></tr></table>', '1042'), ['佐倉 花'])
+  assert.deepEqual(who('<dl><dt>申請番号</dt><dd>R-7</dd><dt>状態</dt><dd>承認待ち</dd><dt>元の申請</dt><dd>R-3</dd><dt>承認者</dt><dd>佐倉 花</dd></dl>'), ['佐倉 花'])
+})
+
 // ── Confusing screens ──────────────────────────────────────────────────────────
 // `stopped`: the app takes nothing wrong from the mistaken answer. `passed`: it cannot tell, and only the AI's judgment
 // (and the member's telling before anything leaves) stands there. The numbers below are the measure; a change that lets
