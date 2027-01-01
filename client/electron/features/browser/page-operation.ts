@@ -420,7 +420,7 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     // A plan whose values carry a file's label would promise the person text the run never types (independent review of
     // #1629): asked again once like an answer out of form, then the run ends naming it.
     if (answer.do === 'plan' && o.task.typesLabel && answer.values.some(v => o.task.typesLabel?.(v.value))) {
-      if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label'); continue }
+      if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label'); broke = 'plan-label'; continue }
       o.record.trail.problem('plan-label')
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }

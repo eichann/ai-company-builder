@@ -17,6 +17,7 @@ import { createRunAttachments } from '../electron/features/browser/attach-files'
 import { ROW_PICTURE_LIMITS } from '../shared/browser-row-picture'
 import { createKeptFiles } from '../electron/features/browser/keep-received'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
+import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
 
@@ -263,7 +264,7 @@ test('a sum in 千円 never leaves without it: in its heading, or not at all whe
 })
 
 test('a file that came while the operator thought of its last step: the button is not pressed again on the answer from before', async () => {
-  const steps = BROWSER_BROWSE_LIMITS.rounds, look = '{"do":"scroll","to":"down"}'
+  const steps = BROWSER_RUN_BUDGETS.standard.free.steps, look = '{"do":"scroll","to":"down"}'
   const r = await run({ press: hands(CSV, 300), answers: [...Array<string>(steps - 2).fill(look), click, click] })
   await r.got
   assert.deepEqual([r.materials.length, r.presses()], [steps, 1])
