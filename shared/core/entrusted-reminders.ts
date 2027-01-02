@@ -121,6 +121,8 @@ export const REMINDER_LIMITS = Object.freeze({
 
 /** What was seen is acted on only this long after the look began, by the server's clock. */
 export const LOOK_FRESH_MS = 10 * 60_000
+/** A look that searches is cut after this long, so that its answer still counts: what is left is for the window, the answer and the send. */
+export const LOOK_SEARCH_MS = LOOK_FRESH_MS - 2 * 60_000
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
@@ -507,9 +509,10 @@ export type ReminderNotice =
   | { of: 'person'; member: string; name: string | null; why: ReminderPersonEnd; step: number; turnNo: number }
   /**
    * Of a searched page's people, whom nobody saw before the press: `next`, one is to be reminded, told before anything
-   * leaves (`at`: from when; null: no time is left for it); `sent`, one left. `n`: which turn of theirs, or which text.
+   * leaves (`at`: from when; null: no time is left for it); `moved`, the same of one who is reached somewhere else than was
+   * told; `sent`, one left. `n`: which turn of theirs, or which text.
    */
-  | { of: 'to'; what: 'next' | 'sent'; member: string; name: string | null; n: number; at?: string | null; last?: boolean }
+  | { of: 'to'; what: 'next' | 'moved' | 'sent'; member: string; name: string | null; n: number; at?: string | null; last?: boolean }
   /** `unsent`: those who never got one, where they may be named. */
   | { of: 'end'; why: ReminderEndReason; said?: string; unsent?: string[] }
 export const REMINDER_PERSON_ENDS = ['replied', 'unsure_sent', 'last_sent'] as const
@@ -574,8 +577,10 @@ export function reminderNoticeText(n: ReminderNotice, title: string | null): str
     if (n.what === 'sent') return `${about}${who}に催促を送りました。${n.last ? `${who}への催促は、これで終わりです。` : ''}`
     const stop = '送らないときは、相談で「任せた催促を見せて」と頼み、［催促を止める］を押してください。'
     // No time to say: it ended, or none may leave to them any more, so there is nothing to stop.
-    if (n.at === undefined) return `${about}${who}を、催促の相手にしました。`
-    return n.at === null ? `${about}${who}を催促の相手にしましたが、残りの回には間に合わないため、送りません。` : `${about}${who}を、催促の相手にしました。${shortTime(n.at)}以降に送ります。${stop}`
+    const did = n.what === 'moved' ? `${about}${who}の連絡先が、前と変わりました。` : `${about}${who}を、催促の相手にしました。`
+    if (n.at === undefined) return did
+    if (n.what === 'moved') return n.at === null ? `${did}残りの回には間に合わないため、送りません。` : `${did}${shortTime(n.at)}以降に、新しい連絡先へ送ります。${stop}`
+    return n.at === null ? `${about}${who}を催促の相手にしましたが、残りの回には間に合わないため、送りません。` : `${did}${shortTime(n.at)}以降に送ります。${stop}`
   }
   if (n.of === 'person') {
     const who = n.name === null ? '相手の1人' : `${n.name}さん`

@@ -32,7 +32,7 @@ export const BROWSER_CHASE_PROMPT = [
   'target は件の番号。page から、その番号の件のいまの状態を指す。ほかの番号の件の行は指さない。',
   'means：まだだれかの対応を待っている＝waiting、最後まで承認されて済んだ＝done、差し戻し・却下・取り下げ＝returned。途中の1人・1段が済んだだけなら waiting。',
   'waitingFor：いま対応を待たれている人だけ。もう済ませた人、まだ順番の来ていない人は入れない。分からなければ空にする。waiting でなければ空にする。',
-  'askedBy：この件を出した（申し込んだ）人の名前が画面にあれば指す。無ければ null。',
+  'askedBy：この件を出した（申し込んだ）人の名前が画面にあれば指す。画面に無ければ null。この欄は省かない。',
   '状態を決めきれない時、画面の中で食い違う時は、state を null にする。当て推量をしない。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
@@ -81,8 +81,9 @@ export function readChase(answer: string, page: PointPage, number: string): Chas
   const state = onLine(page, v?.state, key, false)
   if (state === null || state.length > SAID || (means !== 'waiting' && means !== 'done' && means !== 'returned')) return unsure
   // One said to have asked and not found on the page is doubt, not 「the page does not say」: the server's check rests on it.
-  const askedBy = v.askedBy === null || v.askedBy === undefined ? null : onLine(page, v.askedBy, key, true)
-  if ((v.askedBy !== null && v.askedBy !== undefined && askedBy === null) || (askedBy?.length ?? 0) > NAME) return unsure
+  // Left out of the answer is not 「the page does not say」: only null says that.
+  const askedBy = v.askedBy === null ? null : onLine(page, v.askedBy, key, true)
+  if ((v.askedBy !== null && askedBy === null) || (askedBy?.length ?? 0) > NAME) return unsure
   if (means !== 'waiting') return { kind: 'read', state, askedBy, standing: { is: means === 'done' ? 'done' : 'cannot_go_on', said: state } }
   // One of them not confirmed and the rest are not 「everyone waited for」: then who it is has not been read.
   const pointed = (Array.isArray(v.waitingFor) ? v.waitingFor : []).map(p => onLine(page, p, key, true))

@@ -297,7 +297,8 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     held.find(h => !REMINDER_CALM_HOLDS.has(h.why))?.why ?? others ?? held[0]?.why ?? null
 
   /** Of a searched page's people: those kept already, and the new ones who can be reached and still fit. */
-  function admit(companyId: string, id: string, turns: ReminderPerson[], look: Look): { turns: ReminderPerson[]; others: ReminderHold | null } {
+  function admit(companyId: string, id: string, turns: ReminderPerson[], look: Look): { turns: ReminderPerson[]; others: ReminderHold | null; moved: Set<string> } {
+    const moved = new Set<string>()
     const kept = new Set(repo(companyId).people(id).map(p => p.member))
     const names = new Map(deps.members(companyId).map(m => [m.userId, m.name]))
     let others: ReminderHold | null = null
@@ -307,18 +308,21 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         if (kept.size >= REMINDER_LIMITS.people) others = 'too_many'
         else if (destination === undefined) others = look.missing ?? 'unavailable'
         else { repo(companyId).addPerson(id, { step, member, name: names.get(member) ?? null, destination }); kept.add(member) }
-      } else if (destination !== undefined) repo(companyId).reached(id, member, destination)
+      } else if (destination !== undefined && repo(companyId).moved(id, member, destination, look.startedAt)) moved.add(member)
       return kept.has(member)
     })
-    return { turns: taken, others }
+    return { turns: taken, others, moved }
   }
 
-  /** The member is told of each one a searched page waits for before anything leaves to them: once for each turn of theirs. */
-  function announce(companyId: string, r: EntrustedReminderRow, c: ReminderContent, turns: ReminderPerson[]): void {
+  /** Which turn of theirs each one is in, as kept: one whose number moves on began anew. */
+  const turnsBefore = (companyId: string, id: string) => new Map(repo(companyId).people(id).map(p => [p.member, p.turnNo]))
+
+  /** The member is told of each one a searched page waits for before anything leaves to them: once, by the look that begins their turn. */
+  function announce(companyId: string, r: EntrustedReminderRow, c: ReminderContent, turns: ReminderPerson[], before: ReadonlyMap<string, number>, moved: ReadonlySet<string>): void {
     for (const at of turns) {
       const p = repo(companyId).people(r.id).find(x => x.step === at.step && x.member === at.member)
-      if (!p || !p.since || p.quietAt !== null || reachedSends(companyId, r.id, p.member).length >= c.texts.length) continue
-      tell(companyId, r.userId, r.id, { of: 'to', what: 'next', member: p.member, name: p.name, n: p.turnNo })
+      if (!p || !p.since || p.turnNo === before.get(p.member) || p.quietAt !== null || reachedSends(companyId, r.id, p.member).length >= c.texts.length) continue
+      tell(companyId, r.userId, r.id, { of: 'to', what: moved.has(p.member) ? 'moved' : 'next', member: p.member, name: p.name, n: p.turnNo })
     }
   }
 
@@ -340,16 +344,19 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     const searched = isSearched(content)
     let turns = v.is === 'waiting' ? v.turns : null
     let others = v.is === 'waiting' ? v.others : null
+    let moved: ReadonlySet<string> = new Set()
+    const before = turnsBefore(companyId, id)
     if (turns && searched) {
       const admitted = admit(companyId, id, turns, look)
       turns = admitted.turns
       others = admitted.others ?? others
+      moved = admitted.moved
     }
     if (turns) {
       // The first step at the first sight of anybody's turn: it was theirs when it was entrusted. Any later one began just now, as far as is known.
       const first = repo(companyId).people(id).every(p => p.since === null)
       repo(companyId).seeTurns(id, turns.map(p => ({ ...p, since: first && p.step === 0 && !searched ? r.entrustedAt : look.startedAt })))
-      if (searched) announce(companyId, r, content, turns)
+      if (searched) announce(companyId, r, content, turns, before, moved)
     } else repo(companyId).turnsUnread(id)
     const stays = v.is === 'hold' ? v.why : v.hold ?? (turns?.length === 0 ? others : null)
     if (stays !== null || !turns || !round) {
@@ -459,7 +466,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         if (r.endReason !== why && !(why === 'unsure_sent' && sends.some(x => x.state === 'unknown'))) return null
         return reminderNoticeText({ of: 'end', why: why as ReminderEndReason, ...(r.endReason === why && seen.endSaid !== null ? { said: seen.endSaid } : {}), ...(why === 'rounds_over' ? { unsent } : {}) }, title)
       }
-      if (person !== undefined && (left === 'next' || left === 'sent')) {
+      if (person !== undefined && (left === 'next' || left === 'moved' || left === 'sent')) {
         const p = repo(who.companyId).people(id).find(x => x.member === person)
         const n = Number(turnNo)
         const name = seen.content ? nameOf(who.companyId, r, person) : null
@@ -471,7 +478,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         // A time is said only while one may still leave to them in the turn it was told for; else what was done, alone.
         const due = c && r.endedAt === null && p.turnNo === n && p.turn !== 'off' && p.quietAt === null && reachedSends(who.companyId, id, person).length < c.texts.length
         const at = c && due && p.since ? firstSendAt(repo(who.companyId).rounds(id), p.since, c.waitHours) : undefined
-        return reminderNoticeText({ of: 'to', what: 'next', member: person, name, n, ...(at === undefined ? {} : { at: at === null || !c ? null : companyNow(Date.parse(at), c.timeZone) }) }, title)
+        return reminderNoticeText({ of: 'to', what: left, member: person, name, n, ...(at === undefined ? {} : { at: at === null || !c ? null : companyNow(Date.parse(at), c.timeZone) }) }, title)
       }
       if (person !== undefined) {
         const of = { step: Number(step), turnNo: Number(turnNo) }
