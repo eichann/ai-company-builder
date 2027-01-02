@@ -175,6 +175,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   browser_login_waiting: { tone: 'neutral', word: 'ログインを待っています' },
   // A reminder the member entrusted ended, or one of its rounds did not go out: the line says why.
   entrusted_reminder: { tone: 'neutral', word: '催促のお知らせ' },
+  site_watch: { tone: 'neutral', word: '見守りのお知らせ' },
   // A business record that did not move on in its type's time (`waits`): the line says what it waits for.
   state_waiting: { tone: 'neutral', word: '待っています' },
 }
@@ -285,6 +286,7 @@ function meetingRow(m: MeetingNews): InboxItem {
 
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
+    if (n.watchRecordId) return { kind: 'openRecord', recordId: n.watchRecordId, title: '' }
     if (n.browserAccess) return { kind: n.browserAccess.state === 'pending' ? 'openBrowserAccess' : 'openAskedBrowserAccess', requestId: n.browserAccess.requestId }
     if (n.questionId) return { kind: 'openQuestion', questionId: n.questionId }
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }

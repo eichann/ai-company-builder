@@ -19,6 +19,7 @@ export type { BrowserOperatorImage } from './browser-browse'
 import { BROWSER_CHOICE_MATCH_PROMPT } from './browser-choice-match'
 import { BROWSER_POINT_PROMPT } from './browser-point'
 import { BROWSER_CHASE_PROMPT } from './browser-chase-search'
+import { BROWSER_WATCH_PROMPT } from './browser-watch-search'
 import { BROWSER_ALREADY_THERE_PROMPT } from './browser-already-there'
 import { BROWSER_READING_PROMPT } from './browser-reading'
 import { CLAUDE_SETUP_GUIDE_URL } from './claude-sign-in'
@@ -82,10 +83,10 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
  * write run's preview and work both (browser-operator-session.ts).
  * A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | 'chase' | 'reading' | 'already-there' | 'choice-match' | 'table' | 'rows' | 'browse' | 'work-preview' | 'work' | 'work-session'
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'chase' | 'watch' | 'reading' | 'already-there' | 'choice-match' | 'table' | 'rows' | 'browse' | 'work-preview' | 'work' | 'work-session'
 
 const SYSTEM_PROMPTS: Readonly<Record<BrowserOperatorPrompt, string>> = {
-  preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, chase: BROWSER_CHASE_PROMPT, reading: BROWSER_READING_PROMPT, 'already-there': BROWSER_ALREADY_THERE_PROMPT, 'choice-match': BROWSER_CHOICE_MATCH_PROMPT,
+  preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, chase: BROWSER_CHASE_PROMPT, watch: BROWSER_WATCH_PROMPT, reading: BROWSER_READING_PROMPT, 'already-there': BROWSER_ALREADY_THERE_PROMPT, 'choice-match': BROWSER_CHOICE_MATCH_PROMPT,
   table: TABLE_COUNT_PROMPT, rows: TABLE_READING_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT,
   'work-preview': BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, work: BROWSER_OPERATOR_WORK_PROMPT, 'work-session': BROWSER_OPERATOR_SESSION_PROMPT,
 }

@@ -57,7 +57,7 @@ import type { InsightTuning } from '../../shared/core/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
-import type { ReminderCardAct, ReminderChoice } from '../shared/reminder-views'
+import type { RecordReminderAct, ReminderCardAct, ReminderChoice } from '../shared/reminder-views'
 import type { BrowserRecordingEdit } from '../shared/browser-recorder'
 import type { ShowExampleCall } from '../shared/browser-show/example-card'
 import type { BrowserAccessAskCall } from '../shared/browser-access'
@@ -684,7 +684,7 @@ const api: ElectronAPI = {
   pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed, choice),
   actOnCardReminder: (companyId: string, cardId: string, act: ReminderCardAct) => invoke('browserLines:reminder', companyId, cardId, act),
   getRecordReminders: (companyId: string, recordId: string) => invoke('reminders:onRecord', companyId, recordId),
-  actOnRecordReminder: (companyId: string, recordId: string, act: ReminderCardAct) => invoke('reminders:act', companyId, recordId, act),
+  actOnRecordReminder: (companyId: string, recordId: string, act: RecordReminderAct) => invoke('reminders:act', companyId, recordId, act),
   listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
   onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),
   decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn' | { answer: string }) => invoke('browserLines:decide', companyId, cardId, choice),

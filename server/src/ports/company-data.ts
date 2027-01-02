@@ -32,6 +32,7 @@ import type { FixedPayloadRepository } from './fixed-payloads'
 import type { WorkStoryRepository } from './work-stories'
 import type { SheetCopyRepository } from './sheet-copies'
 import type { EntrustedReminderRepository } from './entrusted-reminders'
+import type { SiteWatchRepository } from './site-watches'
 import type { OkWaiverRepository } from './ok-waivers'
 import type { RunQuestionRepository } from './run-questions'
 import type { RunWaitRepository } from './run-waits'
@@ -126,6 +127,8 @@ export interface CompanyData {
   readonly runQuestions: RunQuestionRepository
   /** 「任せた催促」: what a member entrusted, and what became of each round (ports/entrusted-reminders.ts). */
   readonly entrustedReminders: EntrustedReminderRepository
+  /** 「見守り」: what a member asked to be watched, and what came about (ports/site-watches.ts). */
+  readonly siteWatches: SiteWatchRepository
   /** Notices per member, their read state and kind switches (ports/notifications.ts). */
   readonly notifications: NotificationRepository
   /** Task settings (task list departments, reply 目安, auto-run) and department membership (ports/task-settings.ts). */

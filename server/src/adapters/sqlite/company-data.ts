@@ -14,6 +14,7 @@ import { sqliteFixedPayloadRepository } from './fixed-payloads'
 import { sqliteWorkStoryRepository } from './work-stories'
 import { sqliteSheetCopyRepository } from './sheet-copies'
 import { sqliteEntrustedReminderRepository } from './entrusted-reminders'
+import { sqliteSiteWatchRepository } from './site-watches'
 import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteRunQuestionRepository } from './run-questions'
 import { sqliteRunWaitRepository } from './run-waits'
@@ -114,6 +115,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         sheetCopies: sqliteSheetCopyRepository(conn, companyId),
         okWaivers: sqliteOkWaiverRepository(conn, companyId),
         entrustedReminders: sqliteEntrustedReminderRepository(conn, companyId),
+        siteWatches: sqliteSiteWatchRepository(conn, companyId),
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),

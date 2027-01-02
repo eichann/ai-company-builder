@@ -124,6 +124,14 @@ export const CONCEPTS: readonly Concept[] = [
     },
   },
   // ── 知らせ ──
+  {
+    id: 'site-watches', label: '見守り', area: 'notices', tables: ['site_watches', 'site_watch_events'],
+    definition: '本人が「起きたら・期限を過ぎたら教えて」と頼んだサイトの件と、成り立った出来事。見るだけで、知らせる相手は本人だけ。',
+    differsFrom: {
+      'entrusted-reminders': '任せた催促は本人の名前で相手に送る。見守りは誰にも何も送らず、本人にだけ知らせる。',
+      notifications: '知らせは ACB が本人に出す1件1件。見守りは、何を見ていて何が起きたかを持つ。',
+    },
+  },
   { id: 'notifications', label: '知らせ', area: 'notices', definition: 'メンバーへの知らせと、その受け取り方。', tables: ['notifications', 'notification_settings'] },
   // ── 自動の仕事と AI の実行 ──
   {

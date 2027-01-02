@@ -88,3 +88,14 @@ test('the chase tool is there only where a chase can be read, and shows the remi
   await w.tools.execute('chase_entrust', input)
   assert.deepEqual(REMINDER_CARD.read(w.cards[0].data)!.recordId, 'request-000001')
 })
+
+test('a card of 見守り alone is not spoken of as a reminder', async () => {
+  const provider = reminderToolsProvider('co', {
+    items: async () => ({ member: 'me', items: [] }), userId: () => 'me',
+    watch: { ready: () => true, start: async () => ({ say: '' }), items: async () => ({ member: 'me', items: [{ watch: true, id: 'w1', about: 'a', until: 'u', site: 's.example', due: null, ended: null, unsure: false, looked: null }], records: new Map([['w1', 'request-000003']]) }) },
+  }, () => {})
+  const tools = (await provider({ scope: 'act', memberTurn: true, boundToRun: false, call: async () => ({}), close: async () => {} } as unknown as RecordTurnAccess))!
+  const said = JSON.parse(await tools.execute('reminders_show', { recordId: 'request-000003' }) as string).shown
+  assert.match(said, /［見守りをやめる］/)
+  assert.doesNotMatch(said, /催促/)
+})

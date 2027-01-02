@@ -112,7 +112,7 @@ import type { StoryCardResult, StoryPress } from './work-story-card'
 import type { MemberQuestions } from '../../shared/types/run-questions'
 // lane B ▲
 // lane C ▼
-import type { ReminderCardAct, ReminderChoice, ReminderOnRecord } from './reminder-views'
+import type { OnRecord, RecordReminderAct, ReminderCardAct, ReminderChoice } from './reminder-views'
 import type { SeenOutcome } from './seen-on-site'
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
@@ -1213,9 +1213,9 @@ export interface IpcInvokeChannels {
   /** 催促 beside the request on its card: changed, allowed, entrusted afterwards or stopped (a window showing its consultation). */
   'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }
   /** 「任せた催促」 of a record: the member's own alone; [] also from a server that has none. */
-  'reminders:onRecord': { args: [companyId: string, recordId: string]; result: ReminderOnRecord[] }
+  'reminders:onRecord': { args: [companyId: string, recordId: string]; result: OnRecord[] }
   /** ［催促を止める］／［続ける］ and a correction before it (main window only): null when done, else why not, in words. */
-  'reminders:act': { args: [companyId: string, recordId: string, act: ReminderCardAct]; result: string | null }
+  'reminders:act': { args: [companyId: string, recordId: string, act: RecordReminderAct]; result: string | null }
   /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
   'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
   /** A list's card (the same input for many rows), and what the member does on it: a window showing its consultation only. */

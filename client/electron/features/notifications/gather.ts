@@ -123,7 +123,7 @@ function untold(l: GatherLook, whole: boolean, shown: ReadonlySet<string>, told:
     thing(n.recordId || n.id, {
       recordId: n.recordId, name: question ? WAITING_NAMES.question : thingName({ type: n.recordType, state: item?.state ?? null }), resting: item?.timing !== undefined,
       near: [question ? { tellNow: n.tellNow } : nearOf(n.recordType, item)],
-      notice: { key: n.id, title: n.desktop?.title ?? n.text, body: n.desktop?.body ?? '', target: n.questionId ? { questionId: n.questionId } : n.recordId ? { recordId: n.recordId } : 'app' },
+      notice: { key: n.id, title: n.desktop?.title ?? n.text, body: n.desktop?.body ?? '', target: n.questionId ? { questionId: n.questionId } : n.recordId || n.watchRecordId ? { recordId: n.recordId || n.watchRecordId! } : 'app' },
     }).notices.push({ id: n.id, kind: n.kind })
   }
   for (const item of turn) {

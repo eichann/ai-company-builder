@@ -121,6 +121,8 @@ export interface ServerClockDeps {
   okWaiverSweep?: (companyId: string) => number
   /** 任せた催促 (services/mail/entrusted-reminders.ts `sweep`): sends nothing; rounds whose time went by are told, old texts cleared. Every company. */
   reminderSweep?: (companyId: string) => void
+  /** 見守り (services/site-watches.ts `sweep`): sends nothing outside; days that came are told. Every company. */
+  watchSweep?: (companyId: string) => void
   /** 「人に聞いて続ける」 (services/run-questions.ts `remind`): questions not answered are told again. The notices written. */
   remindQuestions?: (companyId: string) => number
   /** Start the jobs' runner (services/job-occurrences.ts `createJobRunner`): never awaited by the clock. */
@@ -224,6 +226,7 @@ export function createServerClock(deps: ServerClockDeps) {
     deps.sheetSweep?.(companyId)
     deps.okWaiverSweep?.(companyId)
     deps.reminderSweep?.(companyId)
+    deps.watchSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)
