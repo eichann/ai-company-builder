@@ -125,6 +125,8 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
       if (typeof access.words === 'string' && access.words.length > 0) out.text = access.words
     }
   }
+  delete out.watchRecordId
+  if (typeof i.watchRecordId === 'string' && RECORD.test(i.watchRecordId)) out.watchRecordId = i.watchRecordId
   delete out.questionId
   if (typeof i.questionId === 'string' && RUN_QUESTION_ID_RE.test(i.questionId)) out.questionId = i.questionId
   delete out.tellNow

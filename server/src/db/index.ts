@@ -38,6 +38,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
 import { entrustedReminderSchema, migrateEntrustedReminders } from './schema/entrusted-reminders'
+import { siteWatchSchema } from './schema/site-watches'
 import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { migrateRunQuestions, runQuestionSchema } from './schema/run-questions'
 import { webhookSchema } from './schema/webhooks'
@@ -156,6 +157,8 @@ const SCHEMA = [
   runQuestionSchema,
   // 「任せた催促」 (services/mail/entrusted-reminders.ts): new tables only.
   entrustedReminderSchema,
+  // 「見守り」 (services/site-watches.ts): new tables only.
+  siteWatchSchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).

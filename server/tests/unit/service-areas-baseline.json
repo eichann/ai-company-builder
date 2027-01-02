@@ -378,6 +378,7 @@
     "notices": [
       "notifications#companyNow",
       "notifications#createNotificationService",
+      "site-watches#createSiteWatches",
       "slack-notices#createSlackNotices"
     ],
     "jobs": [
@@ -536,7 +537,7 @@
     "records": 75,
     "mail": 22,
     "approvals": 18,
-    "notices": 4,
+    "notices": 5,
     "jobs": 32,
     "meetings": 15,
     "connectors": 51,

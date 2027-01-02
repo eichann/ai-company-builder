@@ -156,6 +156,8 @@ import { createChaseDesk } from './features/reminders/chase'
 import { createThingSearch } from './features/browser/search-thing'
 import { chasedInReminders } from './features/reminders/chased-store'
 import { createReminderDesk } from './features/reminders/desk'
+import { createWatchDesk } from './features/reminders/watch'
+import { createWatchHttp } from './features/reminders/watch-api'
 import { registerRemindersIpc } from './features/reminders/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
@@ -1299,16 +1301,29 @@ onSignOut.forget(() => reminderDesk.clear())
 // An application already filed, chased from here on (features/reminders/chase.ts): found on the site by the AI, read by the app.
 const chaseHttp = createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const chaseLooksHttp = reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const thingSearch = createThingSearch({ browse: browserBrowseDeps, windows: browser })
 const chaseDesk = createChaseDesk({
   http: chaseHttp,
   looks: chaseLooksHttp,
   store: chasedInReminders(chaseHttp, session.userId),
-  search: createThingSearch({ browse: browserBrowseDeps, windows: browser }),
+  search: thingSearch,
   userId: session.userId,
   service: reminderService,
   changed: companyId => remindersChanged(companyId),
 })
-registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+// 見守り (features/reminders/watch.ts): the same search, looked once a day; the server tells the member alone.
+const watchDesk = createWatchDesk({
+  http: createWatchHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  records: chaseHttp,
+  search: thingSearch,
+  userId: session.userId,
+  mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
+  changed: companyId => appWindow.send('records:changed', { companyId }),
+  tell: (companyId, watch, words) => notifyAndOpen('見守りのための確かめ', `「${watch.title}」：${words}`, { companyId, target: { recordId: watch.recordId } }),
+})
+agentControl.policy.onPolicy(companyId => watchDesk.know(companyId))
+lifecycle.beforeQuit(() => watchDesk.halt())
+registerRemindersIpc(ipc, { desk: reminderDesk, watches: watchDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const reminderLooks = createReminderLooks({
   api: {
     ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
@@ -1869,7 +1884,7 @@ app.whenReady().then(async () => {
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
-      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId, chase: chaseDesk },
+      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId, chase: chaseDesk, watch: watchDesk },
       myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,

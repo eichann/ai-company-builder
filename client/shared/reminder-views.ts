@@ -296,6 +296,52 @@ export function readReminderCardAct(v: unknown): ReminderCardAct | null {
   return change && { do: 'revise', hash: x.hash, change }
 }
 
+/** One 見守り (shared/core/site-watches.ts) on its やること, as the card draws it: nothing is ever sent by it. */
+export interface WatchOnRecord {
+  watch: true
+  id: string
+  about: string
+  until: string
+  site: string
+  /** `YYYY-MM-DD`, or none. */
+  due: string | null
+  /** Why it is over, in the card's words; null while it goes on. */
+  ended: string | null
+  /** The last look could not tell. */
+  unsure: boolean
+  /** The state's short word off the screen, when one was kept. */
+  said: string | null
+  /** When it was last looked at (ISO), or not yet. */
+  looked: string | null
+}
+export type OnRecord = ReminderOnRecord | WatchOnRecord
+/** A press on a record's card: a reminder's, or ［見守りをやめる］. */
+export type RecordReminderAct = ReminderCardAct | { do: 'unwatch'; id: string }
+export function readRecordReminderAct(v: unknown): RecordReminderAct | null {
+  const x = raw(v)
+  if (x.do === 'unwatch') return isHash(x.id) ? { do: 'unwatch', id: x.id } : null
+  return readReminderCardAct(v)
+}
+
+export const WATCH_WORDS = {
+  heading: '見守り',
+  going: '見守っています',
+  over: '見守りは終わりました',
+  until: (until: string, due: string | null) => `「${until}」になったら知らせます${due === null ? '' : `（期限 ${reminderDay(due)}）`}`,
+  unsure: 'いまは画面で確かめられていません。サイトの画面でも確かめてください。',
+  stop: '見守りをやめる',
+  more: 'くわしく',
+  site: (site: string) => `見に行くサイト：${site}`,
+  every: '1日1回、このパソコンで ACB が開いている間に見に行きます。誰にも何も送りません。',
+  looked: (at: string) => `最後に確かめたのは ${reminderDay(at)}`,
+  notLooked: 'まだ様子を確かめていません',
+  said: (said: string) => `画面の状態：${said}`,
+  ended: {
+    person: 'あなたがやめました。', met: '動きがあったので、終わりました。サイトの画面でも確かめてください。', overdue: '期限を過ぎたので、終わりました。',
+    expired: '長くたったので、終わりました。', record_gone: '元の仕事が見られなくなったので、終わりました。', owner_gone: '終わりました。',
+  } as Record<string, string>,
+} as const
+
 // --- As main hands it over: every field checked and copied alone; out of shape is null whole, never a part shown as all. ---
 type Raw = Record<string, unknown>
 const raw = (v: unknown): Raw => (v && typeof v === 'object' ? v as Raw : {})

@@ -161,6 +161,7 @@ interface World {
     /** An operator run of the other company's member, running (agent-browser.md "The operator's window tools"). */
     browserRun: string
     reminder: string
+    siteWatch: string
     /** A holding ticket and item of the other company's member (private-folders.md "Holding: the member's upload"). */
     holdingTicket: string
     holdingItem: string
@@ -1054,6 +1055,12 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/entrusted-reminders/:id/stop', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/stop` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/entrusted-reminders/:id/looks', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/looks` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/entrusted-reminders/:id/looks/:lookId/answer', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/looks/look-nosuch/answer`, body: { subject: 'R-1', standing: { is: 'unsure' } } }), [404, 404, 404, 404, 404, 401]),
+  // 見守り: a member's own alone, whatever their role.
+  r('POST /api/companies/:companyId/site-watches', w => ({ path: `${C(w)}/site-watches`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/site-watches', w => ({ path: `${C(w)}/site-watches` }), MEMBERS),
+  r('POST /api/companies/:companyId/site-watches/:id/stop', w => ({ path: `${C(w)}/site-watches/watch-nosuch/stop` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/site-watches/:id/looks', w => ({ path: `${C(w)}/site-watches/watch-nosuch/looks` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/site-watches/:id/looks/:lookId/answer', w => ({ path: `${C(w)}/site-watches/watch-nosuch/looks/look-nosuch/answer`, body: { is: 'unsure' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs', w => ({ path: `${C(w)}/browser-runs`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/continue', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/continue` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/finish', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/finish`, body: { outcome: 'done', steps: [] } }), [404, 404, 404, 404, 404, 401]),
@@ -1426,6 +1433,9 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/entrusted-reminders/:id/stop', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/stop` }), w => w.other.reminder, NO_SUCH_REMINDER),
   x('POST /api/companies/:companyId/entrusted-reminders/:id/looks', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/looks` }), w => w.other.reminder, NO_SUCH_REMINDER),
   x('POST /api/companies/:companyId/entrusted-reminders/:id/looks/:lookId/answer', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/looks/look-other/answer`, body: { subject: 'R-1', standing: { is: 'unsure' } } }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/site-watches/:id/stop', (w, id) => ({ path: `${C(w)}/site-watches/${id}/stop` }), w => w.other.siteWatch, 'watch-nosuch'),
+  x('POST /api/companies/:companyId/site-watches/:id/looks', (w, id) => ({ path: `${C(w)}/site-watches/${id}/looks` }), w => w.other.siteWatch, 'watch-nosuch'),
+  x('POST /api/companies/:companyId/site-watches/:id/looks/:lookId/answer', (w, id) => ({ path: `${C(w)}/site-watches/${id}/looks/look-other/answer`, body: { is: 'unsure' } }), w => w.other.siteWatch, 'watch-nosuch'),
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/login-wait', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/login-wait` }), w => w.other.browserRun, NO_SUCH_RUN),
@@ -1806,6 +1816,9 @@ async function seed(): Promise<World> {
   // A reminder the other company's member entrusted, in force (rows as adapters/sqlite/entrusted-reminders.ts writes them).
   db.prepare(`INSERT INTO entrusted_reminders (id, company_id, user_id, press_id, record_id, content, content_hash, round_count, text_count, entrusted_at, look_id, look_started_at)
     VALUES (?, ?, ?, 'press-other', 'record-other', '{}', ?, 1, 1, ?, 'look-other', ?)`).run(OTHER_REMINDER, other, otherMember, `sha256:${'1'.repeat(64)}`, expires, expires)
+  // A 見守り of the other company's member, going on (rows as adapters/sqlite/site-watches.ts writes them).
+  db.prepare(`INSERT INTO site_watches (id, company_id, user_id, press_id, record_id, title, until_text, site, keys, thing_key, created_at, look_id, look_started_at, next_at)
+    VALUES ('watch-other-1', ?, ?, 'press-other', 'record-other', 't', 'u', 'other.example', '["k"]', 'k', ?, 'look-other', ?, ?)`).run(other, otherMember, expires, expires, expires)
   // An operator run of the other company's member, running (rows as adapters/sqlite/browser-runs.ts writes them).
   db.prepare(`INSERT INTO browser_runs (company_id, id, user_id, host, state, started_at, lease_until) VALUES (?, ?, ?, 'shop.example.com', 'running', ?, '2100-01-01T00:00:00.000Z')`)
     .run(other, OTHER_RUN, otherMember, expires)
@@ -1915,7 +1928,7 @@ async function seed(): Promise<World> {
       browserSkillRequest: OTHER_SKILL_REQUEST,
       browserAccessRequest: OTHER_ACCESS_REQUEST,
       browserRun: OTHER_RUN,
-      reminder: OTHER_REMINDER,
+      reminder: OTHER_REMINDER, siteWatch: 'watch-other-1',
       webhookEndpoint: 'wh_otherCompanyEndpoint00000000000000000000001',
       outsideWork: 'outside-work-other-1',
     },

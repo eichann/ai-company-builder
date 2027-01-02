@@ -157,6 +157,10 @@ export const NOTIFICATION_KINDS = [
   // one who entrusted it only, once each (key `entrusted_reminder:<id>:round:<n>` / `…:end:<why>`), about no record; built when
   // read, its title only while they read its record; also told outside ACB. An app built before it drops a recordless kind it does not know.
   'entrusted_reminder',
+  // 見守り (services/site-watches.ts): what the member watches came about, its day passed, or it can no longer be seen. To
+  // that member only, once each (key `site_watch:<id>:<n>`), about no record (`watchRecordId` opens the やること it hangs
+  // on); built when read. An app built before it drops a recordless kind it does not know.
+  'site_watch',
   // A record stayed in a state longer than its type's `waits` allow (shared/core/type-waits.ts): written by the server
   // clock in working hours, to the person fields the wait names who can read the record now, once per entry into the
   // state × wait × person (key `state_waiting:<record>:<entry version>:<wait>`). Settled once the record left that state.
@@ -230,6 +234,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   browser_pc_ready: '登録した PC を、管理者がブラウザ操作に使えるようにした',
   browser_login_waiting: 'ブラウザの仕事が、サイトのログインで止まっている',
   entrusted_reminder: '任せた催促が止まった・送らなかった',
+  site_watch: '見守っていた件に動きがあった・期限が過ぎた・確かめられない',
   state_waiting: '業務の記録が、決めた時間がたっても次へ進んでいない',
   after_meeting_not_started: '会議のあとに始まるはずの準備が、始まっていない',
   step_not_started: '外のサービスからの知らせで始まる仕事を、AI が進められなかった',
@@ -289,6 +294,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   browser_pc_ready: true,
   browser_login_waiting: true,
   entrusted_reminder: true,
+  site_watch: true,
   state_waiting: true,
   after_meeting_not_started: true,
   step_not_started: true,
@@ -308,7 +314,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  */
 export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'connection_broken', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'run_question', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder', 'step_not_started']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'connection_broken', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'run_question', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder', 'site_watch', 'step_not_started']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']
@@ -383,6 +389,8 @@ export interface NotificationItem {
    * `words`: the text for an app that has the card (absent: the text).
    */
   browserAccess?: { requestId: string; state: BrowserAccessRequestState; words?: string }
+  /** `site_watch` only: the やること the watch hangs on, for opening it. */
+  watchRecordId?: string
   /** `run_question` only: the question whose card it opens. */
   questionId?: string
   /**

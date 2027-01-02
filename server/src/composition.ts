@@ -153,6 +153,7 @@ import { wirePluginMappingCheck, wirePluginServices, wirePluginsLane } from './c
 import { wireCloudRuns, wireMemberRunners, wireWorks } from './composition/works'
 import { wireGoogle } from './composition/google'
 import { wireEntrustedReminders } from './composition/entrusted-reminders'
+import { wireSiteWatches } from './composition/site-watches'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
@@ -530,6 +531,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     runQuestionNoticeOf: (member, dedupeKey) => runQuestions.noticeOf(member, dedupeKey),
     stepNotStartedNoticeOf: (member, dedupeKey) => stepArrivals.noticeText(member, dedupeKey),
     reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
+      watchNoticeOf: (member, dedupeKey) => siteWatches.notice(member, dedupeKey),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -961,8 +963,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     const text = row.kind === 'entrusted_reminder' ? entrustedReminders.noticeText({ companyId, userId: row.userId }, row.dedupeKey) : null
     return text === null ? null : `ACB：${text}`
   }
+  // 見守り's: words of their own for outside, with nothing off the site's screen.
+  const watchOutsideText = (companyId: string, row: NotificationRow) => {
+    const text = row.kind === 'site_watch' ? siteWatches.notice({ companyId, userId: row.userId }, row.dedupeKey)?.outside ?? null : null
+    return text === null ? null : `ACB：${text}`
+  }
   const connectorsLane = wireConnectorsLane({
-    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row) ?? reminderOutsideText(companyId, row),
+    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row) ?? reminderOutsideText(companyId, row) ?? watchOutsideText(companyId, row),
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
@@ -1126,6 +1133,19 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
 
+  // 見守り: tells the member what came of what they watch; sends nothing to anybody (services/site-watches.ts).
+  const siteWatches = wireSiteWatches({
+    shared, memberOf: access.memberOf,
+    reads(member, recordId) {
+      const read = records.detailNow(member, recordId)
+      return read.ok && !read.value.record.reduced
+    },
+    noticesWritten: (companyId, rows) => {
+      push.notify(companyId, rows.map(r => r.userId), { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
+      connectorsLane.noticesOutside(companyId, rows)
+    },
+  })
+
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
   // CLI only (cli/company-archive.ts); no route calls it.
   const restorePause = createRestorePause({
@@ -1169,6 +1189,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outboundMail,
     restorePause,
     entrustedReminders,
+    siteWatches,
     pushLimits: pushLimitsService,
     googleClient,
     googleConnector,
@@ -1204,6 +1225,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         browserMemberLeft(browser, companyId, userId, actorId)
         // …and nothing they entrusted to be sent in their name goes on.
         entrustedReminders.ownerLeft(companyId, userId)
+        siteWatches.ownerLeft(companyId, userId)
       },
       onRoleChanged: (companyId, userId, actorId) => jobs.roleChanged(companyId, userId, actorId),
     }),
@@ -1241,6 +1263,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         return told.length
       },
       reminderSweep: companyId => entrustedReminders.sweep(companyId),
+      watchSweep: companyId => siteWatches.sweep(companyId),
       remindQuestions: companyId => runQuestions.remind(companyId),
       ...shared,
       companyIds: () => repos.companies.allIds(),
