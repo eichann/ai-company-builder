@@ -110,7 +110,7 @@ export function watchNoticeText(n: WatchNotice): string {
     case 'expired': return `${about}${WATCH_LIMITS.openDays}日たったので、見守りを終わりました。続けるときは、もう一度頼んでください。`
     case 'record_gone': return '元の仕事が見られなくなったので、見守りを1つ終わりました。'
     case 'unreadable': return `${about}様子を確かめられない状態が続いています。サイトの画面で確かめてください。見守りは続けます。`
-    case 'not_looked': return `${about}しばらく見に行けていません。このパソコンで ACB を開き、サイトにログインできるかを確かめてください。見守りは続けます。`
+    case 'not_looked': return `${about}しばらく見に行けていません。このパソコンで ACB を開き、サイトにログインできるかと、設定の「ブラウザ操作」を確かめてください。見守りは続けます。`
   }
 }
 

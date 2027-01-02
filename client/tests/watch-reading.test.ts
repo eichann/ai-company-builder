@@ -74,8 +74,8 @@ test('no word of the screen is handed on, an amount least of all', () => {
 test('a name is found where a cell or a word starts, and not inside a longer name', () => {
   const thing = (key: string): WatchedThing => ({ ...PAYMENT, keys: [key] })
   const paid = (cell: string, key: string) => at(page(table(['取引先', '状態'], [cell, '入金済'])), ['入金済'], { state: 'done', words: '入金済' }, thing(key)).kind
-  for (const [cell, key] of [['南青空商事', '青空商事'], ['小山田', '山田'], ['山田花子', '山田'], ['青空商事販売', '青空商事'], ['さくらい商事', 'さくら'], ['山田ゆうこ', '山田']]) assert.equal(paid(cell, key), 'unsure', cell)
-  for (const [cell, key] of [['青空商事', '青空商事'], ['青空商事 御中', '青空商事'], ['山田様', '山田'], ['担当：山田', '山田'], ['青空商事の分', '青空商事']]) assert.equal(paid(cell, key), 'read', cell)
+  for (const [cell, key] of [['山田様', '山田'], ['青空商事の分', '青空商事'], ['南青空商事', '青空商事'], ['小山田', '山田'], ['山田花子', '山田'], ['青空商事販売', '青空商事'], ['さくらい商事', 'さくら'], ['山田ゆうこ', '山田']]) assert.equal(paid(cell, key), 'unsure', cell)
+  for (const [cell, key] of [['青空商事', '青空商事'], ['青空商事 御中', '青空商事'], ['担当：山田', '山田'], ['青空商事（本社）', '青空商事']]) assert.equal(paid(cell, key), 'read', cell)
 })
 
 const REVIEW: WatchedThing = { title: '佐倉さんの評価', until: '評価が入力された', keys: ['佐倉 花'] }

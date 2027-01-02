@@ -276,5 +276,5 @@ test('in a consultation the card shows how it stands now, and one press on it st
 
 test('one not to be seen any more says so, and offers nothing', async ({ page }) => {
   await open(page, { at: 'chat', gone: '1' })
-  await expect(page.locator('[data-reminder-card]')).toHaveText('催促の様子は、いまは見られません。')
+  await expect(page.locator('[data-reminder-card]')).toHaveText('様子は、いまは見られません。')
 })

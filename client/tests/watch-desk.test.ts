@@ -13,7 +13,7 @@ type Found = { kind: 'read'; seen: Exclude<WatchSeen, { is: 'unsure' }> } | { ki
 
 function world(found: Found = { kind: 'read', seen: { is: 'not_yet' } }) {
   const now = { found, at: NOW, me: 'me' as string | null, may: true, list: true }
-  const begun: number[] = [], made: string[] = [], answers: WatchSeen[] = [], searches: boolean[] = [], told: string[] = [], kept: WatchView[] = []
+  const begun: number[] = [], made: string[] = [], answers: WatchSeen[] = [], searches: boolean[] = [], kept: WatchView[] = []
   const view = (id: string, recordId: string, p: { title: string; until: string; site: string; keys: string[]; due: string | null }): WatchView => ({
     id, recordId, title: p.title, until: p.until, site: p.site, keys: p.keys, due: p.due, checkedAt: null, state: null, said: null, nextAt: new Date(now.at).toISOString(), endedAt: null, endReason: null,
   })
@@ -25,12 +25,12 @@ function world(found: Found = { kind: 'read', seen: { is: 'not_yet' } }) {
     answer: async (_c, id, _l, seen) => { answers.push(seen); kept.find(w => w.id === id)!.nextAt = new Date(now.at + 86_400_000).toISOString(); return true },
   }
   const desk = createWatchDesk({
-    http, userId: () => now.me, now: () => now.at, changed: () => {}, mayRun: async () => now.may, tell: (_c, _w, words) => { told.push(words) },
+    http, userId: () => now.me, now: () => now.at, changed: () => {}, mayRun: async () => now.may,
     records: { createTask: async (_c, input) => { made.push(input.title); return { ok: true, value: { record: { id: `task-${made.length}` } } } } },
     search: { able: () => true, find: async ask => { searches.push(ask.asked); return now.found as never } },
   })
   const start = (ask: Partial<WatchAsk> = {}) => desk.start('co', { ...ASK, ...ask }, new AbortController().signal)
-  return { desk, start, now, begun, made, answers, searches, told, kept }
+  return { desk, start, now, begun, made, answers, searches, kept }
 }
 
 test('one request starts it with no press, and what was just read is the first look’s answer', async () => {
@@ -93,7 +93,7 @@ test('looked at when it is time, with nobody asking; only by the one who asked, 
   assert.equal(w.answers.length, 2)
 })
 
-test('a login found missing answers nothing and is told once; a window the member has open is tried at the next tick', async () => {
+test('a login found missing answers nothing; a window the member has open is tried at the next tick', async () => {
   const w = world()
   await w.start()
   w.desk.know('co')
@@ -102,13 +102,13 @@ test('a login found missing answers nothing and is told once; a window the membe
   w.now.found = { kind: 'not-looked', why: 'window-open', unopened: true }
   await w.desk.tick()
   await w.desk.tick()
-  assert.deepEqual([w.searches.length, w.told], [3, []])
+  assert.equal(w.searches.length, 3)
   w.now.found = { kind: 'not-looked', why: 'need-login' }
   await w.desk.tick()
   await w.desk.tick()
   w.now.at += 2 * 60 * 60_000
   await w.desk.tick()
-  assert.deepEqual([w.searches.length, w.told, w.answers.length], [5, [W.tellLogin], 1])
+  assert.deepEqual([w.searches.length, w.answers.length], [5, 1])
 })
 
 test('a run turned down after it was asked waits its turn, and no look is begun by a PC that read nothing', async () => {

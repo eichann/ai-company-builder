@@ -1319,7 +1319,6 @@ const watchDesk = createWatchDesk({
   userId: session.userId,
   mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
   changed: companyId => appWindow.send('records:changed', { companyId }),
-  tell: (companyId, watch, words) => notifyAndOpen('見守りのための確かめ', `「${watch.title}」：${words}`, { companyId, target: { recordId: watch.recordId } }),
 })
 agentControl.policy.onPolicy(companyId => watchDesk.know(companyId))
 lifecycle.beforeQuit(() => watchDesk.halt())

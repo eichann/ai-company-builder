@@ -31,9 +31,6 @@ export const WATCH_DESK_WORDS = {
   started: (until: string, due: string | null) =>
     `見守りを始めました。「${until}」になったら知らせます。${due === null ? '' : `期限は${reminderDay(due)}で、過ぎた時も知らせます。`}1日1回、このパソコンで ACB が開いている間に見に行きます。誰にも何も送りません。`,
   unsureNow: (keys: readonly string[]) => `いまは画面で${keys.map(k => `「${k}」`).join('')}の件を確かめられませんでした。画面の書き方と違う言葉があれば、教えてください。`,
-  /** Told by this PC when it cannot look. */
-  tellLogin: 'サイトのログインが切れているので、見守りのための確かめができません。ACB でサイトを開いてログインし、窓を閉じてください。',
-  tellNotAllowed: 'このサイトを見に行く許可がないため、見守りのための確かめができません。設定の「ブラウザ操作」で確かめてください。',
 } as const
 const W = WATCH_DESK_WORDS
 
@@ -48,7 +45,6 @@ export interface WatchDeskDeps {
   /** Nobody is there: the company's switches were confirmed a moment ago, and AI may run. */
   mayRun(companyId: string): Promise<boolean>
   changed(companyId: string): void
-  tell(companyId: string, watch: { title: string; recordId: string }, words: string): void
   now?: () => number
 }
 
@@ -57,7 +53,6 @@ export function createWatchDesk(deps: WatchDeskDeps) {
   const known = new Map<string, { watches: WatchView[]; readAt: number }>()
   /** Per company and watch: when this PC may try it next. */
   const tried = new Map<string, number>()
-  const told = new Set<string>()
   let person: string | null = null
   let running = false
   let cut = new AbortController()
@@ -68,7 +63,6 @@ export function createWatchDesk(deps: WatchDeskDeps) {
     cut = new AbortController()
     for (const id of known.keys()) known.set(id, { watches: [], readAt: -Infinity })
     tried.clear()
-    told.clear()
   }
   const changed = (companyId: string) => {
     const k = known.get(companyId)
@@ -94,13 +88,10 @@ export function createWatchDesk(deps: WatchDeskDeps) {
     if (!mine()) return
     if (r.kind === 'not-looked') {
       // Nothing opened: tried again at the next tick. Anything else (a run the server or the AI turned down) waits.
-      if (r.unopened && (r.why === 'window-open' || r.why === 'busy')) { tried.delete(key); return }
-      const words = r.why === 'need-login' ? W.tellLogin : r.why === 'not-allowed' ? W.tellNotAllowed : null
-      if (words && !told.has(`${key}/${words}`)) { told.add(`${key}/${words}`); deps.tell(companyId, { title: w.title, recordId: w.recordId }, words) }
+      // Nothing is told from here: one that nobody could look at for days is the server's to tell.
+      if (r.unopened && (r.why === 'window-open' || r.why === 'busy')) tried.delete(key)
       return
     }
-    told.delete(`${key}/${W.tellLogin}`)
-    told.delete(`${key}/${W.tellNotAllowed}`)
     // Begun only now: the server keeps the newest look alone, so a PC that could not read takes nothing from one that can.
     // What was read long ago (the PC slept) is not answered.
     if (now() - from > LOOK_FRESH_MS) return

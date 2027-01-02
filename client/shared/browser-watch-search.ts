@@ -47,17 +47,16 @@ export const watchMaterial = (thing: WatchedThing, page: PointPage) => ({
 export type WatchRead = { kind: 'read'; seen: Exclude<WatchSeen, { is: 'unsure' }> } | { kind: 'unsure' }
 
 /**
- * Whether the line names the thing by this word. One that starts with a digit: as `names` has it. Any other starts a cell or
- * a word (「南青空商事」 is not 「青空商事」), and is not run on into a longer name (「山田花子」 is not 「山田」); the marks
- * of respect after it are not part of the name.
+ * Whether the line names the thing by this word. One that starts with a digit: as `names` has it. Any other stands as a whole
+ * word, with no letter or number run onto either side: a longer name that holds it is another name, whatever the language.
+ * What follows a name in a sentence therefore reads as unsure; no list of such words is kept here.
  */
 function namedBy(text: string, key: string): boolean {
   if (!names(text, key)) return false
   if (/^\p{N}/u.test(key)) return true
   const line = bare(text)
   for (let i = line.indexOf(key); i >= 0; i = line.indexOf(key, i + 1)) {
-    const after = line.slice(i + key.length)
-    if (!/[\p{L}\p{N}]$/u.test(line.slice(0, i)) && (/^(?:様|殿|御中|氏|さん|の)/u.test(after) || !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Latin}\p{N}ー]/u.test(after))) return true
+    if (!/[\p{L}\p{N}]$/u.test(line.slice(0, i)) && !/^[\p{L}\p{N}]/u.test(line.slice(i + key.length))) return true
   }
   return false
 }

@@ -143,7 +143,7 @@ describe('its day is the program’s to judge, and passing it is another notice 
     now = T0 + 4 * DAY
     svc.sweep(CO)
     svc.sweep(CO)
-    expect(words()).toEqual(['「A社の7月分の入金」：しばらく見に行けていません。このパソコンで ACB を開き、サイトにログインできるかを確かめてください。見守りは続けます。'])
+    expect(words()).toEqual(['「A社の7月分の入金」：しばらく見に行けていません。このパソコンで ACB を開き、サイトにログインできるかと、設定の「ブラウザ操作」を確かめてください。見守りは続けます。'])
     now = T0 + 91 * DAY
     svc.sweep(CO)
     expect(view(id).endReason).toBe('expired')
