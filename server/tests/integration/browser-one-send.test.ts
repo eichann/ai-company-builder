@@ -573,6 +573,25 @@ describe('a Skill a step names sends only from that step\'s consultation', () =>
     expect(await start(sato.userId, await begun(sato, id, 'note'), null, plan('/requests'))).toBe('BROWSER_SKILL_STEP_ONLY')
   })
 
+  it('a broad one-off plan sends to its own step\'s addresses and to nobody\'s, never to the one only another step\'s Skill writes', async () => {
+    commit(`.claude/skills/${PRESS_SKILL}/browser.yaml`, `domain: ${HOST}\nwrites:\n  - { method: POST, path: /requests/7/close, max: 1, confirm: person, show: all }\n`)
+    try {
+      const r = await start(sato.userId, await begun(sato, record()), null, { plan: { domain: HOST, writes: [{ method: 'POST', path: '/requests/{n}/{x}', max: 3 }] } }) as Run
+      const send = async (path: string) => {
+        const p = await call(sato.userId, 'POST', `/browser-frame-runs/${r.id}/permit`, { frame: 1, request: { method: 'POST', path, fields: {} } })
+        if (p.status < 300) await r.report(p.data.write, 'done')
+        return p.status < 300 ? 'ok' : p.code
+      }
+      expect(await send('/requests/7/close')).toBe('BROWSER_SKILL_STEP_ONLY')
+      expect(await send('/requests/7/clos%65')).toBe('BROWSER_SKILL_STEP_ONLY')
+      expect(await send('/requests/8/file')).toBe('ok')
+      expect(await send('/requests/8/memo')).toBe('ok')
+      await r.end()
+    } finally {
+      commit(`.claude/skills/${PRESS_SKILL}/browser.yaml`, PRESS_YAML)
+    }
+  })
+
   it('a one-off plan already open when a step comes to name the destination sends nothing', async () => {
     const boss = member('os-owner', 'owner')
     const enabled = (on: boolean) => services.plugins.setEnabled(boss, PLUGIN, { enabled: on })
