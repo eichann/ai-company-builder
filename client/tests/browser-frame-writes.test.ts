@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, AFTER_SEND_FOR_AI, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  pressCardItems, workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, AFTER_SEND_FOR_AI, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, stoppedSendContents, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type PlanTimes, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -42,7 +42,7 @@ import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
-import type { EnteredField } from '../shared/browser-entered'
+import { unseenFields, type EnteredField } from '../shared/browser-entered'
 import type { FilledPicture } from '../shared/browser-filled-picture'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
@@ -595,6 +595,124 @@ test('a frame with an exact query: the held write fits only with exactly that ra
   const w2 = writerWorld(maker)
   assert.equal((await w2.writer.hold(held(site2, 'POST', '/plans?ref=p77', FORM, 'title=x'))).kind, 'fulfill')
   assert.ok(w2.calls.includes('report 1 done'), JSON.stringify(w2.calls))
+})
+
+/** A one-off write's writer with the run's promise and a page that says what the AI typed; `asked`: each card question. */
+function comparingWorld(frames: WorkFrame[], person: Array<{ label: string; value: string }>) {
+  const digest = (v: string) => `hmac:${createHash('sha256').update(v).digest('hex')}`
+  const asked: string[][] = []
+  const site: Site = { requests: [], answer: ok201 }
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+    api: {
+      async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async frameReport() { return { kind: 'ok', value: {} } },
+    },
+    known: person, comparesEntered: () => {},
+    promise: () => ({
+      state: () => browserPromiseState({ values: person.map(p => ({ digest: digest(p.value), source: 'person' as const })), binds: [], decisions: [] }, []),
+      digest,
+      ask: async (q) => { asked.push([...q.items, ...(q.unseen ?? []).map(u => `${u.label}: ${u.shown} -> ${u.value}`)]); return 'denied' },
+    }),
+  })
+  const send = (path: string, body: string, entered: Array<Record<string, unknown>> | null) => writer.hold({
+    ...held(site, 'POST', path, FORM, body),
+    page: { headings: async () => new Map(), entered: async () => entered, choices: async () => new Map(), gone: () => false } as never,
+  })
+  return { send, asked, site }
+}
+const typed = (name: string, value: string) => ({ key: name, name, heading: name, value, words: value, how: 'typed', here: true })
+const TO = [{ label: '宛先', value: 'a@example.test' }]
+const ONE = () => [frame({ path: '/messages', max: 5, left: 5 })]
+
+test('a one-off write: the address the screen shows is not enough, the address sent is compared with the one approved', async () => {
+  const w = comparingWorld(ONE(), TO)
+  assert.equal((await w.send('/messages', 'to=b%40example.test', [typed('to', 'a@example.test')])).kind, 'fail')
+  assert.deepEqual(w.asked, [['to: a@example.test -> b@example.test']])
+  assert.deepEqual(w.site.requests, [])
+})
+
+test('a one-off write whose page cannot say what was typed: an address that is none of theirs is asked about', async () => {
+  const w = comparingWorld(ONE(), TO)
+  assert.equal((await w.send('/messages', 'to=b%40example.test', null)).kind, 'fail')
+  assert.deepEqual(w.asked, [['to: a@example.test -> b@example.test']])
+})
+
+test('ordinary one-off sends ask nothing about their addresses', async () => {
+  const w = comparingWorld(ONE(), TO)
+  for (const [body, entered] of [
+    ['to=a%40example.test', [typed('to', 'a@example.test')]],
+    ['to=A%40Example.test&reply=me%40example.test', [typed('to', 'a@example.test')]],
+    ['to=%E4%BD%90%E5%80%89+%3Ca%40example.test%3E', [typed('to', 'a@example.test')]],
+    ['to=a%40example.test', null],
+    ['title=hello', [typed('title', 'hello')]],
+  ] as const) await w.send('/messages', body, entered === null ? null : [...entered])
+  assert.equal(w.asked.flat().filter(a => a.includes('@')).length, 0, JSON.stringify(w.asked))
+})
+
+test('an address typed a page before is still looked for in what the next page sends', async () => {
+  const w = comparingWorld(ONE(), TO)
+  assert.equal((await w.send('/messages', 'to=b%40example.test', [{ ...typed('to', 'a@example.test'), here: false }])).kind, 'fail')
+  assert.deepEqual(w.asked, [['to: a@example.test -> b@example.test']])
+  const o = comparingWorld(ONE(), TO)
+  await o.send('/messages', 'to=b%40example.test', [{ ...typed('to', 'search@example.test'), here: false }])
+  assert.deepEqual(o.asked, [])
+})
+
+test('addresses are compared where a field is, and only those standing alone count as where it goes', async () => {
+  const names = (entered: Array<Record<string, unknown>> | null, fields: Array<[string, string]>, known = TO, nested: Array<[string, string]> = []) => unseenFields({
+    entered: entered as never, shape: { fields: new Map(fields.map(([k, v]) => [k, [v]])), nested: new Map(nested) }, known, fixed: {}, settled: new Set(),
+  }).map(u => [u.label, u.value])
+  assert.deepEqual(names([typed('email', 'a@example.test')], [['to', ''], ['from', '']], TO, [['to', '{"email":"a@example.test"}'], ['from', '{"email":"me@example.test"}']]), [])
+  assert.deepEqual(names(null, [['to', 'b@example.test'], ['body', 'a@example.test にも共有します']]), [['to', 'b@example.test']])
+  assert.deepEqual(names([typed('to', 'a@example.test')], [['to', 'b@example.test']], [...TO, { label: '本文', value: '問い合わせは b@example.test へ' }]).at(-1), ['to', 'b@example.test'])
+  assert.deepEqual(names([typed('body', '詳しくは info@example.test まで')], [['body', '<p>詳しくは info@example.test まで</p><p>me@example.test</p>']]).filter(([, v]) => v === 'me@example.test'), [])
+  for (const other of ['"Yamada, Taro" <b@example.test>', '営業部、佐倉 <b@example.test>', 'b@example.test 様']) {
+    for (const here of [true, false]) assert.deepEqual(names([{ ...typed('to', 'a@example.test'), here }], [['to', other]]).at(-1), ['to', 'b@example.test'], `${other} ${here}`)
+  }
+  // A password's field: its value is on no card.
+  assert.equal(JSON.stringify(names([typed('password', 'x@example.test')], [['password', 'y@example.test']])).includes('y@example.test'), false)
+})
+
+test('a later card tells where the send before it went, by what its open query was sent with', async () => {
+  const items: string[][] = []
+  const site: Site = { requests: [], answer: ok201 }
+  const digest = (v: string) => `hmac:${createHash('sha256').update(v).digest('hex')}`
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, going: () => true, stopped: () => false, stepsSoFar: () => 0,
+    frames: [frame({ frame: 1, path: '/check', query: 'recipient={n}' }), frame({ frame: 2, path: '/send', confirm: 'person', showAll: true })],
+    api: {
+      async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: body.frame, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async frameReport() { return { kind: 'ok', value: {} } },
+    },
+    press: () => ({ sha256Hex: d => createHash('sha256').update(d).digest('hex'), ask: async (q) => { items.push(q.items.map(i => i.value)); return { kind: 'denied' } } }),
+    promise: () => ({ state: () => browserPromiseState({ values: [{ digest: digest('42'), source: 'person' }], binds: [], decisions: [] }, []), digest, ask: async () => 'allowed' }),
+  })
+  await writer.hold(held(site, 'POST', '/check?recipient=42', FORM, 'title=a'))
+  await writer.hold(held(site, 'POST', '/send', FORM, 'token=1'))
+  assert.equal(items[0]?.includes('recipient=42'), true, JSON.stringify(items))
+})
+
+test('a number they gave for a field of the write does not approve the address it is sent to', async () => {
+  const frames = () => [frame({ path: '/people/{n}/send', max: 2, left: 2 })]
+  const person = [{ label: '数量', value: '42' }]
+  const w = comparingWorld(frames(), person)
+  assert.equal((await w.send('/people/42/send', 'count=42', [typed('count', '42')])).kind, 'fail')
+  assert.equal(w.asked.length, 1, 'asked about where it goes')
+  const o = comparingWorld(frames(), [{ label: '番号', value: '42' }, { label: '数量', value: '3' }])
+  await o.send('/people/42/send', 'count=3&id=42', [typed('count', '3')])
+  assert.deepEqual(o.asked, [])
+})
+
+test('the card before a press shows the values an address with an open query is sent to', () => {
+  const to = (query: string, framed = 'recipient={n}') => pressCardItems({ path: '/send', query: framed, showAll: false, show: { title: '件名' } }, shape('POST', `https://${HOST}/send?${query}`, FORM, text('title=hello')))
+  assert.notDeepEqual(to('recipient=42'), to('recipient=76'))
+  assert.deepEqual(to('recipient=42')![0], { label: CW.pressTarget, value: 'recipient=42', byAi: true })
+  assert.equal(to('token=abc123', 'token={x}')![0].value.includes('abc123'), false)
+  assert.equal(to('q=%E2%80%AE', 'q={x}')![0].value, 'q=%E2%80%AE', 'shown as sent where its text would hide')
+  assert.equal(to('v=2', 'v=2')!.length, 1, 'a fixed query is the procedure\'s own')
+  const all = pressCardItems({ path: '/send', query: 'recipient={n}', showAll: true }, shape('POST', `https://${HOST}/send?recipient=42`, FORM, text('title=hello')))
+  assert.equal(all!.some(i => i.value === 'recipient=42'), true)
 })
 
 test('a frame whose query value is not fixed (`return={x}`): any one plain value fits, the permit carries it as sent, the card says （何かの値）', async () => {

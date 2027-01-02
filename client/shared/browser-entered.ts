@@ -275,6 +275,57 @@ function theirRow(e: EnteredField, known: ReadonlyArray<{ label: string; value: 
   })
 }
 
+/** The mail addresses in a text: the one kind of destination a machine can tell by its look. */
+const mailsIn = (texts: readonly string[]): string[] =>
+  texts.flatMap(t => t.normalize('NFKC').toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? [])
+
+/** The values this write carries in a field the AI typed them into (`unseenFields` is what compares them). */
+export function typedAndSent(entered: readonly EnteredField[], shape: Pick<HeldWriteShape, 'fields' | 'nested'>): string[] {
+  const under = sentUnder(shape)
+  return entered.flatMap(e => (e.how === 'typed' ? (under.get(e.name) ?? []).filter(v => sameValue(v, e.value)) : []))
+}
+
+/** The addresses a value consists of (「名前 <a@b>」, a list of them); none where they stand in a longer text. */
+function addressesAlone(text: string): string[] {
+  const t = text.normalize('NFKC')
+  const rest = t.replace(/[^<>,;、\n]*<[^<>]*@[^<>]*>/g, ' ').replace(/\([^()]*\)/g, ' ').replace(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi, ' ')
+  return /^[\s,;、]*$/.test(rest) ? mailsIn([t]) : []
+}
+
+/**
+ * The addresses this write sends in place of one it was to go to, whatever the screen shows: one the AI typed into a field
+ * (on a page left behind: one the person gave) that the write no longer carries, or, where the page could not be asked
+ * (`entered` null), one the person gave.
+ */
+function unsentAddresses(entered: readonly EnteredField[] | null, shape: Pick<HeldWriteShape, 'fields' | 'nested'>, known: ReadonlyArray<{ label: string; value: string }>, settled: ReadonlySet<string>): UnseenField[] {
+  const sent = [...sentUnder(shape)]
+  const under = new Map(sent.map(([name, values]) => [name, values.flatMap(addressesAlone)] as const))
+  // Every address a field holds, however it is written: asked of a field whose typed address is gone.
+  const held = new Map(sent.map(([name, values]) => [name, mailsIn(values)] as const))
+  const theirs = new Set(known.flatMap(k => addressesAlone(k.value)))
+  const anywhere = new Set([...under.values()].flat())
+  const found: Array<{ name: string; label: string; wanted: string[] }> = []
+  if (entered === null) {
+    if (theirs.size > 0 && ![...theirs].some(m => anywhere.has(m))) for (const name of under.keys()) found.push({ name, label: name, wanted: [...theirs] })
+  } else {
+    for (const e of entered) {
+      if (e.how !== 'typed') continue
+      const missing = addressesAlone(e.value).filter(m => !held.get(e.name)?.includes(m) && (e.here || (theirs.has(m) && !anywhere.has(m))))
+      if (missing.length === 0) continue
+      const was = found.find(f => f.name === e.name)
+      if (was) was.wanted.push(...missing)
+      else found.push({ name: e.name, label: e.heading || e.name, wanted: missing })
+    }
+  }
+  return found.flatMap(({ name, label, wanted }) => {
+    if ([name, label].some(isSecretFieldName)) return []
+    const value = [...new Set((entered === null ? under : held).get(name))].filter(m => !theirs.has(m)).join('、')
+    const id = `${name}\naddress\n${value}`
+    if (value === '' || settled.has(id)) return []
+    return [{ id, label, shown: theirs.size === 1 ? [...theirs][0] : [...new Set(wanted)].join('、'), value }]
+  })
+}
+
 /**
  * The fields the AI entered that this write carries and whose value is none the person gave or saw (`known`). Under a
  * heading that is exactly one value's name, only that value is theirs, and what the field holds now is what counts: two
@@ -288,7 +339,8 @@ function theirRow(e: EnteredField, known: ReadonlyArray<{ label: string; value: 
  * `settled`: the ids the person already answered 「書いてよい」 for.
  */
 export function unseenFields(input: {
-  entered: readonly EnteredField[]
+  /** Null: the page could not be asked. */
+  entered: readonly EnteredField[] | null
   shape: Pick<HeldWriteShape, 'fields' | 'nested'>
   known: ReadonlyArray<{ label: string; value: string }>
   /** The plan's own fixed fields, told on its card. */
@@ -296,10 +348,12 @@ export function unseenFields(input: {
   settled: ReadonlySet<string>
 }): UnseenField[] {
   const { known } = input
+  const addresses = unsentAddresses(input.entered, input.shape, known, input.settled)
+  const entered = input.entered ?? []
   const under = sentUnder(input.shape)
   const sent = [...under.values()].flat()
   const isTick = (e: EnteredField) => e.how === 'ticked' || e.how === 'unticked'
-  const headed = (label: string, all: boolean) => input.entered.filter(e => (all || e.how !== 'changed') && browserPromiseLabelKey(e.heading) === label).length
+  const headed = (label: string, all: boolean) => entered.filter(e => (all || e.how !== 'changed') && browserPromiseLabelKey(e.heading) === label).length
   const holds = (e: EnteredField, v: string) => sameValue(v, e.value) || sameValue(v, e.words)
   const named = (e: EnteredField) => e.name !== '' && under.has(e.name) && (e.here || under.get(e.name)!.some(v => holds(e, v)))
   const itself = (e: EnteredField) => named(e) || ((e.how === 'picked' || e.how === 'unticked') && e.here)
@@ -309,10 +363,10 @@ export function unseenFields(input: {
     const is = (words: readonly string[]) => said.some(v => words.includes(v))
     return e.words === '' ? null : is(TICK_WORDS.on) ? 'ticked' : is(TICK_WORDS.off) ? 'unticked' : null
   }
-  const sets = (k: { label: string; value: string }) => input.entered.some(o => !isTick(o) && itself(o) && browserPromiseLabelKey(o.heading) === browserPromiseLabelKey(k.label) && holds(o, k.value))
-  return input.entered.flatMap((e) => {
+  const sets = (k: { label: string; value: string }) => entered.some(o => !isTick(o) && itself(o) && browserPromiseLabelKey(o.heading) === browserPromiseLabelKey(k.label) && holds(o, k.value))
+  return [...addresses, ...entered.flatMap((e) => {
     if (Object.prototype.hasOwnProperty.call(input.fixed, e.name)) return []
-    const byValue = !isTick(e) && sent.some(v => v !== '' && holds(e, v)) && !input.entered.some(o => o !== e && itself(o) && sameValue(o.value, e.value))
+    const byValue = !isTick(e) && sent.some(v => v !== '' && holds(e, v)) && !entered.some(o => o !== e && itself(o) && sameValue(o.value, e.value))
     if (!itself(e) && !byValue) return []
     const label = browserPromiseLabelKey(e.heading)
     // The person's value and the plan's own row of it are one.
@@ -337,5 +391,5 @@ export function unseenFields(input: {
     const secret = [e.heading, e.name].some(isSecretFieldName)
     if (secret) return [{ id, label: name, shown: null, value: BROWSER_WORK_CARD_WORDS.pressSecret, secret: true as const }]
     return [{ id, label: isTick(e) && e.words !== '' && e.how === 'unticked' ? e.words : name, shown, value: value || UNSEEN_WORDS.empty }]
-  })
+  })]
 }

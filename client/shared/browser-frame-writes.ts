@@ -115,8 +115,8 @@ export interface HeldWritePage {
    * the operator last looked at that same page. Null: neither is known.
    */
   headings(): Promise<ReadonlyMap<string, BrowserFieldHeading> | null>
-  /** What the AI's actions entered in the run's pages so far, this one's as it stands now (browser-entered.ts). */
-  entered?(): Promise<EnteredField[]>
+  /** What the AI's actions entered in the run's pages so far, this one's as it stands now (browser-entered.ts). Null: it does not answer and nothing was seen. */
+  entered?(): Promise<EnteredField[] | null>
   /** What its fields one chooses from offer now, a field it no longer has as the run last saw it (browser-choices.ts). Null: it had some, and does not answer. */
   choices?(): Promise<PageChoices | null>
   /** The part of it where the AI filled what this write carries (`sent`: its names), for the person's card only (browser-filled-picture.ts). */
@@ -406,7 +406,7 @@ export function pressMoneyText(value: string): string {
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings: ReadonlyMap<string, BrowserFieldHeading> | null = new Map()): PressCardItem[] | null {
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'> & { query?: string | null }, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings: ReadonlyMap<string, BrowserFieldHeading> | null = new Map()): PressCardItem[] | null {
   if (frame.showAll) return pressEveryField(frame, shape, known, headings)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
@@ -418,6 +418,7 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     if (!pressValueShowable(seg)) return null
     items.push({ label: BROWSER_WORK_CARD_WORDS.pressTarget, value: seg, byAi: true })
   }
+  items.push(...pressQueryTargets(frame.query ?? null, shape.query))
   for (const [k, sent] of shape.fields) {
     const bound = own(frame.bind, k)
     if (!bound && !own(frame.show, k)) continue
@@ -435,6 +436,22 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
   const rank = (i: PressCardItem) => (i.money || i.leftOut ? 0 : i.byAi ? 1 : 2)
   return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => item)
+}
+
+/**
+ * The parts of the address's query the frame leaves open, each with what is sent there (they say whom or what it goes
+ * to). Shown as sent where the text behind the encoding could not be read on a card; a password's or a token's is left out.
+ */
+function pressQueryTargets(pattern: string | null, sent: string | null): PressCardItem[] {
+  const parts = (sent ?? '').split('&')
+  return (pattern?.split('&') ?? []).flatMap((part, i) => {
+    if (!/=\{[nx]\}$/.test(part)) return []
+    const raw = parts[i] ?? ''
+    const read = (s: string) => { try { return decodeURIComponent(s.replace(/\+/g, ' ')) } catch { return s } }
+    const name = read(raw.slice(0, raw.indexOf('=')))
+    const value = isSecretFieldName(name) ? `${name}=${BROWSER_WORK_CARD_WORDS.pressSecret}` : pressValueShowable(read(raw)) ? read(raw) : raw
+    return [{ label: BROWSER_WORK_CARD_WORDS.pressTarget, value, byAi: true }]
+  })
 }
 
 /** A value for the card with what stands under a password, token or session name inside its JSON left out (`isSecretFieldName`). */
@@ -462,11 +479,11 @@ export function withoutSecrets(value: string): string {
  * not be asked (`asked` null) which field is a password's is not known: only a value the person gave is shown. Null when a
  * name or a value cannot be shown as it is sent: refused, never pressed.
  */
-function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, asked: ReadonlyMap<string, BrowserFieldHeading> | null): PressCardItem[] | null {
+function pressEveryField(frame: Pick<WorkFrame, 'path'> & { query?: string | null }, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, asked: ReadonlyMap<string, BrowserFieldHeading> | null): PressCardItem[] | null {
   const headings = asked ?? new Map<string, BrowserFieldHeading>()
   // Where it goes: a part the plan left open, and one it wrote out itself that holds a number (which record; not an address's `v2`).
   const open = frame.path.split('/').map(seg => (/\d/.test(seg) && !/^v\d+$/i.test(seg) ? '{x}' : seg)).join('/')
-  const target = pressCardItems({ path: open }, { ...shape, fields: new Map() })
+  const target = pressCardItems({ path: open, query: frame.query }, { ...shape, fields: new Map() })
   if (!target) return null
   const rows = [...shape.fields].filter(([k]) => !browserPromiseImplicitField(k)).map(([k, sent]) => ({ name: k, value: shape.nested?.get(k) ?? sent.map(browserValueText).join('、') }))
   if (!rows.every(r => r.name.length <= 200 && pressValueShowable(r.name) && pressValueShowable(r.value))) return null

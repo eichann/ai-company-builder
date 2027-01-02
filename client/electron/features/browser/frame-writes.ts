@@ -40,7 +40,7 @@ import { browserWriteAnswerKind, browserWriteTarget, type BrowserFrameRequest } 
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
 import { choicesAgree, type PageChoices } from '../../../shared/browser-choices'
-import { sentUnder, unseenFields } from '../../../shared/browser-entered'
+import { sentUnder, typedAndSent, unseenFields } from '../../../shared/browser-entered'
 import type { FilledPicture } from '../../../shared/browser-filled-picture'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
@@ -541,7 +541,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'unreadable' }, 'refused')
         return fail
       }
-      const verdictNow = () => browserPromiseVerdict({ frameIdx: frame.frame, frame, path: shape.path, check: c, promise: promise.state(), made: madeAll })
+      const spent = new Set<string>()
+      const verdictNow = () => browserPromiseVerdict({ frameIdx: frame.frame, frame, path: shape.path, check: c, promise: promise.state(), made: madeAll, spent })
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
         keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, target: browserWriteTarget(request), answerText: null, why: 'outside-promise' }, 'refused')
@@ -554,13 +555,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const afterReply = replied > repliesShown && frame.confirm !== 'person'
       // Every field of a write they send themselves is on its card already.
       const compares = frame.confirm === 'person' ? undefined : deps.comparesEntered ?? (replied > 0 ? () => {} : undefined)
-      const entered = compares ? await held.page?.entered?.().catch(() => null) ?? [] : []
-      const names = entered.length > 0 ? await held.page?.headings().catch(() => null) ?? null : null
-      const unseen = unseenFields({
-        entered: entered.map(e => ({ ...e, heading: (e.how !== 'ticked' && names?.get(e.name)?.heading) || e.heading })),
+      const entered = compares ? await held.page?.entered?.().catch(() => null) ?? null : []
+      const names = entered && entered.length > 0 ? await held.page?.headings().catch(() => null) ?? null : null
+      const unseen = compares ? unseenFields({
+        entered: entered?.map(e => ({ ...e, heading: (e.how !== 'ticked' && names?.get(e.name)?.heading) || e.heading })) ?? null,
         shape, known: deps.known ?? [], fixed: frame.fields, settled,
-      })
-      compares?.({ fields: Object.keys(c.fields).length, entered: entered.length, asked: unseen.length })
+      }) : []
+      compares?.({ fields: Object.keys(c.fields).length, entered: entered?.length ?? 0, asked: unseen.length })
+      for (const v of compares ? typedAndSent(entered ?? [], shape) : []) spent.add(promise.digest(v))
+      verdict = verdictNow()
       const whole = afterReply ? pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null) : []
       if (whole === null || pressHidesValue(whole)) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'not-all-shown' }, 'refused')
@@ -720,7 +723,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let told: PressCardItem[] | null = null
     if (deps.frames.some(f => f.showAll && f.left > (f === frame ? 1 : 0))) {
       headings ??= (await held.page?.headings().catch(() => null)) ?? null
-      const rows = pressCardItems({ path: frame.path, showAll: true }, shape, deps.known, headings)
+      const rows = pressCardItems({ path: frame.path, query: frame.query, showAll: true }, shape, deps.known, headings)
       told = rows && [...rows, ...attached]
     }
     // Its own names of its fields, where it leaves one empty and the person sees it on no card before it goes.

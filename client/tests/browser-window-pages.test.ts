@@ -1115,7 +1115,7 @@ void test('what the actions entered is known at the write: as the held page says
   w.contents.emit('did-navigate', {}, 'https://op.test/confirm')
   holds(w.contents, field('amount', '200'))
   const done = await press('f')
-  const said = async () => (await held.at(-1)!.page!.entered!()).map(e => [e.name, e.value, e.here])
+  const said = async () => (await held.at(-1)!.page!.entered!())?.map(e => [e.name, e.value, e.here]) ?? null
   assert.deepEqual(await said(), [['name', '前', false], ['amount', '200', true]])
   await done()
   await browse.leave()
@@ -1123,7 +1123,8 @@ void test('what the actions entered is known at the write: as the held page says
   held.splice(0)
   page(w.contents, '/')
   await (await press('g'))()
-  assert.deepEqual(await said(), [])
+  // Nothing seen and the page does not say: not the same as nothing entered (browser-entered.ts compares more then).
+  assert.equal(await said(), null)
   w.window.close()
 })
 
