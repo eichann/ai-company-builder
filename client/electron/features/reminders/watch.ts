@@ -183,13 +183,13 @@ export function createWatchDesk(deps: WatchDeskDeps) {
       const going = all.filter(w => w.endedAt === null)
       return (going.length > 0 ? going : all.slice(0, 1)).flatMap(w => onRecordOf(w) ?? [])
     },
-    /** All of the member's, for the AI's list; null: not known now. */
+    /** All of the member's, for the AI's list; null: not known now. A server without 見守り has none. */
     async items(companyId: string): Promise<{ member: string; items: WatchOnRecord[]; records: Map<string, string> } | null> {
       const member = deps.userId()
       const a = await deps.http.list(companyId)
-      if (!member || !a.ok || deps.userId() !== member) return null
+      if (!member || (!a.ok && a.code !== 'NOT_THERE') || deps.userId() !== member) return null
       const records = new Map<string, string>()
-      const items = a.value.flatMap(w => { const v = onRecordOf(w); if (v) records.set(v.id, w.recordId); return v ?? [] })
+      const items = (a.ok ? a.value : []).flatMap(w => { const v = onRecordOf(w); if (v) records.set(v.id, w.recordId); return v ?? [] })
       return { member, items, records }
     },
     async stop(companyId: string, id: string): Promise<string | null> {

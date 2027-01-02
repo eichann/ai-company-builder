@@ -60,6 +60,8 @@ test('what cannot or need not be watched makes no やること', async () => {
   const old = world()
   old.now.list = false
   assert.deepEqual(await old.start(), { say: W.oldServer })
+  // Reminders are still listed and shown there: such a server has no watch, which is not 「could not be read」.
+  assert.deepEqual((await old.desk.items('co'))?.items, [])
   const twice = world()
   await twice.start()
   assert.deepEqual(await twice.start({ find: ['7月', 'A社'] }), { say: WATCH_REFUSALS.same_thing })
