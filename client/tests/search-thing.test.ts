@@ -45,7 +45,8 @@ function world(answers: Array<string | ((page: PointPage) => string)> = [go, DON
     windows: { siteForRun: () => (now.there ? 'window-open' : now.way), personAt: () => now.person, letGo: () => { now.closed++; now.there = false }, loginMet: () => { now.met++; now.way = 'need-login' } },
   })
   const ask = (asked = false, number = '42') => search.search({ companyId: 'co', host: made.host, number, asked, signal: new AbortController().signal })
-  return { now, ask, materials, prompts, runs }
+  const find = (asked = false) => search.find({ companyId: 'co', host: made.host, asked, signal: new AbortController().signal, key: 'k', prompt: 'watch', task: () => 't', material: () => ({}), read: () => ({ kind: 'unsure' as const }) })
+  return { now, ask, find, materials, prompts, runs }
 }
 
 test('found: read by the app off the page the AI stopped on, and the window it opened is closed', async () => {
@@ -79,6 +80,16 @@ test('one who comes to the window while nobody asked ends the search: nothing re
   const w = world()
   w.now.person = true
   assert.deepEqual(await w.ask(false), { kind: 'not-looked', why: 'window-open' })
+})
+
+test('only a look that opened nothing says so: a run that was made may not be tried again the next minute', async () => {
+  const closed = world()
+  closed.now.way = 'window-open'
+  assert.deepEqual(await closed.find(), { kind: 'not-looked', why: 'window-open', unopened: true })
+  // Someone came while it ran: a run was made.
+  const ran = world()
+  ran.now.person = true
+  assert.deepEqual(await ran.find(), { kind: 'not-looked', why: 'window-open' })
 })
 
 test('switched off, or a site the company does not allow: nothing is started', async () => {
