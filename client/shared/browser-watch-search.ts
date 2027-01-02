@@ -57,7 +57,7 @@ function namedBy(text: string, key: string): boolean {
   const line = bare(text)
   for (let i = line.indexOf(key); i >= 0; i = line.indexOf(key, i + 1)) {
     const after = line.slice(i + key.length)
-    if (!/[\p{L}\p{N}]$/u.test(line.slice(0, i)) && (/^(?:様|殿|御中|氏)/u.test(after) || !/^[\p{Script=Han}\p{Script=Katakana}\p{Script=Latin}\p{N}ー]/u.test(after))) return true
+    if (!/[\p{L}\p{N}]$/u.test(line.slice(0, i)) && (/^(?:様|殿|御中|氏|さん|の)/u.test(after) || !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Latin}\p{N}ー]/u.test(after))) return true
   }
   return false
 }
