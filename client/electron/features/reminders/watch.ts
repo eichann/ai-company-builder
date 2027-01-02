@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { companyToday } from '../../../../shared/core/company-day'
+import { LOOK_FRESH_MS } from '../../../../shared/core/entrusted-reminders'
 import { watchProblem, watchThingKey, WATCH_LIMITS, WATCH_REFUSALS, type SiteWatchPlan, type WatchSeen } from '../../../../shared/core/site-watches'
 import { readWatch, watchMaterial, watchSearchTask, type WatchedThing, type WatchRead } from '../../../shared/browser-watch-search'
 import { WATCH_WORDS, reminderDay, type WatchOnRecord } from '../../../shared/reminder-views'
@@ -26,7 +27,7 @@ export const WATCH_DESK_WORDS = {
   busy: 'このサイトで、AI の別の作業が動いています。終わってから、もう一度頼んでください。何も始めていません。',
   notRead: 'サイトを見に行けませんでした。少し待ってから、もう一度頼んでください。何も始めていません。',
   failed: 'うまくいきませんでした。少し待ってから、もう一度頼んでください。',
-  already: (said: string | null) => `画面を見たところ、もうそうなっています${said ? `（画面では「${said}」）` : ''}。見守りは始めていません。`,
+  already: '画面を見たところ、もうそうなっています。見守りは始めていません。',
   started: (until: string, due: string | null) =>
     `見守りを始めました。「${until}」になったら知らせます。${due === null ? '' : `期限は${reminderDay(due)}で、過ぎた時も知らせます。`}1日1回、このパソコンで ACB が開いている間に見に行きます。誰にも何も送りません。`,
   unsureNow: (keys: readonly string[]) => `いまは画面で${keys.map(k => `「${k}」`).join('')}の件を確かめられませんでした。画面の書き方と違う言葉があれば、教えてください。`,
@@ -88,21 +89,23 @@ export function createWatchDesk(deps: WatchDeskDeps) {
     const { signal } = cut
     const mine = () => !signal.aborted && deps.userId() === person
     tried.set(key, now() + WATCH_LOOKS.againMs)
-    // Asked for first: the server counts the look's age from here.
-    const lookId = await deps.http.begin(companyId, w.id)
-    if (!lookId || !mine()) return
+    const from = now()
     const r = await find(companyId, w.site, { title: w.title, until: w.until, keys: w.keys }, false, signal)
     if (!mine()) return
     if (r.kind === 'not-looked') {
-      // Nothing opened: tried again at the next tick.
-      if (r.why === 'window-open' || r.why === 'busy') { tried.delete(key); return }
+      // Nothing opened: tried again at the next tick. Anything else (a run the server or the AI turned down) waits.
+      if (r.unopened && (r.why === 'window-open' || r.why === 'busy')) { tried.delete(key); return }
       const words = r.why === 'need-login' ? W.tellLogin : r.why === 'not-allowed' ? W.tellNotAllowed : null
       if (words && !told.has(`${key}/${words}`)) { told.add(`${key}/${words}`); deps.tell(companyId, { title: w.title, recordId: w.recordId }, words) }
       return
     }
     told.delete(`${key}/${W.tellLogin}`)
     told.delete(`${key}/${W.tellNotAllowed}`)
-    if (await deps.http.answer(companyId, w.id, lookId, seenOf(r)) && mine()) changed(companyId)
+    // Begun only now: the server keeps the newest look alone, so a PC that could not read takes nothing from one that can.
+    // What was read long ago (the PC slept) is not answered.
+    if (now() - from > LOOK_FRESH_MS) return
+    const lookId = await deps.http.begin(companyId, w.id)
+    if (lookId && mine() && await deps.http.answer(companyId, w.id, lookId, seenOf(r)) && mine()) changed(companyId)
   }
 
   async function tick(): Promise<void> {
@@ -134,7 +137,7 @@ export function createWatchDesk(deps: WatchDeskDeps) {
   const onRecordOf = (w: WatchView): WatchOnRecord | null => (w.title === null || w.until === null || w.site === null ? null : {
     watch: true, id: w.id, about: w.title, until: w.until, site: w.site, due: w.due,
     ended: w.endedAt === null ? null : WATCH_WORDS.ended[w.endReason ?? ''] ?? WATCH_WORDS.over,
-    unsure: w.endedAt === null && w.state === 'unsure', said: w.said, looked: w.checkedAt,
+    unsure: w.endedAt === null && w.state === 'unsure', looked: w.checkedAt,
   })
 
   return {
@@ -157,9 +160,9 @@ export function createWatchDesk(deps: WatchDeskDeps) {
 
       const read = await find(companyId, ask.site, { title: ask.what, until: ask.until, keys: ask.find }, true, signal)
       if (!mine()) return { say: W.failed }
-      if (read.kind === 'not-looked') return { say: read.why === 'not-allowed' ? W.notAllowed : read.why === 'need-login' ? W.needLogin : read.why === 'busy' ? W.busy : W.notRead }
+      if (read.kind === 'not-looked') return { say: read.why === 'not-allowed' ? W.notAllowed : read.why === 'need-login' ? W.needLogin : read.why === 'busy' && read.unopened ? W.busy : W.notRead }
       const seen = seenOf(read)
-      if (seen.is === 'done') return { say: W.already(seen.said) }
+      if (seen.is === 'done') return { say: W.already }
 
       const row = await deps.records.createTask(companyId, { type: 'task', title: ask.what, personal: true, fields: { assignee: me } })
       const recordId = row.ok ? (row.value as { record: { id: string } }).record.id : null
@@ -204,6 +207,8 @@ export function createWatchDesk(deps: WatchDeskDeps) {
       timer ??= setInterval(() => { void tick().catch(() => {}) }, WATCH_LOOKS.tickMs)
     },
     tick,
+    /** Another person signs in: what runs is cut, and nothing of the one before is kept. */
+    forget,
     halt(): void { if (timer) clearInterval(timer); timer = null; cut.abort() },
   }
 }

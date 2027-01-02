@@ -1323,6 +1323,7 @@ const watchDesk = createWatchDesk({
 })
 agentControl.policy.onPolicy(companyId => watchDesk.know(companyId))
 lifecycle.beforeQuit(() => watchDesk.halt())
+onSignOut.forget(() => watchDesk.forget())
 registerRemindersIpc(ipc, { desk: reminderDesk, watches: watchDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const reminderLooks = createReminderLooks({
   api: {

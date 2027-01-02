@@ -18,7 +18,6 @@ export function WatchPanel({ watch, stop, named = false }: { watch: WatchOnRecor
         <div className="mt-2 space-y-1">
           <p>{W.site(watch.site)}</p>
           <p>{watch.looked ? W.looked(watch.looked) : W.notLooked}</p>
-          {watch.said && <p>{W.said(watch.said)}</p>}
           {going && <p>{W.every}</p>}
         </div>
       </details>

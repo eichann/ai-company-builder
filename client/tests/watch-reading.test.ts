@@ -19,9 +19,9 @@ const answer = (o: object) => JSON.stringify(o)
 const at = (p: PointPage, words: string[], o: object, thing = PAYMENT) => readWatch(answer({ line: lineOf(p, ...words), ...o }), p, thing)
 
 test('a ledger: the row of the thing’s own words says how it stands', () => {
-  assert.deepEqual(at(LEDGER, ['A社', '7月'], { state: 'not_yet', words: '未入金' }), { kind: 'read', seen: { is: 'not_yet', said: '未入金' } })
+  assert.deepEqual(at(LEDGER, ['A社', '7月'], { state: 'not_yet', words: '未入金' }), { kind: 'read', seen: { is: 'not_yet' } })
   const paid = page(table(HEADS, ['A社', '2027年7月', '120,000円', '入金済']))
-  assert.deepEqual(at(paid, ['A社'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+  assert.deepEqual(at(paid, ['A社'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done' } })
 })
 
 test('another month’s or another company’s row is never the thing’s', () => {
@@ -41,24 +41,24 @@ test('a word in the page’s heading does not make one of two rows the thing', (
   const two = page(`<h2>A社</h2>${table(['対象月', '状態'], ['2027年7月', '入金済'], ['2027年7月', '未入金'])}`)
   assert.deepEqual(at(two, ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
   const one = page(`<h2>A社</h2>${table(['対象月', '状態'], ['2027年6月', '未入金'], ['2027年7月', '入金済'])}`)
-  assert.deepEqual(at(one, ['7月'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+  assert.deepEqual(at(one, ['7月'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done' } })
 })
 
 test('lines and blocks that are no table: another one’s words never stand in for the thing’s', () => {
   const lines = page('<h2>入金</h2><div>A社 2027年6月 入金済</div><div>B社 2027年7月 未入金</div>')
   assert.deepEqual(at(lines, ['A社'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
   const line = page('<h2>入金</h2><div>A社 2027年7月 入金済</div>')
-  assert.deepEqual(at(line, ['A社'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+  assert.deepEqual(at(line, ['A社'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done' } })
   assert.deepEqual(at(page('<div>A社 2027年7月 入金済</div><div>A社 2027年7月 未入金</div>'), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
   const card = (month: string, state: string) => `<dl><dt>対象月</dt><dd>${month}</dd><dt>状態</dt><dd>${state}</dd></dl>`
   assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年6月', '入金済')}${card('2027年7月', '未入金')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
   assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年7月', '入金済')}${card('2027年7月', '未入金')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
-  assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年7月', '入金済')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+  assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年7月', '入金済')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done' } })
 })
 
 test('the thing’s own page: its headings and values carry its words', () => {
   const own = page('<table><tr><th>取引先</th><td>A社</td></tr><tr><th>対象月</th><td>2027年7月</td></tr><tr><th>状態</th><td>入金済</td></tr></table>')
-  assert.deepEqual(at(own, ['状態'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+  assert.deepEqual(at(own, ['状態'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done' } })
 })
 
 test('words that are not on the line, a page cut short, no answer: unsure', () => {
@@ -67,8 +67,15 @@ test('words that are not on the line, a page cut short, no answer: unsure', () =
   for (const a of ['{"state":null}', 'なし', answer({ line: 99, state: 'done', words: '入金済' })]) assert.deepEqual(readWatch(a, LEDGER, PAYMENT), { kind: 'unsure' }, a)
 })
 
-test('an amount or a day is read but never handed on to be kept', () => {
-  assert.deepEqual(at(LEDGER, ['A社', '7月'], { state: 'done', words: '120,000円' }), { kind: 'read', seen: { is: 'done', said: null } })
+test('no word of the screen is handed on, an amount least of all', () => {
+  assert.deepEqual(at(LEDGER, ['A社', '7月'], { state: 'done', words: '120,000円' }), { kind: 'read', seen: { is: 'done' } })
+})
+
+test('a name is found where a cell or a word starts, and not inside a longer name', () => {
+  const thing = (key: string): WatchedThing => ({ ...PAYMENT, keys: [key] })
+  const paid = (cell: string, key: string) => at(page(table(['取引先', '状態'], [cell, '入金済'])), ['入金済'], { state: 'done', words: '入金済' }, thing(key)).kind
+  for (const [cell, key] of [['南青空商事', '青空商事'], ['小山田', '山田'], ['山田花子', '山田'], ['青空商事販売', '青空商事']]) assert.equal(paid(cell, key), 'unsure', cell)
+  for (const [cell, key] of [['青空商事', '青空商事'], ['青空商事 御中', '青空商事'], ['山田様', '山田'], ['担当：山田', '山田'], ['青空商事の分', '青空商事']]) assert.equal(paid(cell, key), 'read', cell)
 })
 
 const REVIEW: WatchedThing = { title: '佐倉さんの評価', until: '評価が入力された', keys: ['佐倉 花'] }
@@ -77,8 +84,8 @@ const sheet = (cell: string) => page(table(SHEET_HEADS, ['佐倉 花', 'A', cell
 const blank = (p: PointPage, column = '上長評価', state = 'not_yet') => readWatch(answer({ line: lineOf(p, '佐倉'), state, column }), p, REVIEW)
 
 test('an evaluation sheet: a blank under the heading is 「まだ」', () => {
-  assert.deepEqual(blank(sheet('')), { kind: 'read', seen: { is: 'not_yet', said: '未入力' } })
-  assert.deepEqual(at(sheet('B'), ['佐倉'], { state: 'done', words: 'B' }, REVIEW), { kind: 'read', seen: { is: 'done', said: 'B' } })
+  assert.deepEqual(blank(sheet('')), { kind: 'read', seen: { is: 'not_yet' } })
+  assert.deepEqual(at(sheet('B'), ['佐倉'], { state: 'done', words: 'B' }, REVIEW), { kind: 'read', seen: { is: 'done' } })
 })
 
 test('a blank is told from what is missing or hidden, and never says 「済み」', () => {

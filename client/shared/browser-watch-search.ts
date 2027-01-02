@@ -15,7 +15,7 @@
  * No site word and no business word. Pure.
  */
 import { outsideValue } from '../../shared/core/outside-text'
-import { watchSaid, type WatchSeen } from '../../shared/core/site-watches'
+import type { WatchSeen } from '../../shared/core/site-watches'
 import { OPERATOR_OUTSIDE_LINE, type MarkedRow } from './browser-browse'
 import { headingSaid, said, type PointPage } from './browser-point'
 import { bare, names } from './browser-seen-state'
@@ -46,6 +46,22 @@ export const watchMaterial = (thing: WatchedThing, page: PointPage) => ({
 
 export type WatchRead = { kind: 'read'; seen: Exclude<WatchSeen, { is: 'unsure' }> } | { kind: 'unsure' }
 
+/**
+ * Whether the line names the thing by this word. One that starts with a digit: as `names` has it. Any other starts a cell or
+ * a word (「南青空商事」 is not 「青空商事」), and is not run on into a longer name (「山田花子」 is not 「山田」); the marks
+ * of respect after it are not part of the name.
+ */
+function namedBy(text: string, key: string): boolean {
+  if (!names(text, key)) return false
+  if (/^\p{N}/u.test(key)) return true
+  const line = bare(text)
+  for (let i = line.indexOf(key); i >= 0; i = line.indexOf(key, i + 1)) {
+    const after = line.slice(i + key.length)
+    if (!/[\p{L}\p{N}]$/u.test(line.slice(0, i)) && (/^(?:様|殿|御中|氏)/u.test(after) || !/^[\p{Script=Han}\p{Script=Katakana}\p{Script=Latin}\p{N}ー]/u.test(after))) return true
+  }
+  return false
+}
+
 /** A table of one thing's own headings and values: each row headed in its first cell alone. */
 const ownTable = (t: NonNullable<PointPage['marks']>['tables'][number]) => !!t.rows && t.rows.every(r => r.head[0] && !r.head.slice(1).some(Boolean))
 
@@ -62,7 +78,7 @@ function ofTheThing(page: PointPage, at: number, keys: readonly string[]): boole
   const own = new Set(tables.filter(ownTable).flatMap(t => t.at))
   const heads = new Set(tables.flatMap(t => (ownTable(t) ? [] : t.rows?.[0]?.at ?? [])))
   const list = new Set(page.lines.flatMap((l, i) => (l.cells !== null && !own.has(i) ? [i] : [])))
-  const holds = (i: number, key: string) => names(page.lines[i].text, said(key))
+  const holds = (i: number, key: string) => namedBy(page.lines[i].text, said(key))
   const among = (lines: Iterable<number>, key: string) => [...lines].some(i => holds(i, key))
   const rows = [...list].filter(i => !heads.has(i))
   if (list.has(at)) {
@@ -108,12 +124,12 @@ export function readWatch(answer: string, page: PointPage, thing: WatchedThing):
   const line = page.lines[at]
   if (!line || (v.state !== 'done' && v.state !== 'not_yet') || !ofTheThing(page, at, thing.keys)) return unsure
   if (typeof v.column === 'string') {
-    return v.state === 'not_yet' && v.words === undefined && blankUnder(page, at, v.column) ? { kind: 'read', seen: { is: 'not_yet', said: '未入力' } } : unsure
+    return v.state === 'not_yet' && v.words === undefined && blankUnder(page, at, v.column) ? { kind: 'read', seen: { is: 'not_yet' } } : unsure
   }
   if (typeof v.words !== 'string') return unsure
   const words = bare(said(v.words))
   const places = line.cells ?? [line.text]
   if (words === '' || words.length > 40 || !places.some(p => bare(p).includes(words))) return unsure
-  // Read, and kept only when it is a short word with no figure in it.
-  return { kind: 'read', seen: { is: v.state, said: watchSaid(words) } }
+  // The words are checked against the page and go no further.
+  return { kind: 'read', seen: { is: v.state } }
 }

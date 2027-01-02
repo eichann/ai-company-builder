@@ -40,7 +40,7 @@ const LIST: RecordToolDescriptor = {
 const SHOW: RecordToolDescriptor = {
   name: 'reminders_show', readOnly: true, display: recordToolDisplay('reminders_show'),
   schema: z.object({ recordId: z.string().regex(RECORD_ID_RE).describe('reminders_list の recordId') }).strict(),
-  description: '任せた催促1つを、カードにして画面に出す。メンバーが「止めて」「くわしく見せて」と頼んだときに使う。AI は止めない：メンバーがカードの［催促を止める］を押すと止まる。「止めました」とは言わない。\n' +
+  description: '任せた催促か見守りの1つを、カードにして画面に出す。メンバーが「止めて」「やめて」「くわしく見せて」と頼んだときに使う。AI は止めない：メンバーがカードの［催促を止める］（見守りは［見守りをやめる］）を押す。「止めました」とは言わない。\n' +
     'Show one of them as the app\'s card, when the member asks to stop or see it. You never stop it; the member\'s press on the card does.',
 }
 const line = (max: number) => z.string().min(1).max(max)
@@ -69,7 +69,7 @@ const WATCH: RecordToolDescriptor = {
 }
 const LISTED = 50
 const json = (v: unknown) => JSON.stringify(v)
-const UNKNOWN = { checked: false, why: 'いまは催促の様子を読めません。少し待ってから、もう一度確かめてください。' }
+const UNKNOWN = { checked: false, why: 'いまは様子を読めません。少し待ってから、もう一度確かめてください。' }
 
 export function reminderToolsProvider(companyId: string, deps: ReminderToolDeps, onAppCard?: AppCardSink): RecordToolProvider {
   // Now, as the turn begins: another member signed in later is not whom it is for.
@@ -83,7 +83,7 @@ export function reminderToolsProvider(companyId: string, deps: ReminderToolDeps,
     const cards = onAppCard ? [SHOW, ...(chase ? [ENTRUST] : []), ...(watch ? [WATCH] : [])] : []
     return {
       specs: [LIST, ...cards],
-      instructions: `\n任せた催促のことを聞かれたら reminders_list で読む。${onAppCard ? '止めたいと言われたら reminders_show でカードを出す（AI は止められない）。' : ''}${chase ? 'もう出した申請の催促を任せたいと言われたら chase_entrust。' : ''}${watch ? `サイトの様子を見て知らせてほしいと言われたら watch_start（今日は ${companyToday(Date.now(), DEFAULT_COMPANY_TIME_ZONE)}）。` : ''}`,
+      instructions: `\n任せた催促のことを聞かれたら reminders_list で読む。${onAppCard ? '止めたい・やめたいと言われたら reminders_show でカードを出す（AI は止められない）。' : ''}${chase ? 'もう出した申請の催促を任せたいと言われたら chase_entrust。' : ''}${watch ? `サイトの様子を見て知らせてほしいと言われたら watch_start（今日は ${companyToday(Date.now(), DEFAULT_COMPANY_TIME_ZONE)}）。` : ''}`,
       async execute(name, raw) {
         const spec = [LIST, ...cards].find(s => s.name === name)
         const input = spec?.schema.safeParse(raw ?? {})
@@ -110,14 +110,17 @@ export function reminderToolsProvider(companyId: string, deps: ReminderToolDeps,
             items: own.items.slice(0, LISTED).map(i => ({ recordId: i.recordId, title: outsideValue(i.title), going: i.row.is !== 'ended', now: outsideValue(reminderRowText(i.row, reminderDay)) })),
             watches: (watched?.items ?? []).slice(0, LISTED).map(w => ({
               recordId: watched!.records.get(w.id), title: outsideValue(w.about), until: outsideValue(w.until), due: w.due, going: w.ended === null,
-              now: outsideValue(w.ended ?? (w.unsure ? '画面で確かめられていません' : w.said ?? '')),
+              now: outsideValue(w.ended ?? (w.unsure ? '画面で確かめられていません' : '')),
             })),
           })
         }
         const { recordId } = input.data as { recordId: string }
-        if (!own.items.some(i => i.recordId === recordId) && ![...watched?.records.values() ?? []].includes(recordId)) return json({ error: 'この記録に、任せた催促や見守りはありません。' })
+        const reminds = own.items.some(i => i.recordId === recordId), watches = [...watched?.records.values() ?? []].includes(recordId)
+        if (!reminds && !watches) return json({ error: 'この記録に、任せた催促や見守りはありません。' })
         onAppCard!(appCardPart(REMINDER_CARD, { id: randomUUID(), companyId, recordId }))
-        return json({ shown: '「任せた催促」のカードを画面に出しました。まだ何も止めていません。メンバーが［催促を止める］を押すと止まります。' })
+        const what = [reminds && '「任せた催促」', watches && '「見守り」'].filter(Boolean).join('と')
+        const how = [reminds && '［催促を止める］を押すと催促が止まります', watches && '［見守りをやめる］を押すと見守りが終わります'].filter(Boolean).join('。')
+        return json({ shown: `${what}のカードを画面に出しました。まだ何も止めていません。メンバーが${how}。` })
       },
     }
   }

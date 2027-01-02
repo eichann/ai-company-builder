@@ -4,7 +4,7 @@
  */
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { watchOutsideText, watchSaid, type SiteWatchPlan, type WatchSeen } from '../../../shared/core/site-watches'
+import { watchOutsideText, type SiteWatchPlan, type WatchSeen } from '../../../shared/core/site-watches'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { initDatabase } from '../../src/db'
@@ -17,8 +17,8 @@ const CO = 'co-1'
 const sakura = { companyId: CO, userId: 'u-sakura' }
 const hayashi = { companyId: CO, userId: 'u-hayashi' }
 const PAYMENT: SiteWatchPlan = { kind: 'watch', v: 1, recordId: 'task-1', title: 'A社の7月分の入金', until: '入金済になった', site: 'ledger.example', keys: ['A社', '7月'], due: null }
-const done: WatchSeen = { is: 'done', said: '入金済' }
-const notYet: WatchSeen = { is: 'not_yet', said: '未入金' }
+const done: WatchSeen = { is: 'done' }
+const notYet: WatchSeen = { is: 'not_yet' }
 const unsure: WatchSeen = { is: 'unsure' }
 
 const empty = (() => {
@@ -63,13 +63,13 @@ const words = () => told.map(t => svc.notice(sakura, t.key)?.text)
 const view = (id: string) => svc.listOwn(sakura).find(w => w.id === id)!
 
 describe('one ends once, and only what was read for certain ends it as met', () => {
-  it('done: told once, in the app with the state’s word, outside without it', () => {
+  it('done: told once', () => {
     const id = made()
     expect(look(id, notYet)).toEqual({ is: 'noted' })
     expect(told).toEqual([])
     expect(look(id, done)).toEqual({ is: 'ended', why: 'met' })
     expect(told).toEqual([{ userId: 'u-sakura', key: `site_watch:${id}:1` }])
-    expect(svc.notice(sakura, told[0].key)).toEqual({ text: '「A社の7月分の入金」：動きがありました（画面では「入金済」）。', outside: '「A社の7月分の入金」に動きがありました。ACB で確かめてください。', recordId: 'task-1' })
+    expect(svc.notice(sakura, told[0].key)).toEqual({ text: '「A社の7月分の入金」：動きがありました。', outside: '「A社の7月分の入金」に動きがありました。ACB で確かめてください。', recordId: 'task-1' })
     expect(code(svc.startLook(sakura, id))).toBe('not_found')
     svc.sweep(CO)
     expect(told).toHaveLength(1)
@@ -151,14 +151,19 @@ describe('its day is the program’s to judge, and passing it is another notice 
 })
 
 describe('what is kept and who is told', () => {
-  it('of the screen only a short word with no figure is kept', () => {
-    for (const s of ['120,000円', '１２０００', '2027/07/31', '¥', 'A社 | 入金済 | 七万円', 'あ'.repeat(21)]) expect(watchSaid(s), s).toBeNull()
+  it('no word of the screen is kept, whatever is sent', () => {
     const id = made()
-    look(id, { is: 'not_yet', said: '残り 120,000' })
-    expect(conn.prepare('SELECT last_said FROM site_watches').get()).toEqual({ last_said: null })
-    // The database refuses it too, whoever writes it.
-    expect(() => conn.prepare("UPDATE site_watches SET last_said = '120000'").run()).toThrow(/CHECK/)
-    expect(view(id).said).toBeNull()
+    look(id, { is: 'done', said: '残り 120,000円' } as WatchSeen)
+    const kept = JSON.stringify([conn.prepare('SELECT * FROM site_watches').all(), conn.prepare('SELECT * FROM site_watch_events').all(), view(id), words()])
+    expect(kept).not.toContain('120,000')
+  })
+
+  it('a record that cannot be read now hides its words, in the list and in a notice', () => {
+    const id = made()
+    look(id, done)
+    record = 'unsure'
+    expect(view(id)).toMatchObject({ title: null, until: null, site: null, keys: null })
+    expect(svc.notice(sakura, told[0].key)).toBeNull()
   })
 
   it('nothing outside carries the state’s word or a day', () => {
@@ -203,8 +208,8 @@ describe('asked twice, or wrongly', () => {
     expect(made()).toBe(id)
     expect(code(svc.register(sakura, { ...PAYMENT, recordId: 'task-2', keys: ['7月', 'Ａ社'] }, 'press-0002'))).toBe('same_thing')
     expect(code(svc.register(sakura, { ...PAYMENT, keys: ['B社'] }, 'press-0003'))).toBe('in_force')
-    // Another member's of the same thing is theirs.
-    expect(code(svc.register(hayashi, { ...PAYMENT, recordId: 'task-3' }, 'press-0001'))).toBe('ok')
+    // Another member's is theirs, of the same thing on the very same record too: nobody learns that somebody else watches it.
+    expect(code(svc.register(hayashi, PAYMENT, 'press-0001'))).toBe('ok')
   })
 
   it('a shape it does not know, a day gone by, an unread record: nothing is made', () => {

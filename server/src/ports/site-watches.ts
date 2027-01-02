@@ -18,7 +18,6 @@ export interface SiteWatchRow {
   /** When a look last answered, and how it stood then. */
   checkedAt: string | null
   lastState: SiteWatchState | null
-  lastSaid: string | null
   unsureCount: number
   nextAt: string
   endedAt: string | null
@@ -40,7 +39,7 @@ export interface SiteWatchRepository {
   live(after: string, limit: number): SiteWatchRow[]
   startLook(id: string, lookId: string, at: string): boolean
   /** The newest look's one answer, written; false when it is not the newest, was answered, or the watch ended. */
-  answer(id: string, lookId: string, seen: { at: string; state: SiteWatchState; said: string | null; unsureCount: number; nextAt: string }): boolean
+  answer(id: string, lookId: string, seen: { at: string; state: SiteWatchState; unsureCount: number; nextAt: string }): boolean
   /** Ends it, once. */
   end(id: string, reason: WatchEndReason, at: string): boolean
   /** Adds what came about; its number among this watch's. */

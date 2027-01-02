@@ -10,8 +10,6 @@ import { addDays, isCalendarDate } from './business-days'
 
 export const WATCH_LIMITS = Object.freeze({
   title: 200, until: 200, key: 40, keys: 3,
-  /** The state's short word off the screen: nothing longer is kept. */
-  said: 20,
   /** In force at once, per member: each one is a window and an AI's task. */
   live: 10,
   daysAhead: 366,
@@ -63,14 +61,9 @@ export function watchProblem(p: SiteWatchPlan, today: string): string | null {
 /** The same thing on the same site, however its words were ordered or spaced. */
 export const watchThingKey = (keys: readonly string[]): string => keys.map(k => k.normalize('NFKC').replace(/\s+/g, '').toLowerCase()).sort().join('\n')
 
-/**
- * The state's short word as it may be kept, or null. Never a figure, an amount or a day, and never a line: what is kept of
- * the screen is only how the thing stands.
- */
-export const watchSaid = (s: unknown): string | null => (line(s, WATCH_LIMITS.said) && !/[\p{N}\p{Sc}|円]/u.test(s) ? s.trim() : null)
-
 export type SiteWatchState = 'done' | 'not_yet' | 'unsure'
-export type WatchSeen = { is: 'done' | 'not_yet'; said: string | null } | { is: 'unsure' }
+/** Of the screen only this goes on: no word of it is kept or told, as one could carry a name or an amount. */
+export type WatchSeen = { is: SiteWatchState }
 
 /** `record_gone`, `person`, `owner_gone`: not about the thing. */
 export type WatchEndReason = 'person' | 'met' | 'overdue' | 'expired' | 'record_gone' | 'owner_gone'
@@ -98,7 +91,6 @@ export interface WatchNotice {
   kind: WatchEventKind
   /** Null once it may not be named. */
   title: string | null
-  said: string | null
   due: string | null
   /** The company's day it was told of. */
   day: string
@@ -110,7 +102,7 @@ export interface WatchNotice {
 export function watchNoticeText(n: WatchNotice): string {
   const about = n.title === null ? '' : `「${n.title}」：`
   switch (n.kind) {
-    case 'met': return `${about}動きがありました${n.said === null ? '' : `（画面では「${n.said}」）`}。${n.due !== null && n.day > n.due ? `期限（${dayWords(n.due)}）の後に確かめたので、いつ起きたかはサイトで確かめてください。` : ''}`
+    case 'met': return `${about}動きがありました。${n.due !== null && n.day > n.due ? `期限（${dayWords(n.due)}）の後に確かめたので、いつ起きたかはサイトで確かめてください。` : ''}`
     case 'overdue': {
       const seen = n.last?.state === 'not_yet' ? `最後に確かめた時（${dayWords(n.last.day)}）は、まだでした。` : '様子は確かめられませんでした。サイトで確かめてください。'
       return `${about}期限（${n.due === null ? '決めた日' : dayWords(n.due)}）を過ぎました。${seen}見守りはここで終わります。`

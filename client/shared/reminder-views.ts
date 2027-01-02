@@ -228,7 +228,7 @@ export const REMINDER_WORDS = {
   later: '申請は済みました。催促はまだ任せられていません。',
   laterButton: '催促も任せる',
   heading: '任せた催促',
-  noneHere: '催促の様子は、いまは見られません。',
+  noneHere: '様子は、いまは見られません。',
   turn: (t: NonNullable<ReminderOnRecord['turn']>, steps: readonly ReminderStepShown[]) =>
     `${onlyPerson(steps) || !steps[t.step] ? '' : `${steps[t.step].name}・`}${named(t.people)}の承認を待っています`,
   turnUnseen: '承認を待っています',
@@ -309,8 +309,6 @@ export interface WatchOnRecord {
   ended: string | null
   /** The last look could not tell. */
   unsure: boolean
-  /** The state's short word off the screen, when one was kept. */
-  said: string | null
   /** When it was last looked at (ISO), or not yet. */
   looked: string | null
 }
@@ -335,7 +333,6 @@ export const WATCH_WORDS = {
   every: '1日1回、このパソコンで ACB が開いている間に見に行きます。誰にも何も送りません。',
   looked: (at: string) => `最後に確かめたのは ${reminderDay(at)}`,
   notLooked: 'まだ様子を確かめていません',
-  said: (said: string) => `画面の状態：${said}`,
   ended: {
     person: 'あなたがやめました。', met: '動きがあったので、終わりました。サイトの画面でも確かめてください。', overdue: '期限を過ぎたので、終わりました。',
     expired: '長くたったので、終わりました。', record_gone: '元の仕事が見られなくなったので、終わりました。', owner_gone: '終わりました。',

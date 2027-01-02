@@ -5,7 +5,7 @@ import type { Answered } from './api'
 /** The server's view, as far as this app reads it. */
 export interface WatchView {
   id: string; recordId: string; title: string | null; until: string | null; site: string | null; keys: string[] | null; due: string | null
-  checkedAt: string | null; state: 'done' | 'not_yet' | 'unsure' | null; said: string | null; nextAt: string | null; endedAt: string | null; endReason: string | null
+  checkedAt: string | null; state: 'done' | 'not_yet' | 'unsure' | null; nextAt: string | null; endedAt: string | null; endReason: string | null
 }
 
 export interface WatchHttp {
@@ -26,7 +26,7 @@ export function watchViewOf(v: unknown): WatchView | null {
     id: w.id, recordId: w.recordId, title: text(w.title), until: text(w.until), site: text(w.site),
     keys: Array.isArray(w.keys) && w.keys.every(k => typeof k === 'string') ? w.keys as string[] : null,
     due: text(w.due), checkedAt: text(w.checkedAt), state: w.state === 'done' || w.state === 'not_yet' || w.state === 'unsure' ? w.state : null,
-    said: text(w.said), nextAt: text(w.nextAt), endedAt: text(w.endedAt), endReason: text(w.endReason),
+    nextAt: text(w.nextAt), endedAt: text(w.endedAt), endReason: text(w.endReason),
   }
 }
 
@@ -44,7 +44,9 @@ export function createWatchHttp(deps: { baseUrl: () => string; cookies: () => st
       const json = await res.json().catch(() => null) as { data?: unknown; code?: unknown; error?: unknown } | null
       if (res.ok) { const value = read(json?.data); return value === null ? none : { ok: true, value } }
       const code = text(json?.code)
-      return { ok: false, code: code ?? (res.status === 404 ? 'NOT_THERE' : null), say: code ? text(json?.error) : null }
+      // A door the server does not have answers 404 with no code of its own; ours always say `WATCH_…`.
+      if (res.status === 404 && (code === null || code === 'NOT_FOUND')) return { ok: false, code: 'NOT_THERE', say: null }
+      return { ok: false, code, say: code ? text(json?.error) : null }
     } catch { return none }
   }
   return {

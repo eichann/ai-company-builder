@@ -24,7 +24,6 @@ export const siteWatchSchema = `
       look_started_at TEXT,
       checked_at TEXT,
       last_state TEXT CHECK (last_state IN ('done', 'not_yet', 'unsure')),
-      last_said TEXT CHECK (length(last_said) <= 20 AND last_said NOT GLOB '*[0-9]*'),
       unsure_count INTEGER NOT NULL DEFAULT 0,
       next_at TEXT NOT NULL,
       ended_at TEXT,
@@ -34,7 +33,7 @@ export const siteWatchSchema = `
       CHECK ((look_id IS NULL) = (look_started_at IS NULL)),
       CHECK (ended_at IS NOT NULL OR (title IS NOT NULL AND until_text IS NOT NULL AND site IS NOT NULL AND keys IS NOT NULL AND thing_key IS NOT NULL))
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_site_watches_record ON site_watches(company_id, record_id) WHERE ended_at IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_site_watches_record ON site_watches(company_id, user_id, record_id) WHERE ended_at IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_site_watches_thing ON site_watches(company_id, user_id, site, thing_key) WHERE ended_at IS NULL;
 
     CREATE TABLE IF NOT EXISTS site_watch_events (

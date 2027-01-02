@@ -22,6 +22,8 @@ export interface ThingSearchDeps {
 }
 
 export type SearchNotRead = Extract<SeenOutcome, { kind: 'not-looked' }>['why']
+/** `unopened`: nothing was opened and no AI asked, so the next moment may do. Absent: a run was made or asked of the server. */
+export type NotLooked = { kind: 'not-looked'; why: SearchNotRead; unopened?: true }
 export type Searched = Extract<ChaseRead, { kind: 'read' }> | { kind: 'unsure' } | { kind: 'not-looked'; why: SearchNotRead }
 
 interface WhereAsk {
@@ -58,14 +60,14 @@ export function createThingSearch(deps: ThingSearchDeps) {
   /** Whether a search can run here at all. */
   const able = (): boolean => deps.browse.aiSwitch() && deps.browse.operator() !== null
 
-  async function find<T extends { kind: string }>({ companyId, host, asked, signal, ...of }: FindAsk<T>): Promise<T | { kind: 'unsure' } | { kind: 'not-looked'; why: SearchNotRead }> {
-    type Found = T | { kind: 'unsure' } | { kind: 'not-looked'; why: SearchNotRead }
+  async function find<T extends { kind: string }>({ companyId, host, asked, signal, ...of }: FindAsk<T>): Promise<T | { kind: 'unsure' } | NotLooked> {
+    type Found = T | { kind: 'unsure' } | NotLooked
     const not = (why: SearchNotRead): Found => ({ kind: 'not-looked', why })
     if (!deps.browse.aiSwitch() || !deps.browse.registered(companyId, host) || !deps.browse.operator()) return not('not-allowed')
-    if (deps.browse.busyWindows.has(`${companyId}\0${host}`)) return not('busy')
+    if (deps.browse.busyWindows.has(`${companyId}\0${host}`)) return { ...not('busy'), unopened: true } as Found
     // Nobody there: a window of theirs is left alone, and a login found missing is not met again until they come back.
     const way = asked ? 'free' : deps.windows.siteForRun(companyId, host)
-    if (way !== 'free') return not(way === 'not-listed' ? 'not-allowed' : way)
+    if (way !== 'free') return { ...not(way === 'not-listed' ? 'not-allowed' : way), unopened: true } as Found
     const since = Date.now()
     let came = false
     const theirs = () => !asked && (came ||= deps.windows.personAt(companyId, host, since))
@@ -134,9 +136,12 @@ export function createThingSearch(deps: ThingSearchDeps) {
     able,
     find,
     /** A reminder's thing, by its number. */
-    search: ({ number, ...ask }: SearchAsk): Promise<Searched> => find<Extract<ChaseRead, { kind: 'read' }> | { kind: 'unsure' }>({
-      ...ask, key: number, task: hint => chaseSearchTask(number, hint), prompt: 'chase', material: page => chaseMaterial(number, page), read: (answer, page) => readChase(answer, page, number),
-    }),
+    async search({ number, ...ask }: SearchAsk): Promise<Searched> {
+      const got = await find<Extract<ChaseRead, { kind: 'read' }> | { kind: 'unsure' }>({
+        ...ask, key: number, task: hint => chaseSearchTask(number, hint), prompt: 'chase', material: page => chaseMaterial(number, page), read: (answer, page) => readChase(answer, page, number),
+      })
+      return got.kind === 'not-looked' ? { kind: got.kind, why: got.why } : got
+    },
   }
 }
 

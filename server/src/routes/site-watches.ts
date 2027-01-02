@@ -7,7 +7,7 @@
  *   GET  /site-watches                              their own: in force, and ended lately
  *   POST /site-watches/:id/stop                     やめる
  *   POST /site-watches/:id/looks                    the member's PC begins to look → { lookId }
- *   POST /site-watches/:id/looks/:lookId/answer     done | not_yet (with the state's short word) | unsure
+ *   POST /site-watches/:id/looks/:lookId/answer     done | not_yet | unsure
  */
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
@@ -26,12 +26,7 @@ const Plan = z.object({
   site: z.string().max(253), keys: z.array(z.string().max(L.key * 2)).max(L.keys * 2), due: z.string().max(10).nullable(),
 }).strict()
 const Register = z.object({ pressId: z.string().max(200), plan: Plan }).strict()
-const said = z.string().max(200).nullable()
-const Seen = z.discriminatedUnion('is', [
-  z.object({ is: z.literal('done'), said }).strict(),
-  z.object({ is: z.literal('not_yet'), said }).strict(),
-  z.object({ is: z.literal('unsure') }).strict(),
-])
+const Seen = z.object({ is: z.enum(['done', 'not_yet', 'unsure']) }).strict()
 
 type Refused = Extract<ReturnType<typeof siteWatches.stop>, { ok: false }>
 const KINDS: Partial<Record<Refused['refused'], Parameters<typeof refusal>[1]['kind']>> = { not_found: 'not-found', no_record: 'not-found', bad_plan: 'bad-request', bad_press: 'bad-request' }

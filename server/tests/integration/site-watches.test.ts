@@ -68,10 +68,10 @@ describe('見守り', () => {
     expect(made.status, JSON.stringify(made.json)).toBe(200)
     const id = made.json.data.id
     const { lookId } = (await call('sw-sakura', 'POST', `/site-watches/${id}/looks`)).json.data
-    expect((await call('sw-sakura', 'POST', `/site-watches/${id}/looks/${lookId}/answer`, { is: 'done', said: '入金済' })).status).toBe(200)
+    expect((await call('sw-sakura', 'POST', `/site-watches/${id}/looks/${lookId}/answer`, { is: 'done' })).status).toBe(200)
 
     expect((await bell('sw-sakura')).map(n => [n.text, n.watchRecordId, n.recordId, n.desktop?.title])).toEqual([
-      ['「A社の7月分の入金」：動きがありました（画面では「入金済」）。', recordId, '', '見守りのお知らせ'],
+      ['「A社の7月分の入金」：動きがありました。', recordId, '', '見守りのお知らせ'],
     ])
     expect(await bell('sw-hayashi')).toEqual([])
     expect(await bell('sw-owner')).toEqual([])

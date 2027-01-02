@@ -5,10 +5,10 @@
  *
  * - One ends once (`end` takes only one in force), and what came about is written and told in that same transaction.
  * - What could not be told (`unsure`) is never `met`; kept looking, and said to the member when it goes on.
- * - Kept of the screen: one short word of the state (`watchSaid`), and times. Never logged: words, sites, what was seen.
+ * - Kept of the screen: whether it is done, not yet or could not be told, and times; none of its words. Never logged: words, sites, what was seen.
  */
 import {
-  watchAfterLook, watchByClock, watchNoticeText, watchOutsideText, watchProblem, watchSaid, watchThingKey, WATCH_LIMITS as L, WATCH_REFUSALS,
+  watchAfterLook, watchByClock, watchNoticeText, watchOutsideText, watchProblem, watchThingKey, WATCH_LIMITS as L, WATCH_REFUSALS,
   type SiteWatchPlan, type WatchEndReason, type WatchEventKind, type WatchSeen, type SiteWatchState,
 } from '../../shared/core/site-watches'
 import { addDays } from '../../shared/core/business-days'
@@ -50,7 +50,6 @@ export interface SiteWatchView {
   createdAt: string
   checkedAt: string | null
   state: SiteWatchState | null
-  said: string | null
   nextAt: string | null
   endedAt: string | null
   endReason: WatchEndReason | null
@@ -73,7 +72,7 @@ export function createSiteWatches(deps: SiteWatchDeps) {
     const reads = deps.recordNow(companyId, w.userId, w.recordId) === 'read'
     return {
       id: w.id, kind: 'watch', recordId: w.recordId, title: reads ? w.title : null, until: reads ? w.until : null, site: reads ? w.site : null, keys: reads ? w.keys : null,
-      due: w.due, createdAt: w.createdAt, checkedAt: w.checkedAt, state: w.lastState, said: reads ? w.lastSaid : null,
+      due: w.due, createdAt: w.createdAt, checkedAt: w.checkedAt, state: w.lastState,
       nextAt: w.endedAt === null ? w.nextAt : null, endedAt: w.endedAt, endReason: w.endReason,
     }
   }
@@ -157,8 +156,7 @@ export function createSiteWatches(deps: SiteWatchDeps) {
         if (w.lookId !== lookId || !(age >= 0 && age <= LOOK_FRESH_MS)) return no('look_over')
         if (gone(who.companyId, w)) return ok({ is: 'ended', why: own(who, id)!.endReason })
         const unsureCount = seen.is === 'unsure' ? w.unsureCount + 1 : 0
-        const said = seen.is === 'unsure' ? null : watchSaid(seen.said)
-        if (!repo(who.companyId).answer(id, lookId, { at: deps.clock.now(), state: seen.is, said, unsureCount, nextAt: nextAt(who.companyId, w, seen.is) })) return no('look_over')
+        if (!repo(who.companyId).answer(id, lookId, { at: deps.clock.now(), state: seen.is, unsureCount, nextAt: nextAt(who.companyId, w, seen.is) })) return no('look_over')
         const why = watchAfterLook(w.due, today(who.companyId), seen.is)
         if (why) { end(who.companyId, w, why); return ok({ is: 'ended', why }) }
         // Once as it becomes so; a look that tells again begins the count anew.
@@ -177,7 +175,7 @@ export function createSiteWatches(deps: SiteWatchDeps) {
       // Its words were cleared: nothing to say of it any more.
       if (title === null && event.kind !== 'record_gone') return null
       const text = watchNoticeText({
-        kind: event.kind, title, said: w.lastSaid, due: w.due, day: dayOf(who.companyId, event.at),
+        kind: event.kind, title, due: w.due, day: dayOf(who.companyId, event.at),
         last: w.checkedAt === null || w.lastState === null ? null : { state: w.lastState, day: dayOf(who.companyId, w.checkedAt) },
       })
       return { text, outside: watchOutsideText(event.kind, title), recordId: w.recordId }
