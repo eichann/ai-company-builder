@@ -61,9 +61,11 @@ export const RUN_QUESTION_MOVES: Readonly<Record<RunQuestionState, readonly RunQ
   answered: [],
 }
 
-/** Whether a run may ask at all: a business plugin's step on a record's turn, never a correction, a core step, a job or another work. */
+/** What a run that may ask is on: a record at its turn, or what happened for one (services/plugins/step-arrivals.ts). Its person is the record's either way. */
+const ASKING_SUBJECTS: readonly string[] = ['record', 'step-arrival']
+/** Whether a run may ask at all: a business plugin's step on a record's work, never a correction, a core step, a job or another work. */
 export function runMayAsk(run: { subject: { kind: string }; step: string; revises?: string | null }): boolean {
-  return run.subject.kind === 'record' && run.step.includes(PLUGIN_RUN_STEP_SEPARATOR) && !run.revises
+  return ASKING_SUBJECTS.includes(run.subject.kind) && run.step.includes(PLUGIN_RUN_STEP_SEPARATOR) && !run.revises
 }
 
 /**

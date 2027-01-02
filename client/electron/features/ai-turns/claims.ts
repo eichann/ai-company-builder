@@ -366,7 +366,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const now = await recordOf(companyId, recordId)
     if (!now) return { claimed: false, reason: 'unavailable' }
     const { arrivalId } = turn
-    const claimed = arrivalId ? await session(companyId, 'POST', '/step-arrival-claims', { arrivalId, deviceId: deps.deviceId, conversationId })
+    const claimed = arrivalId ? await session(companyId, 'POST', '/step-arrival-claims', { arrivalId, deviceId: deps.deviceId, conversationId, ...(turn.asksPeople ? { continues: true } : {}) })
       : await session(companyId, 'POST', '/ai-run-claims', { recordId, step: turn.runStep, deviceId: deps.deviceId, conversationId, continues: true })
     if (!claimed || claimed.status >= 500) return { claimed: false, reason: 'unavailable' }
     const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown; questionsLeft?: unknown; step?: unknown } | undefined : undefined
@@ -466,10 +466,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       pluginTurns.clear()
       pluginStarts.clear()
     },
-    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, `arrival_read` when what arrived started it, or `site_read` of a timed step that reads a site; null for any other. */
+    /** The tools of the consultation's own run: `correction_report` of a correction; `arrival_read` when what arrived started a plugin step's, `ask_person` while its AI may ask, or `site_read` of a timed step that reads a site. None for any other. */
     runTools(conversationId: string) {
-      if ([...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)) return arrivalTool
-      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? jobs?.siteTool(conversationId) ?? null
+      const arrived = [...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)
+      return [corrections?.reportTools(conversationId), arrived ? arrivalTool : null, asking?.toolsOf(conversationId), jobs?.siteTool(conversationId)].flatMap(t => t ?? [])
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {

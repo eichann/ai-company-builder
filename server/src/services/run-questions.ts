@@ -17,6 +17,7 @@
  *   taken back, starts nothing.
  * - **Only words a person has read change hands**: a sent question and its answer go with the work; one not sent yet stays
  *   with the member whose AI wrote it, and the member they stood in for; the AI's own note (`soFar`) with the run's person.
+ *   Written from that member's own mailbox (a run a mail's answer started), it stays with them alone until then.
  *
  * Whom ACB cannot ask — someone who does not use it, a member whose app cannot show it, nobody the AI could name — the
  * work's person asks or looks by themselves and puts the answer in (`answerSelf`, `heard`): it is kept as put in by them,
@@ -72,6 +73,13 @@ export interface RunQuestionDeps {
   timeZoneOf: (companyId: string) => string
   /** The company's own holidays. */
   holidaysOf: (companyId: string) => string[]
+  /**
+   * What started the run, when something that happened for its record did; null: the record's own turn. `mail`: its AI read
+   * its person's own mailbox, so what it wrote is nobody else's to read before a person sends or answers it.
+   */
+  startedByHappening: (companyId: string, runId: string) => 'mail' | 'other' | null
+  /** The work's person gave up on what this run waited for: whether what started the run is over by it (it has no 「もう一度」). In that change's transaction. */
+  givenUp: (companyId: string, runId: string) => boolean
   /** Something changed for these members: their apps read again. */
   changed: (companyId: string, userIds: string[]) => void
 }
@@ -163,12 +171,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   /**
    * The question's words for a member who goes on with the work; null: withheld from them, or erased. Its writer's own
    * always. Another's: once a person sent or answered it, and before that — still the AI's own words, written from what
-   * the writer reads — only for whom the writer stood in, or whoever stands in for the writer. Never with a folder's name they cannot see.
+   * the writer reads — only for whom the writer stood in, or whoever stands in for the writer, and nobody when it was written
+   * from the writer's own mailbox. Never with a folder's name they cannot see.
    */
   function textFor(member: Member, q: RunQuestionRow, wait: RunWaitRow): string | null {
     if (q.question === null || wait.userId === member.userId) return q.question
     const theirs = q.pressedBy !== null || q.state === 'answered'
-      || people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId)
+      || (deps.startedByHappening(member.companyId, wait.runId) !== 'mail' && people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId))
     // The name of someone outside is the AI's words too.
     return theirs && !namesHidden(member.companyId, deps.memberOf(member.companyId, wait.userId), member, `${q.question}\n${nameAsked(q.asked) ?? ''}`) ? q.question : null
   }
@@ -249,7 +258,8 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   }
 
   /** Taken back by the member, the run is the AI's again: it stopped for another. Said on the card, done by `takeBack`. */
-  const aiGoesOn = (member: Member, wait: RunWaitRow): boolean => wait.userId !== member.userId
+  const aiGoesOn = (member: Member, wait: RunWaitRow): boolean =>
+    wait.userId !== member.userId && deps.startedByHappening(member.companyId, wait.runId) === null
 
   /** The name of whom a question names; null: nobody, or not known any more. */
   function nameOfAsked(asked: RunAsked): string | null {
@@ -526,7 +536,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const done = byHand(by, () => {
         const found = forPerson(member, id)
         if (!waits.cancel(member.companyId, found.wait.id)) throw new Refused(over())
-        if (aiGoesOn(member, found.wait)) waits.passOn(member.companyId, found.wait.runId)
+        if (!deps.givenUp(member.companyId, found.wait.runId) && aiGoesOn(member, found.wait)) waits.passOn(member.companyId, found.wait.runId)
         return [member.userId, ...withAsked(found.q)]
       })
       if (!done.ok) return done
@@ -540,6 +550,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const q = wait && companyData.forCompany(companyId).runQuestions.ofWait(wait.id)
       // The work's readers hear of the entry itself; the one asked may not be one.
       if (q && withAsked(q).length > 0) deps.changed(companyId, withAsked(q))
+    },
+
+    /** What a run was started by is over: its question is with nobody any more. In that change's transaction. */
+    turnOver(companyId: string, runId: string): void {
+      const wait = waits.turnOver(companyId, runId)
+      const q = wait && companyData.forCompany(companyId).runQuestions.ofWait(wait.id)
+      if (wait) deps.changed(companyId, [...new Set([wait.userId, ...(q ? withAsked(q) : [])])])
     },
 
     /** What a work waits for, for its person; null: nothing, or not theirs. */

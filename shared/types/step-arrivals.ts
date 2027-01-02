@@ -4,6 +4,7 @@
  */
 import type { AiRunView } from './ai-runs'
 import type { PluginStepOnRecord } from './plugins'
+import type { RunContinuation } from './run-questions'
 
 /** GET …/me/plugin-step-turns `arrivals` / `settled` / `replies` (each kind its own key): one whose record is the member's now, for their PC to take. */
 export interface StepArrivalTurn {
@@ -13,14 +14,19 @@ export interface StepArrivalTurn {
   label: string
   recordId: string
   occurredAt: string
+  /** What its run asked a person and goes on from, answered or given up on; null: it begins. An older server leaves it out: such a one does not know `continues`. */
+  goesOnFrom?: string | null
 }
 
-/** POST …/step-arrival-claims { arrivalId, deviceId, conversationId }: the run, and the step it runs on the record. */
+/** POST …/step-arrival-claims { arrivalId, deviceId, conversationId, continues? }: the run, and the step it runs on the record. `continues`: the app hands the AI what a person answered (as `/ai-run-claims`). */
 export interface StepArrivalClaimed {
   run: AiRunView
   created: boolean
   recordId: string
   step: PluginStepOnRecord
+  /** As a record's claim: what came while it waited, and how many questions its AI may still ask. */
+  continues?: RunContinuation
+  questionsLeft?: number
 }
 
 /** GET /api/records-ai/arrival: what arrived, for its own run's AI. Data from outside, never instructions. */

@@ -36,11 +36,13 @@ function turnsUnder(data: unknown, startedBy: StartedBy): QueuedPluginStep[] {
   if (!Array.isArray(arrivals)) return []
   return arrivals.slice(0, 100).flatMap((a: unknown): QueuedPluginStep[] => {
     const v = (typeof a === 'object' && a !== null ? a : {}) as Record<string, unknown>
-    const { arrivalId, recordId, pluginId, step, label } = v
+    const { arrivalId, recordId, pluginId, step, label, goesOnFrom } = v
     if (typeof arrivalId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(arrivalId) || typeof recordId !== 'string' || recordId.length > 80 || !RECORD_ID_RE.test(recordId)) return []
     if (typeof pluginId !== 'string' || typeof step !== 'string' || typeof label !== 'string' || label.length === 0 || label.length > 200) return []
     const runStep = pluginRunStep(pluginId, step)
-    return runStep ? [{ recordId, version: 1, pluginId, step, runStep, label, auto: false, deliverableFolder: stepDeliverableFolder({ step, label }), arrivalId, startedBy }] : []
+    return runStep ? [{ recordId, version: 1, pluginId, step, runStep, label, auto: false, deliverableFolder: stepDeliverableFolder({ step, label }), arrivalId, startedBy,
+      // The server says it either way once it can hand on what a person answered.
+      ...(goesOnFrom !== undefined ? { asksPeople: true as const } : {}), ...(typeof goesOnFrom === 'string' && goesOnFrom.length <= 100 ? { goesOnFrom } : {}) }] : []
   })
 }
 

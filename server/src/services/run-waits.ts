@@ -5,7 +5,7 @@
  * - `enter`s: the holder's turn ends and the wait is written, together (the caller's transaction);
  * - `goOn`s: the wait is resolved and the run given back to the AI, once — only while the run stands exactly where that
  *   wait left it (its generation and its code), so an answer to a run that went on without it starts nothing;
- * - ends with the turn it belongs to (`workMoved`): the work left the state it waited at;
+ * - ends with the turn it belongs to: the work left the state it waited at (`workMoved`), or what the run was started by is over (`turnOver`);
  * - `cancel`s: nothing to go on with; the run stays stopped with its person — until another takes the work up (`passOn`).
  */
 import { isWaiting, nextRun } from '../../shared/core/ai-run-machine'
@@ -48,6 +48,13 @@ export function createRunWaits(deps: RunWaitDeps) {
     return true
   }
 
+  /** The record a run works on: its subject, or the one what happened was about; null: none, also once that is over (no answer would start it again). */
+  function workOf(companyId: string, run: AiRunRow): string | null {
+    const { aiRuns, stepArrivals } = companyData.forCompany(companyId)
+    if (run.subject.kind === 'step-arrival' && stepArrivals.byId(run.subject.id)?.state !== 'waiting') return null
+    return aiRuns.recordOf(run)
+  }
+
   return {
     /** Whether the work stands still for this wait now. */
     holding: (companyId: string, wait: RunWaitRow): boolean => holds(wait, companyData.forCompany(companyId).aiRuns.byId(wait.runId)),
@@ -58,8 +65,10 @@ export function createRunWaits(deps: RunWaitDeps) {
       const run = aiRuns.byId(at.id)
       if (!run || run.userId !== member.userId || !runMayAsk(run)) return refuse('forbidden', NOT_WAITABLE.error, { code: NOT_WAITABLE.code })
       if (aiStopCovers(deps.aiStops(member), 'unattended-run')) return refuse('unavailable', '管理者が AI の利用を一時停止しています', { code: 'AI_STOPPED' })
+      const recordId = workOf(member.companyId, run)
+      if (recordId === null) return refuse('forbidden', NOT_WAITABLE.error, { code: NOT_WAITABLE.code })
       const now = clock.now()
-      const other = runWaits.waitingOn(run.subject.id)
+      const other = runWaits.waitingOn(recordId)
       if (other) {
         if (holds(other, aiRuns.byId(other.runId))) return refuse('conflict', ALREADY.error, { code: ALREADY.code })
         runWaits.end(other.id, 'cancelled', now)
@@ -70,7 +79,7 @@ export function createRunWaits(deps: RunWaitDeps) {
       if (!moved.ok || !aiRuns.update(moved.move)) return refuse('conflict', 'この実行はほかの PC が引き受け直したか、もう終わっています', { code: 'RUN_SUPERSEDED' })
       aiRuns.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: moved.move.after.state, code: WAITING_ANSWER_CODE, at: now })
       const wait: RunWaitRow = {
-        id: ids.newId(), recordId: run.subject.id, runId: run.id, generation: run.generation, userId: run.userId, state: 'waiting', soFar: w.soFar, createdAt: now, endedAt: null,
+        id: ids.newId(), recordId, runId: run.id, generation: run.generation, userId: run.userId, state: 'waiting', soFar: w.soFar, createdAt: now, endedAt: null,
       }
       runWaits.insert(wait)
       return ok(wait)
@@ -90,17 +99,24 @@ export function createRunWaits(deps: RunWaitDeps) {
     /**
      * The record left the state its AI waited at: what it asked was of that turn, and is waited for no more — also should
      * the record come back, which is a new turn. Its run is no stopped work either, so it can be taken up then. The wait
-     * that ended; null: none did. In the caller's transaction.
+     * that ended; null: none did — the wait of a run started by what happened is not the state's (`turnOver`). In the caller's transaction.
      */
     workMoved(companyId: string, entry: { recordId: string; fromState: string | null; toState: string | null }): RunWaitRow | null {
       if (entry.fromState === entry.toState) return null
       const { runWaits } = companyData.forCompany(companyId)
       const wait = runWaits.waitingOn(entry.recordId)
-      if (!wait) return null
+      if (!wait || companyData.forCompany(companyId).aiRuns.byId(wait.runId)?.subject.kind === 'step-arrival') return null
       const at = clock.now()
       giveBack(companyId, wait, 'WORK_MOVED', at)
       runWaits.end(wait.id, 'cancelled', at)
       return wait
+    },
+
+    /** What the run was started by is over: what it asked is waited for no more, and nothing goes on. The wait that ended; null: none did. In the caller's transaction. */
+    turnOver(companyId: string, runId: string): RunWaitRow | null {
+      const { runWaits } = companyData.forCompany(companyId)
+      const wait = runWaits.ofRun(runId).find(w => w.state === 'waiting')
+      return wait && runWaits.end(wait.id, 'cancelled', clock.now()) ? wait : null
     },
 
     /** Nothing to go on with: the run stays stopped, its person's 「もう一度」 as for any other. */
@@ -135,13 +151,13 @@ export function createRunWaits(deps: RunWaitDeps) {
     },
 
     /**
-     * A record's step as the turns ask it: is it waiting now, whom did it last wait for, answered or not (`goesOnWith`), and
+     * A step on its subject as the turns ask it: is it waiting now, whom did it last wait for, answered or not (`goesOnWith`), and
      * which wait does it go on from (`goesOnFrom`: the last one it left, by an answer or a person's 「もう一度」; not one taken
      * back while the run still stands where it stopped)? The record does not change by it: this is what makes it a new turn.
      */
-    standing(companyId: string, recordId: string, step: string): { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null } {
+    standing(companyId: string, subject: AiRunRow['subject'], step: string): { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null } {
       const { aiRuns, runWaits } = companyData.forCompany(companyId)
-      const run = aiRuns.openRun({ kind: 'record', id: recordId }, step)
+      const run = aiRuns.openRun(subject, step)
       const waits = run ? runWaits.ofRun(run.id) : []
       const ended = waits.filter(w => w.state !== 'waiting')
       return {

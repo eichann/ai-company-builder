@@ -24,6 +24,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { cpSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { stepAsks } from '../helpers/step-asks'
 import { CHILDREN_AT_MOST } from '../../src/services/plugins/step-settled'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
@@ -397,6 +398,31 @@ describe('who reads what it is made of', () => {
     await act(own[0], 'pass')
     alone(own[0], mika.userId); alone(parent, mika.userId)
     expect([sweep(), (await settledOf()).map(t => t.recordId)]).toEqual([1, [parent]])
+  })
+})
+
+describe('its AI asks a person', () => {
+  it.each([['quotes', QUOTES], ['an opening', OPENING]] as const)('%s: it goes on once with the answer, from its own records as they are then; done by its person meanwhile, nobody is asked', async (_, x) => {
+    const q = stepAsks({ call, db, company: CO, to: ren.userId })
+    const { parent, own } = await waiting(x, 2)
+    for (const id of own) await act(id, x.done)
+    const b = await begin(parent)
+    const asked = await q.ask(mika.userId, b.run)
+    expect(asked.status).toBe(201)
+    await q.press(mika.userId, asked.id)
+    later(50 * HOUR)
+    day += 3
+    sweep()
+    expect(await settledOf()).toEqual([])
+    expect(await q.answer(asked.id, '去年と同じでよいです')).toBe(true)
+    expect(await settledOf()).toMatchObject([{ arrivalId: b.id, recordId: parent, goesOnFrom: expect.any(String) }])
+    const on = await q.claim(mika.userId, b.id)
+    expect(on).toMatchObject({ status: 200, body: { data: { run: { id: b.run.id, generation: 2 }, continues: { answers: [{ answer: '去年と同じでよいです' }] } } } })
+    // Asked once more, and its person writes it themselves.
+    const again = await q.ask(mika.userId, on.body.data.run)
+    await q.press(mika.userId, again.id)
+    await act(parent, x.write, { [x.field]: '自分でまとめた' })
+    expect([await q.withThem(), waits().find(w => w[0] === parent)?.[1], await settledOf()]).toEqual([[], 'stopped', []])
   })
 })
 

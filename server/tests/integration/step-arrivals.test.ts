@@ -20,6 +20,7 @@ import { chmodSync, cpSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { createHmac, randomBytes } from 'crypto'
 import { join } from 'path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { ASKED, SO_FAR, stepAsks } from '../helpers/step-asks'
 import { STEP_ARRIVALS_PER_DAY } from '../../src/services/plugins/step-arrivals'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
@@ -628,6 +629,86 @@ describe('on a record that is its person\'s alone', () => {
     const b = await begun(ORDER)
     db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(ren.userId, CO, b.recordId)
     expect((await call(mika.userId, 'GET', co(`/ai-runs/${b.run.id}`))).status).toBe(404)
+  })
+})
+
+describe('its AI asks a person', () => {
+  const asks = () => stepAsks({ call, db, company: CO, to: ren.userId })
+
+  it.each([['an order to ship', ORDER], ['a booking that moved', BOOKING]] as const)('%s: it goes on once with the answer, however late that comes', async (_, x) => {
+    const q = asks()
+    const b = await begun(x)
+    const asked = await q.ask(mika.userId, b.run)
+    expect([asked.status, q.run(b.run.id).state, await q.withThem()]).toEqual([201, 'waiting_person', []])
+    await q.press(mika.userId, asked.id)
+    // Longer than what arrived waits for a PC.
+    at(Date.now() + 50 * HOUR)
+    day += 3
+    sweep()
+    expect([last().state, await turns(), await q.withThem()]).toEqual(['waiting', [], [ASKED]])
+    expect(await q.answer(asked.id, '見本さんです')).toBe(true)
+    sweep()
+    expect(await turns()).toMatchObject([{ arrivalId: b.arrivalId, recordId: b.recordId, goesOnFrom: expect.any(String) }])
+    // An app that would not hand the answer to the AI does not take it.
+    expect(await q.claim(mika.userId, b.arrivalId, {})).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_NEWER_APP' } })
+    const on = await q.claim(mika.userId, b.arrivalId)
+    expect(on, JSON.stringify(on.body)).toMatchObject({ status: 200, body: { data: { recordId: b.recordId, step: { step: x.step }, run: { id: b.run.id, generation: 2 }, continues: { soFar: SO_FAR, answers: [{ question: ASKED, answer: '見本さんです', by: ren.userId }] } } } })
+    expect((await finish({ run: on.body.data.run })).status).toBe(200)
+    expect([rows().length, last().state, await turns()]).toEqual([1, 'done', []])
+  })
+
+  it('an app that does not hand an answer on is not told that its AI may ask; one that does is', async () => {
+    const q = asks()
+    for (const [more, left] of [[{}, undefined], [{ continues: true }, 3]] as const) {
+      const number = `N-${++n}`
+      await record(ORDER, number, mika.userId)
+      await deliver(ORDER, number)
+      sweep()
+      expect((await q.claim(mika.userId, last().id, more)).body.data.questionsLeft).toBe(left)
+    }
+  })
+
+  it('nobody is asked any more once it does not matter: done by its person, given to another, closed, or a later one arrived; an answer starts nothing then', async () => {
+    const gone: Array<[string, (b: Json) => unknown]> = [
+      ['RECORD_CHANGED', b => byHand(b.recordId, 'note_contents', { contents: '自分で書いた' })],
+      ['ASSIGNEE_CHANGED', async b => { setField(b.recordId, 'assignee', ren.userId); sweep() }],
+      ['NEWER', async b => { at(Date.now() + 60_000); await deliver(ORDER, b.number); sweep() }],
+    ]
+    for (const [why, happens] of gone) {
+      const q = asks()
+      const b = await begun(ORDER)
+      const asked = await q.ask(mika.userId, b.run)
+      await q.press(mika.userId, asked.id)
+      expect(await q.withThem()).toEqual([ASKED])
+      at(Date.now() + 60_000)
+      await happens(b)
+      expect([why, rows().find(r => r.id === b.arrivalId).reason, await q.withThem()]).toEqual([why, why, []])
+      expect(await q.answer(asked.id, 'もう遅い答え')).not.toBe(true)
+      expect((await turns()).map(t => t.arrivalId)).not.toContain(b.arrivalId)
+      expect((await q.claim(mika.userId, b.arrivalId)).status).toBeGreaterThanOrEqual(400)
+    }
+  })
+
+  it('over while its AI was still at work: it asks nobody, and no question is left that an answer would start nothing from', async () => {
+    const q = asks()
+    const b = await begun(ORDER)
+    at(Date.now() + 60_000)
+    await deliver(ORDER, b.number)
+    sweep()
+    expect(rows().find(r => r.id === b.arrivalId).reason).toBe('NEWER')
+    const asked = await q.ask(mika.userId, b.run)
+    expect([asked.status, asked.code]).toEqual([403, 'RUN_CANNOT_WAIT'])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM run_waits WHERE company_id = ? AND run_id = ?').get(CO, b.run.id)).toEqual({ n: 0 })
+  })
+
+  it('taken back by its person: over, theirs to do, and nobody is told that it stopped', async () => {
+    const q = asks()
+    const b = await begun(ORDER)
+    const asked = await q.ask(mika.userId, b.run)
+    expect(await q.takeBack(mika.userId, asked.id)).toBe(200)
+    sweep()
+    expect([last().state, last().reason, await turns(), noticesOf(mika.userId)]).toEqual(['stopped', 'TAKEN_BACK', [], []])
+    expect((await q.claim(mika.userId, b.arrivalId)).status).toBeGreaterThanOrEqual(400)
   })
 })
 

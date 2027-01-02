@@ -259,8 +259,8 @@ test('a step that reads a site: named and claimed only where a site can be read,
   assert.match(r.message ?? '', /まだサイトに載っていなかった記録は変えず、「まだ載っていません」と1行/)
   assert.match(r.message ?? '', /読みに行かなかった記録は「見ていません」に数え/)
   assert.deepEqual(asked, [SITE_READS, { companyId: COMPANY, conversationId: 'conv-step-0009', reads: SITE_READS, lent: new Set() }])
-  assert.equal(claims.runTools('conv-step-0009'), tool)
-  assert.equal(claims.runTools('conv-other-0001'), null)
+  assert.deepEqual(claims.runTools('conv-step-0009'), [tool])
+  assert.deepEqual(claims.runTools('conv-other-0001'), [])
   assert.ok(claims.jobTools('conv-step-0009', 'job-procedure')?.allowsRecordTool('site_read'))
   // A step that reads none has neither the tool nor the word of it.
   assert.ok(!jobStepToolAccess(STEP as never).allowsRecordTool('site_read'))
@@ -312,7 +312,7 @@ test('a run that did not finish a read it asked for is not done: given back when
     assert.equal((finish[0].body.failure as { code?: string } | undefined)?.code, left === 'signed-out' && !wrote ? 'SITE_SIGNED_OUT' : left === 'not-found-only' ? 'SITE_NOT_FOUND' : left === null ? undefined : 'SITE_NOT_READ')
     assert.equal((await claims.settle(COMPANY, OCC)).outcome, settled)
     // What is written there next is an ordinary turn of its person: nothing of the run is over it any more.
-    assert.deepEqual([claims.jobTools('conv-step-0011', 'job-procedure'), claims.runTools('conv-step-0011'), claims.jobWriteArea('conv-step-0011'), claims.jobReporter('conv-step-0011')], [null, null, null, null])
+    assert.deepEqual([claims.jobTools('conv-step-0011', 'job-procedure'), claims.runTools('conv-step-0011'), claims.jobWriteArea('conv-step-0011'), claims.jobReporter('conv-step-0011')], [null, [], null, null])
   }
 })
 

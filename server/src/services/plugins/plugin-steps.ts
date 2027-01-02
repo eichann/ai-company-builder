@@ -151,7 +151,7 @@ export interface PluginStepDeps {
   /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
   aiStops?: (member: Member) => AiStopPolicyLike
   /** The steps started by what arrives from outside (`when: { outside }`, step-arrivals.ts): how one runs, for whom, and who is told. */
-  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReaders' | 'readersOf' | 'runsByItself' | 'claimRun' | 'tell' | 'ourNumber' | 'readMail' | 'sentWords' | 'appTakesReplies' | 'drafted'>
+  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReaders' | 'readersOf' | 'runsByItself' | 'claimRun' | 'goesOnFrom' | 'questionOver' | 'tell' | 'ourNumber' | 'readMail' | 'sentWords' | 'appTakesReplies' | 'drafted'>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
