@@ -4,8 +4,8 @@
  *
  * What the app holds, and no more; anything else is 「分からない」, which is never 「済み」:
  * - the page was read whole;
- * - every one of the thing's words (`keys`) stands on the pointed line, or on a line that is not a row of a list (a heading,
- *   the thing's own page). Where one list row holds them all, that row alone is the thing's; two such rows are unsure;
+ * - every one of the thing's words (`keys`) is tied to the pointed line, and no other row, block or line could as well be
+ *   the thing's (`ofTheThing`);
  * - the state's words are on the pointed line, within one cell of a row;
  * - a blank that means something is told from what is missing: a column of a table that came out whole, found by its
  *   heading, whose cell on the thing's row has no words, no picture, nothing left out and nothing merged into it. A blank
@@ -17,7 +17,7 @@
 import { outsideValue } from '../../shared/core/outside-text'
 import { watchSaid, type WatchSeen } from '../../shared/core/site-watches'
 import { OPERATOR_OUTSIDE_LINE, type MarkedRow } from './browser-browse'
-import { headingSaid, said, type PointLine, type PointPage } from './browser-point'
+import { headingSaid, said, type PointPage } from './browser-point'
 import { bare, names } from './browser-seen-state'
 
 export interface WatchedThing { title: string; until: string; keys: readonly string[] }
@@ -46,19 +46,40 @@ export const watchMaterial = (thing: WatchedThing, page: PointPage) => ({
 
 export type WatchRead = { kind: 'read'; seen: Exclude<WatchSeen, { is: 'unsure' }> } | { kind: 'unsure' }
 
-/** A row of a table that is not a table of one thing's own headings and values (each row headed in its first cell alone). */
-function listRows(page: PointPage): Set<number> {
-  const own = new Set((page.marks?.tables ?? []).flatMap(t => (t.rows && t.rows.every(r => r.head[0] && !r.head.slice(1).some(Boolean)) ? t.rows.flatMap(r => r.at) : [])))
-  return new Set(page.lines.flatMap((l, i) => (l.cells !== null && !own.has(i) ? [i] : [])))
-}
+/** A table of one thing's own headings and values: each row headed in its first cell alone. */
+const ownTable = (t: NonNullable<PointPage['marks']>['tables'][number]) => !!t.rows && t.rows.every(r => r.head[0] && !r.head.slice(1).some(Boolean))
 
-/** Whether line `at` may be read for the thing of these words. */
+/**
+ * Whether line `at` is the thing's and no other place could as well be it.
+ * - A row of a list: one row alone holds the words that rows carry; a word no row carries stands outside the rows.
+ * - A thing's own table or `dl`: each word is in it, or on a line of no table or `dl` (a heading); no other such block holds
+ *   the words this one does.
+ * - A line of its own: it holds every word, and no other such line does.
+ */
 function ofTheThing(page: PointPage, at: number, keys: readonly string[]): boolean {
-  const list = listRows(page)
-  const holds = (line: PointLine, key: string) => names(line.text, said(key))
-  const rows = [...list].filter(i => keys.every(k => holds(page.lines[i], k)))
-  if (rows.length > 0) return rows.length === 1 && rows[0] === at
-  return keys.every(k => holds(page.lines[at], k) || page.lines.some((l, i) => !list.has(i) && holds(l, k)))
+  const tables = page.marks?.tables ?? []
+  const blocks = [...tables.filter(ownTable), ...(page.marks?.lists ?? [])].map(b => new Set(b.at))
+  const own = new Set(tables.filter(ownTable).flatMap(t => t.at))
+  const heads = new Set(tables.flatMap(t => (ownTable(t) ? [] : t.rows?.[0]?.at ?? [])))
+  const list = new Set(page.lines.flatMap((l, i) => (l.cells !== null && !own.has(i) ? [i] : [])))
+  const holds = (i: number, key: string) => names(page.lines[i].text, said(key))
+  const among = (lines: Iterable<number>, key: string) => [...lines].some(i => holds(i, key))
+  const rows = [...list].filter(i => !heads.has(i))
+  if (list.has(at)) {
+    const carried = keys.filter(k => among(rows, k))
+    const could = rows.filter(i => carried.every(k => holds(i, k)))
+    const elsewhere = [...page.lines.keys()].filter(i => !list.has(i))
+    return could.length === 1 && could[0] === at && keys.every(k => carried.includes(k) || among(elsewhere, k))
+  }
+  // A list's row holds them all: the thing is that row, not what is said beside the list.
+  if (rows.some(i => keys.every(k => holds(i, k)))) return false
+  const blocked = new Set([...tables.flatMap(t => t.at), ...blocks.flatMap(b => [...b])])
+  const free = [...page.lines.keys()].filter(i => !blocked.has(i) && !list.has(i))
+  const block = blocks.find(b => b.has(at))
+  if (!block) return keys.every(k => holds(at, k)) && free.filter(i => keys.every(k => holds(i, k))).length === 1
+  const within = keys.filter(k => among(block, k))
+  if (!keys.every(k => within.includes(k) || among(free, k))) return false
+  return blocks.every(b => b === block || (within.length > 0 && !within.every(k => among(b, k))))
 }
 
 /** The one table row that is line `at`, and its table's first row (its headings); null: the table did not come out whole. */

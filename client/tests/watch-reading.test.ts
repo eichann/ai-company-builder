@@ -37,6 +37,25 @@ test('two rows that both could be it are unsure', () => {
   assert.deepEqual(at(two, ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
 })
 
+test('a word in the page’s heading does not make one of two rows the thing', () => {
+  const two = page(`<h2>A社</h2>${table(['対象月', '状態'], ['2027年7月', '入金済'], ['2027年7月', '未入金'])}`)
+  assert.deepEqual(at(two, ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
+  const one = page(`<h2>A社</h2>${table(['対象月', '状態'], ['2027年6月', '未入金'], ['2027年7月', '入金済'])}`)
+  assert.deepEqual(at(one, ['7月'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+})
+
+test('lines and blocks that are no table: another one’s words never stand in for the thing’s', () => {
+  const lines = page('<h2>入金</h2><div>A社 2027年6月 入金済</div><div>B社 2027年7月 未入金</div>')
+  assert.deepEqual(at(lines, ['A社'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
+  const line = page('<h2>入金</h2><div>A社 2027年7月 入金済</div>')
+  assert.deepEqual(at(line, ['A社'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+  assert.deepEqual(at(page('<div>A社 2027年7月 入金済</div><div>A社 2027年7月 未入金</div>'), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
+  const card = (month: string, state: string) => `<dl><dt>対象月</dt><dd>${month}</dd><dt>状態</dt><dd>${state}</dd></dl>`
+  assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年6月', '入金済')}${card('2027年7月', '未入金')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
+  assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年7月', '入金済')}${card('2027年7月', '未入金')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'unsure' })
+  assert.deepEqual(at(page(`<h2>A社</h2>${card('2027年7月', '入金済')}`), ['入金済'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
+})
+
 test('the thing’s own page: its headings and values carry its words', () => {
   const own = page('<table><tr><th>取引先</th><td>A社</td></tr><tr><th>対象月</th><td>2027年7月</td></tr><tr><th>状態</th><td>入金済</td></tr></table>')
   assert.deepEqual(at(own, ['状態'], { state: 'done', words: '入金済' }), { kind: 'read', seen: { is: 'done', said: '入金済' } })
